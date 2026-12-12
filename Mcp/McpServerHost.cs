@@ -14,7 +14,7 @@ namespace Gekpull.Mcp;
 /// Requests that carry a non-loopback Origin header are rejected, so a web page in a browser
 /// can't drive the app (DNS-rebinding protection, as the MCP spec asks for local servers).
 /// </summary>
-public sealed class McpServerHost(GekpullTools tools) : IAsyncDisposable
+public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools) : IAsyncDisposable
 {
     public const int DefaultPort = 5020;
 
@@ -50,10 +50,13 @@ public sealed class McpServerHost(GekpullTools tools) : IAsyncDisposable
                     "Gekpull is a Modbus RTU master (poll tool) running on the user's desktop. " +
                     "Call get_status first. read_registers returns the live table with decoded, scaled values. " +
                     "start_polling (re)starts polling with new settings; the user sees every change in the app. " +
-                    "Use get_traffic to diagnose timeouts, CRC errors and exception responses.";
+                    "Use get_traffic to diagnose timeouts, CRC errors and exception responses. " +
+                    "The sim_* tools drive the built-in Modbus slave simulator (TCP or RTU), a separate test device " +
+                    "whose registers they may write; call sim_get_status first.";
             })
             .WithHttpTransport()
-            .WithTools(tools);
+            .WithTools(tools)
+            .WithTools(simTools);
 
         var app = builder.Build();
         app.Use(async (ctx, next) =>

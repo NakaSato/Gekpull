@@ -19,7 +19,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Poll = new ModbusPollViewModel(_poller);
         Chart = new ChartViewModel(_poller, Poll);
         Traffic = new TrafficViewModel(_poller);
-        _mcp = new McpServerHost(new GekpullTools(this));
+        Simulator = new SimulatorViewModel();
+        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(Simulator));
     }
 
     private readonly McpServerHost _mcp;
@@ -27,8 +28,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public ModbusPollViewModel Poll { get; }
     public ChartViewModel Chart { get; }
     public TrafficViewModel Traffic { get; }
+    public SimulatorViewModel Simulator { get; }
 
-    /// <summary>0 = Modbus Poll, 1 = Real-time Graph, 2 = Traffic.</summary>
+    /// <summary>0 = Modbus Poll, 1 = Real-time Graph, 2 = Traffic, 3 = Slave Simulator.</summary>
     [ObservableProperty] public partial int SelectedTabIndex { get; set; }
 
     // ---------- MCP server ----------
@@ -81,5 +83,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         await _mcp.DisposeAsync();
         await _poller.DisposeAsync();
+        await Simulator.DisposeAsync();
     }
 }

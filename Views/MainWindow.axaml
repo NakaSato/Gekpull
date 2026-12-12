@@ -36,6 +36,7 @@
                     <NativeMenuItem Header="Modbus Poll" Command="{Binding ShowTabCommand}" CommandParameter="0" Gesture="Ctrl+D1" />
                     <NativeMenuItem Header="Real-time Graph" Command="{Binding ShowTabCommand}" CommandParameter="1" Gesture="Ctrl+D2" />
                     <NativeMenuItem Header="Traffic (Tx/Rx)" Command="{Binding ShowTabCommand}" CommandParameter="2" Gesture="Ctrl+D3" />
+                    <NativeMenuItem Header="Slave Simulator" Command="{Binding ShowTabCommand}" CommandParameter="3" Gesture="Ctrl+D4" />
                     <NativeMenuItemSeparator />
                     <NativeMenuItem Header="Clear Graph" Command="{Binding Chart.ClearCommand}" />
                     <NativeMenuItem Header="Clear Traffic Log" Command="{Binding Traffic.ClearCommand}" />
@@ -71,6 +72,9 @@
         </TabItem>
         <TabItem Header="Traffic">
             <views:TrafficView DataContext="{Binding Traffic}" />
+        </TabItem>
+        <TabItem Header="Slave Simulator">
+            <views:SimulatorView DataContext="{Binding Simulator}" />
         </TabItem>
     </TabControl>
     </DockPanel>

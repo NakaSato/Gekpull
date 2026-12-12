@@ -1,0 +1,4 @@
+# Overrides for the Cloudflare Pages copy of the site (scripts/deploy-site.sh): served from the root of the domain,
+# not from /Gekpull/ as on GitHub Pages.
+url: https://gekpull.pages.dev
+baseurl: ""

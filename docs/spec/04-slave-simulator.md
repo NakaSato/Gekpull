@@ -1,0 +1,108 @@
+# 04 · Slave simulator
+
+The simulator lets Gekpull act as one or more Modbus slaves, for testing masters (including Gekpull's own) without
+hardware.
+
+## 1. Network
+
+| Property | Values | Status |
+|----------|--------|--------|
+| Transport | TCP, RTU (serial) | Implemented |
+| | ASCII (serial), UDP, RTU over TCP, RTU over UDP | Planned (phase 4) |
+| | Modbus/TCP Security (TLS) | Planned (phase 6) |
+| TCP bind address | 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces) | Implemented |
+| TCP port | 1–65535, default 1502 | Implemented |
+| Serial settings | port, baud, data bits, parity, stop bits | Implemented |
+| Networks | one | Several in parallel: planned (phase 4) |
+
+- **Start:** a TCP port that is already in use fails at once with an error, at bind time.
+- **Stop:** closes the listener or port. Register values are kept.
+- **Adding or removing a slave while running** restarts the network.
+- **TCP:** any number of masters can connect at once; each is logged in Traffic when it connects and disconnects.
+- **RTU:**
+  - Frames are split by function-code length, or by silence.
+  - A bad CRC counts as a comm error and gets no answer.
+  - Unknown unit IDs get no answer, as a real bus would.
+
+## 2. Slave engine
+
+The engine is transport-independent: a request PDU and a unit ID go in, and a response PDU comes out (or nothing).
+It serves the codes marked ✔ in the S column of [01 §3](01-standards-and-conformance.md#3-function-codes).
+
+| Rule | Behaviour |
+|------|-----------|
+| Unit 0 | broadcast: every slave runs the request, none answers |
+| Unknown unit | no answer |
+| Listen-only (after 08/04) | everything except 08/01 is ignored and counted as "no response" |
+| Out of range | exception 02; bad quantity or value: exception 03; unsupported function: exception 01 |
+| FC23 | the write is applied before the read |
+| FC22 | read-modify-write is atomic with respect to other masters |
+
+## 3. Slaves
+
+| Property | Description |
+|----------|-------------|
+| Unit ID | 1–247, unique |
+| Register count | 1–10000 per table (addresses 0 to count-1); coils and discrete inputs have the same count |
+| Tables | holding (4x), input (3x), coils (0x), discrete inputs (1x) |
+| Identity | FC43/14 objects 0–6, FC17 server ID (empty = unit ID) and run indicator; edited under **Identity…** |
+| Counters | bus messages, comm errors, exceptions, slave messages, no response, events; listen-only flag |
+
+### 3.1 Register rows
+
+Each holding and input register has a row:
+- name;
+- format (any of the 19, see [06](06-data-formats-and-addressing.md));
+- byte order;
+- string length;
+- value;
+- generator.
+
+A multi-word format owns the rows after it, which are shown as continuation rows. A value is typed in the row's format,
+or as hex.
+
+Planned (phase 4): comment and colours per row, as in the master table; coil and discrete input editing in a bit grid.
+
+### 3.2 Master writes
+
+- Writes from a master change the store and are shown at once.
+- A register with a generator keeps it: the generator overwrites the master's value on its next tick (100 ms).
+  Planned: a per-slave option so that a master write stops that register's generator.
+
+## 4. Value generators
+
+Generators run every 100 ms and write the register in its own format and byte order. Only numeric formats can
+have one.
+
+| Kind | Parameters |
+|------|-----------|
+| Ramp | min, max, duration, direction (increment/decrement), at the end: stay / repeat / ping-pong |
+| Sine | amplitude, offset, period |
+| Random | min, max |
+| Easing | min, max, duration, direction, end behaviour, function |
+
+The 19 easing functions: Linear; In, Out and InOut variants of Quad, Cubic, Sine, Back, Bounce and Elastic. They
+follow the common definitions (easings.net).
+
+Planned (phase 4): **script-driven values**, where a JavaScript expression or function computes a register's value
+on each tick. This is the counterpart of the "scripts that return data dynamically" feature.
+
+## 5. Persistence
+
+The workspace saves:
+- the transport and its settings;
+- whether the simulator is running (it restarts on load);
+- each slave's register count;
+- registers that aren't all defaults (raw word, name, format, byte order, generator, string length);
+- the addresses of coils and discrete inputs that are on;
+- the identity, when it differs from the default.
+
+The counters are not saved.
+
+## 6. Planned (phase 4)
+
+- **Excel import/export (.xlsx)** of a slave's register map: address, name, format, byte order, value, comment,
+  colours. Import shall report each rejected row with the reason, and change nothing if any row is invalid.
+- **Fault injection** per slave: response delay, a forced exception code for chosen addresses, dropping 1 in N
+  requests, a corrupt CRC.
+- **Several networks**, each with its own transport and slaves.

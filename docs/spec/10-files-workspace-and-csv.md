@@ -1,0 +1,108 @@
+# 10 · Files: workspace and CSV
+
+## 1. Workspace (`*.gekpull.json`)
+
+A workspace holds everything the user set up:
+- connections and polls;
+- register display settings;
+- the simulator;
+- scripts;
+- the graph's series;
+- the address mode.
+
+It never contains live values from devices, passwords or private keys.
+
+### 1.1 Format
+
+- UTF-8 JSON, indented, camelCase property names, enums as strings, null members left out.
+- `version`: currently **1**. A file with a higher version is refused with "Saved by a newer Gekpull".
+- **Saving is atomic:** the file is written to `<path>.tmp` first and then moved over the old file, so a failed save
+  never damages it.
+- **Loading** closes every connection, and the workspace always starts disconnected. A file that fails to parse leaves
+  the current workspace untouched and shows the error.
+- `Gekpull <file>` on the command line opens a workspace at startup.
+
+### 1.2 Compatibility rules
+
+1. New members are **optional with a default**, so files from older versions still load, and older versions
+   ignore what they don't know.
+2. `version` is bumped only for changes that older versions can't read correctly. That would be a member renamed,
+   removed or given a new meaning.
+3. Register settings are stored **only when they differ from the defaults**, including addresses outside the current
+   range.
+
+### 1.3 Schema (version 1)
+
+```text
+Workspace
+  version: int
+  connections: WorkspaceConnection[]
+  simulator?: WorkspaceSimulator            (absent in files before 0.3)
+  scripts?: WorkspaceScript[]
+  addressMode: Protocol | Plc               (default Protocol)
+  chart?: WorkspaceChartSeries[]            (absent = plot the first active poll)
+
+WorkspaceConnection
+  name, kind (RtuSerial|AsciiSerial|Tcp|Udp|RtuOverTcp|RtuOverUdp),
+  portName?, baudRate, parity, dataBits, stopBits, host, tcpPort, timeoutMs,
+  polls: WorkspacePoll[]
+
+WorkspacePoll
+  name, slaveId, function (Coils|DiscreteInputs|HoldingRegisters|InputRegisters),
+  startAddress, count, intervalMs, isActive, registers: WorkspaceRegister[], groupRows (default false)
+
+WorkspaceRegister                           (only non-default settings)
+  address, alias?, unit?, format (default UInt16), byteOrder (default ABCD), scale (1), offset (0),
+  decimals?, alarmLow?, alarmHigh?, comment?, foreground?, background?, group?, length? (String only)
+
+WorkspaceSimulator
+  transport (Tcp|Rtu), bindAddress, tcpPort, portName?, baudRate, parity, dataBits, stopBits,
+  running, slaves: WorkspaceSimSlave[]
+
+WorkspaceSimSlave
+  unitId, registerCount, holding: WorkspaceSimRegister[], input: WorkspaceSimRegister[],
+  coils?: int[] (addresses that are on), discreteInputs?: int[], identity?: SlaveIdentity
+
+SlaveIdentity
+  vendorName, productCode, revision, vendorUrl, productName, modelName, userApplicationName,
+  serverId? (null = unit ID), runIndicator
+
+WorkspaceSimRegister
+  address, raw, name?, format, byteOrder, generator?: GeneratorSettings, length?
+
+WorkspaceChartSeries
+  connection, poll, address                 (matched by names on load)
+
+WorkspaceScript
+  name, code
+```
+
+**Not saved, on purpose:**
+- **Allow device writes** (scripts);
+- live values and counters;
+- the Traffic log;
+- window layout (planned: open documents and window size, phase 4).
+
+## 2. CSV logging
+
+Each poll can log to a CSV file, started with the poll's **Log to CSV…** button or by MCP `start_csv_log`.
+
+| Rule | Value |
+|------|-------|
+| Lines | one per successful read |
+| Columns | `Time`, then one per value (rows that own a value; continuation rows left out) |
+| Column names | `Name (address)`, or `Name [unit] (address)`; the name is the alias, else "Reg N" |
+| Time | local time, `yyyy-MM-dd HH:mm:ss.fff` |
+| Values | engineering values, invariant culture (`.` decimal point), with the row's decimals or up to 15 significant digits; non-numeric formats as displayed |
+| Separator / quoting | comma; fields with commas, quotes or line breaks are quoted |
+| Header | written at the start, and again when the columns change (the range or formats changed), so the file reads as consecutive blocks |
+| Appending | an existing file is appended to; a new file starts with a UTF-8 BOM (for Excel) |
+| Flushing | at most once a second, and when logging stops (a crash loses at most about 1 s) |
+
+## 3. Planned file formats
+
+| Format | Use | Phase |
+|--------|-----|-------|
+| Excel `.xlsx` | Import/export register maps (simulator slaves and poll register settings). Columns: Address, Name, Format, ByteOrder, Length, Value/Scale/Offset/Unit, Group, Comment, Foreground, Background | 4 |
+| Traffic log `.txt` / `.csv` | Save the analyzer log | 5 |
+| Certificates | Paths to PEM/PFX files or OS store references, never key material | 6 |

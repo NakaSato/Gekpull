@@ -403,7 +403,7 @@ public sealed class GekpullTools(MainViewModel main)
 
     [McpServerTool(Name = "configure_register", Idempotent = true)]
     [Description("Set how a register in a poll's range is shown: name, unit, group, comment, data format, byte order, scaling, decimals and alarm limits. " +
-                 "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three.")]
+                 "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three, a String the next stringLength-1.")]
     public Task<RegisterDto> ConfigureRegister(
         [Description("Register address (must be inside the poll's range).")] int address,
         [Description("Poll name (default: the active poll).")] string? poll = null,
@@ -412,7 +412,8 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("Unit, e.g. V, A, kWh.")] string? unit = null,
         [Description("Group (business category), e.g. 'Energy'. Empty string clears it.")] string? group = null,
         [Description("Free-text comment. Empty string clears it.")] string? comment = null,
-        [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64.")] string? format = null,
+        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64 or String. 8-bit formats show one byte (Hi = first on the wire); String is ASCII text of stringLength registers.")] string? format = null,
+        [Description("Length in registers for the String format (1-64, 2 characters each).")] int? stringLength = null,
         [Description("ABCD (big-endian, Modbus default), CDAB (word swap), BADC (byte swap) or DCBA (little-endian). Only affects 32/64-bit formats.")] string? byteOrder = null,
         [Description("Multiplier applied to the raw value, e.g. 0.1.")] double? scale = null,
         [Description("Added after scaling.")] double? offset = null,
@@ -425,6 +426,8 @@ public sealed class GekpullTools(MainViewModel main)
             var row = p.Registers.FirstOrDefault(r => r.Address == address)
                 ?? throw new McpException($"Address {address} is not in {p.Name}'s range {p.StartAddress}-{p.StartAddress + p.Count - 1}.");
 
+            if (stringLength is { } sl)
+                row.StringLength = sl is >= 1 and <= RegisterDecoder.MaxStringLength ? sl : throw new McpException("stringLength must be 1-64.");
             if (format is not null)
                 row.Format = Enum.TryParse<DataFormat>(format, true, out var f) ? f : throw new McpException($"Unknown format '{format}'.");
             if (byteOrder is not null)

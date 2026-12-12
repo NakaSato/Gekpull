@@ -50,7 +50,8 @@ public partial class ConverterViewModel : ViewModelBase, IDocument
 
     private void Encode()
     {
-        if (!RegisterEncoder.TryParse(ValueText, Format, ByteOrder, out var words))
+        int stringLength = Math.Max(1, ((ValueText?.Length ?? 0) + 1) / 2); // a string takes as many registers as its text needs
+        if (!RegisterEncoder.TryParse(ValueText, Format, ByteOrder, out var words, stringLength))
         {
             RegistersHex = RegistersDecimal = WireBytes = "";
             EncodeError = string.IsNullOrWhiteSpace(ValueText) ? null : $"'{ValueText.Trim()}' is not a valid {Format} value";

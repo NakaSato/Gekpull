@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -81,8 +82,13 @@ public partial class RegisterItemViewModel : ViewModelBase
     [ObservableProperty] public partial string? Background { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(SupportsScaling))]
+    [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(SupportsScaling), nameof(WordCount), nameof(IsString), nameof(UsesByteOrder))]
     public partial DataFormat Format { get; set; } = DataFormat.UInt16;
+
+    /// <summary>Length in registers when <see cref="Format"/> is String (2 characters each).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(WordCount), nameof(UsesByteOrder))]
+    public partial int StringLength { get; set; } = RegisterDecoder.DefaultStringLength;
 
     [ObservableProperty] public partial ByteOrder ByteOrder { get; set; } = ByteOrder.ABCD;
     [ObservableProperty] public partial double Scale { get; set; } = 1;
@@ -116,8 +122,12 @@ public partial class RegisterItemViewModel : ViewModelBase
             return $"{b[..4]} {b[4..8]} {b[8..12]} {b[12..]}";
         }
     }
-    public bool IsMultiWord => RegisterDecoder.WordCount(Format) > 1;
-    public bool SupportsScaling => !RegisterDecoder.IsBitPattern(Format);
+    /// <summary>Registers this row's value takes (it owns the next WordCount-1 rows).</summary>
+    public int WordCount => RegisterDecoder.WordCount(Format, StringLength);
+    public bool IsMultiWord => WordCount > 1;
+    public bool IsString => Format == DataFormat.String;
+    public bool UsesByteOrder => RegisterDecoder.UsesByteOrder(Format, StringLength);
+    public bool SupportsScaling => RegisterDecoder.IsNumeric(Format);
 
     partial void OnUnitChanged(string? value) => Changed();
     partial void OnGroupChanged(string? value) => LayoutChanged?.Invoke(this, EventArgs.Empty);
@@ -127,6 +137,18 @@ public partial class RegisterItemViewModel : ViewModelBase
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
     partial void OnByteOrderChanged(ByteOrder value) => Changed();
+    partial void OnStringLengthChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 1, RegisterDecoder.MaxStringLength);
+        if (clamped != value)
+        {
+            StringLength = clamped;
+            return;
+        }
+        Changed();
+        if (IsString)
+            LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
     partial void OnScaleChanged(double value) => Changed();
     partial void OnOffsetChanged(double value) => Changed();
     partial void OnDecimalsIndexChanged(int value) => Changed();
@@ -136,6 +158,7 @@ public partial class RegisterItemViewModel : ViewModelBase
 
     public void CopySettingsFrom(RegisterItemViewModel other)
     {
+        StringLength = other.StringLength;
         Format = other.Format;
         ByteOrder = other.ByteOrder;
         Scale = other.Scale;
@@ -149,7 +172,8 @@ public partial class RegisterItemViewModel : ViewModelBase
         var m = new WorkspaceRegister(Address, string.IsNullOrWhiteSpace(Alias) ? null : Alias,
             string.IsNullOrWhiteSpace(Unit) ? null : Unit, Format, ByteOrder, Scale, Offset,
             DecimalsIndex > 0 ? DecimalsIndex - 1 : null, AlarmLow, AlarmHigh,
-            NullIfBlank(Comment), NullIfBlank(Foreground), NullIfBlank(Background), NullIfBlank(Group));
+            NullIfBlank(Comment), NullIfBlank(Foreground), NullIfBlank(Background), NullIfBlank(Group),
+            IsString ? StringLength : null);
         return m == new WorkspaceRegister(Address) ? null : m;
     }
 
@@ -157,6 +181,7 @@ public partial class RegisterItemViewModel : ViewModelBase
     {
         Alias = m.Alias;
         Unit = m.Unit;
+        StringLength = m.Length ?? RegisterDecoder.DefaultStringLength;
         Format = m.Format;
         ByteOrder = m.ByteOrder;
         Scale = m.Scale;
@@ -182,8 +207,9 @@ public partial class RegisterItemViewModel : ViewModelBase
     public string CsvColumn => string.IsNullOrWhiteSpace(Unit) ? $"{DisplayName} ({Address})" : $"{DisplayName} [{Unit}] ({Address})";
 
     /// <summary>Engineering value (scaled) or null if <paramref name="words"/> can't be decoded.</summary>
+    /// Bit patterns and Unix times give the raw number; strings give null.
     public double? Engineering(ReadOnlySpan<ushort> words) =>
-        RegisterDecoder.TryDecode(words, Format, ByteOrder, out var v, out _)
+        RegisterDecoder.TryDecode(words, Format, ByteOrder, out var v, out _) && !double.IsNaN(v)
             ? (SupportsScaling ? v * Scale + Offset : v)
             : null;
 
@@ -192,24 +218,25 @@ public partial class RegisterItemViewModel : ViewModelBase
     {
         IsContinuation = false;
         Value = null;
+        if (words.Length < WordCount && !IsString)
+        {
+            Display = $"(needs {WordCount} registers)";
+            IsAlarm = false;
+            return;
+        }
         if (!RegisterDecoder.TryDecode(words, Format, ByteOrder, out var raw, out var exact))
         {
-            Display = $"(needs {RegisterDecoder.WordCount(Format)} registers)";
+            Display = $"(not {Format}: 0x{string.Join(" 0x", words.ToArray().Select(w => w.ToString("X4")))})";
             IsAlarm = false;
             return;
         }
 
         var inv = CultureInfo.InvariantCulture;
-        if (Format == DataFormat.Hex16)
+        if (!SupportsScaling)
         {
-            Display = $"0x{(ushort)raw:X4}";
-            IsAlarm = false;
-            return;
-        }
-        if (Format == DataFormat.Binary16)
-        {
-            var b = Convert.ToString((ushort)raw, 2).PadLeft(16, '0');
-            Display = $"{b[..4]} {b[4..8]} {b[8..12]} {b[12..]}";
+            Display = RegisterDecoder.Text(words, Format, ByteOrder) ?? exact;
+            if (IsString && words.Length < WordCount)
+                Display += $"  (only {words.Length} of {WordCount} registers read)";
             IsAlarm = false;
             return;
         }

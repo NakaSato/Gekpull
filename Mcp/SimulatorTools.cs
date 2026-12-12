@@ -138,8 +138,9 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
     public Task<SimRegisterDto> SetRegister(
         [Description("Unit ID of the simulated slave.")] int unitId,
         [Description("Register address (0-based).")] int address,
-        [Description("Value as text: a decimal number, or 0x1A2B for hex. 64-bit integers are exact.")] string value,
-        [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64. Omit to keep the current format.")] string? format = null,
+        [Description("Value as text: a decimal number, or 0x1A2B for hex (64-bit integers are exact); the text itself for String; seconds or 'yyyy-MM-dd HH:mm:ss' (UTC) for UnixTime32.")] string value,
+        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64 or String. Omit to keep the current format.")] string? format = null,
+        [Description("Length in registers for the String format (1-64).")] int? stringLength = null,
         [Description("ABCD (big-endian, default), CDAB, BADC or DCBA. Only for 32/64-bit formats.")] string? byteOrder = null,
         [Description("holding (4x, default) or input (3x).")] string table = "holding",
         [Description("Optional display name for the register.")] string? name = null) =>
@@ -147,6 +148,8 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         {
             var slave = Slave(unitId);
             var row = Row(slave, table, address);
+            if (stringLength is { } sl)
+                row.StringLength = sl is >= 1 and <= RegisterDecoder.MaxStringLength ? sl : throw new McpException("stringLength must be 1-64.");
             if (format is not null)
                 row.Format = Enum.TryParse<DataFormat>(format, true, out var f) ? f : throw new McpException($"Unknown format '{format}'.");
             if (byteOrder is not null)
@@ -238,7 +241,7 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
 
     private static SimRegisterDto Dto(SimSlaveViewModel slave, SimRegisterViewModel r)
     {
-        int n = r.IsContinuation ? 1 : RegisterDecoder.WordCount(r.Format);
+        int n = r.IsContinuation ? 1 : r.WordCount;
         var words = slave.Store.Registers(r.Table).Snapshot(r.Address, n);
         return new SimRegisterDto(slave.UnitId, r.Table == SimTable.InputRegisters ? "input" : "holding", r.Address,
             string.IsNullOrWhiteSpace(r.Name) ? $"Reg {r.Address}" : r.Name,

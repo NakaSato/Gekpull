@@ -121,13 +121,25 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         {
             var f = Format(format);
             var words = Words(values);
-            if (words.Length < RegisterDecoder.WordCount(f))
+            if (f != DataFormat.String && words.Length < RegisterDecoder.WordCount(f))
                 throw new ScriptError($"{f} needs {RegisterDecoder.WordCount(f)} words, got {words.Length}");
-            return RegisterDecoder.TryDecode(words, f, Order(order), out var v, out _) ? v : JsValue.Null;
+            if (!RegisterDecoder.TryDecode(words, f, Order(order), out var v, out var exact))
+                return JsValue.Null;
+            return f == DataFormat.String ? new JsString(exact) : v; // a string decodes to text, using every word given
         }));
 
-        engine.SetValue("__encode", new Func<double, string, string, JsValue>((v, format, order) =>
-            Arr(RegisterEncoder.Encode(v, Format(format), Order(order)))));
+        engine.SetValue("__encode", new Func<JsValue, string, string, JsValue>((v, format, order) =>
+        {
+            var f = Format(format);
+            if (f == DataFormat.String)
+            {
+                var text = v.IsString() ? v.AsString() : v.ToString();
+                if (!RegisterEncoder.TryParse(text, f, Order(order), out var sw, (text.Length + 1) / 2))
+                    throw new ScriptError($"'{text}' can't be encoded: strings must be ASCII, up to {2 * RegisterDecoder.MaxStringLength} characters");
+                return Arr(sw);
+            }
+            return Arr(RegisterEncoder.Encode(TypeConverter.ToNumber(v), f, Order(order)));
+        }));
 
         engine.SetValue("__sleep", new Action<double>(ms =>
         {

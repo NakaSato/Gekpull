@@ -191,7 +191,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
             while (i < Registers.Count)
             {
                 var owner = Registers[i];
-                int w = Math.Max(1, RegisterDecoder.WordCount(owner.Format));
+                int w = Math.Max(1, owner.WordCount);
                 var name = owner.Group?.Trim();
                 List<RegisterItemViewModel> target;
                 if (string.IsNullOrEmpty(name))
@@ -382,7 +382,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
                 i++;
                 continue;
             }
-            int w = RegisterDecoder.WordCount(row.Format);
+            int w = row.WordCount;
             if (i + w <= r.Values.Length)
                 result[i] = row.Engineering(r.Values.AsSpan(i, w));
             i += w;
@@ -438,7 +438,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         while (i < n)
         {
             var row = Registers[i];
-            int w = RegisterDecoder.WordCount(row.Format);
+            int w = row.WordCount;
             row.ShowDecoded(values.AsSpan(i, Math.Min(w, n - i)));
             for (int k = 1; k < w && i + k < n; k++)
                 Registers[i + k].ShowContinuation(row);

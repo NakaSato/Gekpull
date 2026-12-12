@@ -46,8 +46,13 @@ public partial class SimRegisterViewModel : ViewModelBase
     public partial string? Name { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsMultiWord))]
+    [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(WordCount), nameof(IsString), nameof(UsesByteOrder))]
     public partial DataFormat Format { get; set; } = DataFormat.UInt16;
+
+    /// <summary>Length in registers when <see cref="Format"/> is String.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(WordCount), nameof(UsesByteOrder))]
+    public partial int StringLength { get; set; } = RegisterDecoder.DefaultStringLength;
 
     [ObservableProperty] public partial ByteOrder ByteOrder { get; set; } = ByteOrder.ABCD;
 
@@ -74,20 +79,37 @@ public partial class SimRegisterViewModel : ViewModelBase
     public WorkspaceSimRegister? ToModel(ushort raw)
     {
         var m = new WorkspaceSimRegister(Address, raw, string.IsNullOrWhiteSpace(Name) ? null : Name, Format, ByteOrder,
-            HasGenerator ? Generator : null);
+            HasGenerator ? Generator : null, IsString ? StringLength : null);
         return m == new WorkspaceSimRegister(Address) ? null : m;
     }
 
     public string TableText => Table == SimTable.InputRegisters ? "Input register (3x)" : "Holding register (4x)";
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {AddressText}" : Name;
     public string RawHex => $"0x{Raw:X4}";
-    public bool IsMultiWord => RegisterDecoder.WordCount(Format) > 1;
+    public int WordCount => RegisterDecoder.WordCount(Format, StringLength);
+    public bool IsMultiWord => WordCount > 1;
+    public bool IsString => Format == DataFormat.String;
+    public bool UsesByteOrder => RegisterDecoder.UsesByteOrder(Format, StringLength);
     public bool HasGenerator => Generator.IsActive;
     public string GeneratorSummary => IsContinuation ? "" : HasGenerator ? Generator.Summary : "—";
     /// <summary>Hand edits are off for continuation rows and while a generator drives the value.</summary>
     public bool IsEditable => !IsContinuation && !HasGenerator;
 
-    partial void OnFormatChanged(DataFormat value) => LayoutChanged?.Invoke(this, EventArgs.Empty);
+    partial void OnFormatChanged(DataFormat value)
+    {
+        if (!RegisterDecoder.IsNumeric(value) && HasGenerator)
+            Generator = GeneratorSettings.None; // generators make numbers
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    partial void OnStringLengthChanged(int value)
+    {
+        int clamped = Math.Clamp(value, 1, RegisterDecoder.MaxStringLength);
+        if (clamped != value)
+            StringLength = clamped;
+        else if (IsString)
+            LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
     partial void OnByteOrderChanged(ByteOrder value) => LayoutChanged?.Invoke(this, EventArgs.Empty);
     partial void OnIsContinuationChanged(bool value) => OnPropertyChanged(nameof(GeneratorSummary));
 
@@ -121,21 +143,9 @@ public partial class SimRegisterViewModel : ViewModelBase
     }
 
     /// <summary>Text shown for a value; <see cref="RegisterEncoder.TryParse"/> reads it back.</summary>
-    public static string FormatValue(ReadOnlySpan<ushort> words, DataFormat f, ByteOrder order)
-    {
-        if (!RegisterDecoder.TryDecode(words, f, order, out var v, out var exact))
-            return $"(needs {RegisterDecoder.WordCount(f)} registers)";
-        return f switch
-        {
-            DataFormat.Hex16 => $"0x{(ushort)v:X4}",
-            DataFormat.Binary16 => Bits((ushort)v),
-            _ => exact,
-        };
-    }
-
-    private static string Bits(ushort v)
-    {
-        var b = Convert.ToString(v, 2).PadLeft(16, '0');
-        return $"{b[..4]} {b[4..8]} {b[8..12]} {b[12..]}";
-    }
+    public static string FormatValue(ReadOnlySpan<ushort> words, DataFormat f, ByteOrder order) =>
+        RegisterDecoder.Text(words, f, order)
+        ?? (f != DataFormat.String && words.Length < RegisterDecoder.WordCount(f)
+            ? $"(needs {RegisterDecoder.WordCount(f)} registers)"
+            : $"(not {f}: 0x{(words.Length > 0 ? words[0] : 0):X4}…)");
 }

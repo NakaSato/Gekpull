@@ -302,4 +302,86 @@ public sealed class IntegrationTests : IAsyncDisposable
             AddressDisplay.Mode = AddressMode.Protocol;
         }
     }
+
+    [AvaloniaFact]
+    public async Task Strings_and_byte_formats_end_to_end()
+    {
+        await StartBenchAsync();
+        var sim = Unit1.Row(SimTable.HoldingRegisters, 4)!;
+        sim.StringLength = 3;
+        sim.Format = DataFormat.String;
+        Assert.True(Unit1.TrySetValue(sim, "Pump-1", out var err), err);
+        Assert.True(Unit1.Row(SimTable.HoldingRegisters, 6)!.IsContinuation);
+
+        var s = Poll.Registers[4];
+        s.StringLength = 3;
+        s.Format = DataFormat.String;
+        await Until(() => s.Display == "Pump-1", "string decoded");
+        Assert.True(Poll.Registers[6].IsContinuation);
+        Assert.False(Poll.Registers[7].IsContinuation);
+        Assert.Null(s.Value);
+
+        // write a shorter string: the rest is NUL-padded
+        var w = new WriteValueViewModel(Poll, s);
+        Assert.Equal("Pump-1", w.ValueText);
+        w.ValueText = "Fan";
+        Assert.Contains("FC16", w.Preview);
+        await w.WriteCommand.ExecuteAsync(null);
+        Assert.True(w.ResultOk, w.Result);
+        Assert.Equal([(ushort)0x4661, (ushort)0x6E00, (ushort)0], Unit1.Store.Holding.Snapshot(4, 3));
+        w.Detach();
+
+        // an 8-bit write keeps the other byte
+        Unit1.Store.Holding.Set(8, [(ushort)0x12CD]);
+        var b = Poll.Registers[8];
+        b.Format = DataFormat.UInt8Hi;
+        await Until(() => b.Display == "18", "high byte decoded");
+        var wb = new WriteValueViewModel(Poll, b) { ValueText = "171" };
+        await wb.WriteCommand.ExecuteAsync(null);
+        Assert.True(wb.ResultOk, wb.Result);
+        Assert.Equal((ushort)0xABCD, Unit1.Store.Holding.Snapshot(8, 1)[0]);
+        wb.Detach();
+    }
+
+    [AvaloniaFact]
+    public async Task Graph_plots_registers_of_several_polls()
+    {
+        await StartBenchAsync();
+        Unit1.Store.Input.Set(0, [(ushort)77]);
+        var inputs = Conn.AddPoll("Inputs");
+        inputs.Function = PollFunction.InputRegisters;
+        inputs.Count = 2;
+        inputs.IntervalMs = 100;
+        Poll.Registers[0].Format = DataFormat.Float32;
+
+        var chart = _vm.Chart;
+        Assert.True(chart.HasSeries); // the first active poll is plotted by default
+        chart.UnplotAllCommand.Execute(null);
+        Assert.False(chart.HasSeries);
+        Assert.True(chart.Plot(Poll, 0));
+        Assert.True(chart.Plot(inputs, 0));
+        Assert.Equal(["Poll 1 / Reg 0", "Inputs / Reg 0"], chart.PlottedSeries.Select(x => x.Label));
+
+        var seen = new Dictionary<SeriesKey, double>();
+        await Until(() =>
+        {
+            while (chart.TryDequeue(out _, out var pts))
+                foreach (var p in pts)
+                    seen[p.Key] = p.Value;
+            return seen.Count == 2;
+        }, "samples from both polls");
+        Assert.Equal(230.5, seen[new SeriesKey(Poll.Id, 0)]);
+        Assert.Equal(77, seen[new SeriesKey(inputs.Id, 0)]);
+
+        // the selection survives a range change, and is saved in the workspace
+        inputs.Count = 3;
+        Assert.Contains(chart.PlottedSeries, x => x.Poll == inputs);
+        var saved = chart.ToModel();
+        Assert.Equal([new WorkspaceChartSeries("Conn 1", "Poll 1", 0), new WorkspaceChartSeries("Conn 1", "Inputs", 0)], saved);
+
+        Conn.Polls.Remove(inputs);
+        Assert.Single(chart.PlottedSeries);
+        chart.Apply([new WorkspaceChartSeries("Conn 1", "Poll 1", 2)]);
+        Assert.Equal((ushort)2, Assert.Single(chart.PlottedSeries).Row.Address);
+    }
 }

@@ -109,7 +109,7 @@ public partial class SimSlaveViewModel : ViewModelBase
         for (int i = 0; i < rows.Count;)
         {
             var owner = rows[i];
-            int n = RegisterDecoder.WordCount(owner.Format);
+            int n = owner.WordCount;
             int avail = Math.Min(n, words.Length - i);
             owner.ShowOwner(words.AsSpan(i, avail));
             for (int k = 1; k < avail; k++)
@@ -140,18 +140,23 @@ public partial class SimSlaveViewModel : ViewModelBase
     public bool TrySetValue(SimRegisterViewModel row, string text, out string error)
     {
         error = "";
-        int n = RegisterDecoder.WordCount(row.Format);
+        int n = row.WordCount;
         if (row.Address + n > RegisterCount)
         {
             error = $"{row.Format} at {row.Address} needs {n} registers; the table ends at {RegisterCount - 1}.";
         }
-        else if (!RegisterEncoder.TryParse(text, row.Format, row.ByteOrder, out var words))
+        else if (!RegisterEncoder.TryParse(text, row.Format, row.ByteOrder, out var words, row.StringLength))
         {
-            error = $"'{text}' is not a valid {row.Format} value.";
+            error = row.IsString
+                ? $"Text must be ASCII and at most {2 * n} characters."
+                : $"'{text}' is not a valid {row.Format} value.";
         }
         else
         {
-            Store.Registers(row.Table).Set(row.Address, words);
+            var store = Store.Registers(row.Table);
+            if (RegisterDecoder.IsByte(row.Format))
+                words[0] = RegisterEncoder.MergeByte(row.Format, words[0], store.Snapshot(row.Address, 1)[0]);
+            store.Set(row.Address, words);
         }
         Relayout(row.Table); // show the stored value (or put the old one back)
         return error.Length == 0;
@@ -198,6 +203,7 @@ public partial class SimSlaveViewModel : ViewModelBase
                 continue;
             store.Set(r.Address, [r.Raw]);
             row.Name = r.Name;
+            row.StringLength = r.Length ?? RegisterDecoder.DefaultStringLength;
             row.Format = r.Format;
             row.ByteOrder = r.ByteOrder;
             if (r.Generator is { IsActive: true } g)
@@ -233,11 +239,13 @@ public partial class SimSlaveViewModel : ViewModelBase
         {
             if (!row.HasGenerator || row.IsContinuation)
                 continue;
-            int n = RegisterDecoder.WordCount(row.Format);
-            if (row.Address + n > rows.Count)
+            int n = row.WordCount;
+            if (row.Address + n > rows.Count || !RegisterDecoder.IsNumeric(row.Format))
                 continue;
             double t = Stopwatch.GetElapsedTime(row.GeneratorStart, now).TotalSeconds;
             var words = RegisterEncoder.Encode(row.Generator.Evaluate(t, _rng), row.Format, row.ByteOrder);
+            if (RegisterDecoder.IsByte(row.Format))
+                words[0] = RegisterEncoder.MergeByte(row.Format, words[0], store.Snapshot(row.Address, 1)[0]);
             store.Set(row.Address, words);
             // update only this row and its continuation rows; the layout hasn't changed
             row.ShowOwner(words);

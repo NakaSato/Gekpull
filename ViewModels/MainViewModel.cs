@@ -107,8 +107,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         if (value is ModbusPollViewModel poll)
         {
             SelectedConnection = poll.Connection;
-            if (Chart.Source is null)
-                Chart.Source = poll;
+            if (!Chart.HasSeries)
+                Chart.PlotAll(poll); // the graph shows something until the user picks series
         }
     }
 
@@ -155,8 +155,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             p.StopCsvLog();
             AllPolls.Remove(p);
             Close(p);
-            if (Chart.Source == p)
-                Chart.Source = AllPolls.FirstOrDefault();
         }
         foreach (ModbusPollViewModel p in e.NewItems ?? Array.Empty<ModbusPollViewModel>())
             AllPolls.Add(p);
@@ -279,7 +277,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     }
 
     public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
-        AddressDisplay.Mode);
+        AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null);
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -322,6 +320,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             Scripts.Apply(scripts);
         if (Connections.Count == 0)
             AddConnection().AddPoll();
+        if (ws.Chart is { } chart)
+            Chart.Apply(chart);
         if (AllPolls.FirstOrDefault() is { } first)
         {
             Open(first);

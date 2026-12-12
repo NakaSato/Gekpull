@@ -29,6 +29,7 @@ public partial class WriteValueViewModel : ViewModelBase
         CoilOn = row.Raw == 0; // offer the opposite of the current state
         ValueText = row.Value is { } v ? v.ToString("G15", Inv)
             : row.Format == DataFormat.Hex16 ? $"0x{row.Raw:X4}"
+            : !row.SupportsScaling && row.Display.Length > 0 && !row.Display.StartsWith('(') ? row.Display // string, date, bits
             : row.Raw.ToString(Inv);
         Poll.Connection.PropertyChanged += OnConnectionChanged;
         Update();
@@ -61,7 +62,8 @@ public partial class WriteValueViewModel : ViewModelBase
             if (Coils)
                 return $"Coil {Row.Address}";
             var s = $"{Row.DisplayName} · address {Row.Address} · {Row.Format}";
-            if (Row.IsMultiWord) s += $" {Row.ByteOrder}";
+            if (Row.IsString) s += $" ({Row.WordCount} registers)";
+            if (Row.UsesByteOrder) s += $" {Row.ByteOrder}";
             if (Row.SupportsScaling && (Row.Scale != 1 || Row.Offset != 0))
                 s += $" · raw × {Row.Scale.ToString(Inv)}" + (Row.Offset != 0 ? $" + {Row.Offset.ToString(Inv)}" : "");
             if (!string.IsNullOrWhiteSpace(Row.Unit)) s += $" · {Row.Unit}";
@@ -114,6 +116,8 @@ public partial class WriteValueViewModel : ViewModelBase
         {
             _request = new WriteRequest(Poll.SlaveId, false, Row.Address, words, ForceMultiple);
             Preview = Describe(_request) + $"\nReads back as: {ReadBack(words)}";
+            if (RegisterDecoder.IsByte(Row.Format))
+                Preview += $"\nThe other byte keeps its last read value (register was 0x{Row.Raw:X4}).";
         }
         if (_request is not null && !Poll.Connection.IsOpen)
             Warning = $"{Poll.Connection.Name} is not connected. Connect it to write.";
@@ -131,12 +135,22 @@ public partial class WriteValueViewModel : ViewModelBase
     {
         problem = "";
         words = [];
+        if (Row.IsString)
+        {
+            if (RegisterEncoder.TryParse(ValueText, Row.Format, Row.ByteOrder, out words, Row.StringLength))
+                return true;
+            problem = $"Text must be ASCII and at most {2 * Row.WordCount} characters ({Row.WordCount} registers).";
+            return false;
+        }
         var text = ValueText?.Trim() ?? "";
         bool scaled = Row.SupportsScaling && (Row.Scale != 1 || Row.Offset != 0);
         if (!scaled)
         {
             if (RegisterEncoder.TryParse(text, Row.Format, Row.ByteOrder, out words))
+            {
+                MergeByte(words);
                 return CheckRange(words, double.TryParse(text, NumberStyles.Float, Inv, out var d) ? d : null);
+            }
             problem = $"'{text}' is not a valid {Row.Format} value.";
             return false;
         }
@@ -154,7 +168,15 @@ public partial class WriteValueViewModel : ViewModelBase
         if (Row.Format is not (DataFormat.Float32 or DataFormat.Float64))
             raw = Math.Round(raw, MidpointRounding.AwayFromZero);
         words = RegisterEncoder.Encode(raw, Row.Format, Row.ByteOrder);
+        MergeByte(words);
         return CheckRange(words, eng);
+    }
+
+    /// <summary>8-bit formats write the whole register: keep the other byte as last read.</summary>
+    private void MergeByte(ushort[] words)
+    {
+        if (words.Length == 1)
+            words[0] = RegisterEncoder.MergeByte(Row.Format, words[0], Row.Raw);
     }
 
     /// <summary>Warns when the device would not read back what was typed (out of range, rounding, float precision).</summary>

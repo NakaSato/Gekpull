@@ -181,9 +181,13 @@
             </Grid>
             <TextBlock Text="Format" />
             <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch" />
-            <TextBlock Text="Byte order (32/64-bit)" />
+            <StackPanel Spacing="4" IsVisible="{Binding IsString}">
+              <TextBlock Text="Length (registers, 2 characters each)" />
+              <NumericUpDown Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <TextBlock Text="Byte order (32/64-bit, string byte swap)" />
             <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
-                      IsEnabled="{Binding IsMultiWord}" />
+                      IsEnabled="{Binding UsesByteOrder}" />
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding SupportsScaling}">
               <TextBlock Text="Scale (×)" />
               <TextBlock Grid.Column="2" Text="Offset (+)" />

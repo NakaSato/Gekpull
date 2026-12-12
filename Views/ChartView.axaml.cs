@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -19,9 +19,11 @@ namespace Gekpull.Views;
 public partial class ChartView : UserControl
 {
     private readonly DispatcherTimer _renderTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    /// <summary>Plottable per series index (index i = register StartAddress + i).</summary>
-    private readonly Dictionary<int, DataLogger> _loggers = [];
-    private readonly ScottPlot.IPalette _palette = new ScottPlot.Palettes.Category10();
+    /// <summary>One line per plotted register (poll + address).</summary>
+    private readonly Dictionary<SeriesKey, DataLogger> _loggers = [];
+    /// <summary>Colour of each series ever plotted, so a line keeps its colour when others come and go.</summary>
+    private readonly Dictionary<SeriesKey, ScottPlot.Color> _colors = [];
+    private readonly ScottPlot.IPalette _palette = new ScottPlot.Palettes.Category20();
     private ChartViewModel? _vm;
     private DateTime? _t0;
 
@@ -37,11 +39,17 @@ public partial class ChartView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_vm is not null)
-            _vm.SeriesReset -= OnSeriesReset;
+        {
+            _vm.PlottedChanged -= OnPlottedChanged;
+            _vm.Cleared -= OnCleared;
+        }
         _vm = DataContext as ChartViewModel;
         if (_vm is not null)
-            _vm.SeriesReset += OnSeriesReset;
-        OnSeriesReset(null, EventArgs.Empty);
+        {
+            _vm.PlottedChanged += OnPlottedChanged;
+            _vm.Cleared += OnCleared;
+        }
+        OnCleared(null, EventArgs.Empty);
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -56,46 +64,52 @@ public partial class ChartView : UserControl
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void OnSeriesReset(object? sender, EventArgs e)
+    /// <summary>Empties every line: removes them all and adds back the plotted ones.</summary>
+    private void OnCleared(object? sender, EventArgs e)
     {
         Plot.Plot.Clear();
-        // The Series panel is the legend (it hides the 2nd-4th words of 32/64-bit values); ScottPlot's own would list them all.
+        // The Series panel is the legend; ScottPlot's own would be crowded
         Plot.Plot.HideLegend();
         _loggers.Clear();
         _t0 = null;
+        OnPlottedChanged(null, EventArgs.Empty);
+    }
 
-        if (_vm is not null)
+    /// <summary>Adds a line for each newly ticked register and removes the lines of unticked ones.</summary>
+    private void OnPlottedChanged(object? sender, EventArgs e)
+    {
+        if (_vm is null)
+            return;
+        var plotted = _vm.PlottedSeries;
+        var keys = new HashSet<SeriesKey>();
+        foreach (var item in plotted)
         {
-            for (int i = 0; i < _vm.Series.Count; i++)
+            keys.Add(item.Key);
+            if (!_colors.TryGetValue(item.Key, out var color))
+                _colors[item.Key] = color = _palette.GetColor(_colors.Count);
+            if (!_loggers.ContainsKey(item.Key))
             {
-                var item = _vm.Series[i];
-                var color = _palette.GetColor(i);
                 var logger = Plot.Plot.Add.DataLogger();
                 logger.Color = color;
                 logger.LineWidth = 2;
-                logger.LegendText = item.Row.DisplayName;
+                logger.LegendText = item.Label;
                 logger.ManageAxisLimits = false; // axes are handled in Render() across all series together
-                _loggers[i] = logger;
-
-                item.Brush = new SolidColorBrush(Color.FromArgb(color.A, color.R, color.G, color.B));
-                item.PropertyChanged += OnSeriesItemChanged;
+                _loggers[item.Key] = logger;
             }
+            item.Brush = new SolidColorBrush(Color.FromArgb(color.A, color.R, color.G, color.B));
         }
-        Plot.Refresh();
-    }
-
-    private void OnSeriesItemChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(SeriesItemViewModel.IsVisible)
-            && sender is SeriesItemViewModel item
-            && _vm is not null
-            && _loggers.TryGetValue(_vm.Series.IndexOf(item), out var logger))
+        foreach (var g in _vm.Groups)
+            foreach (var item in g.Items)
+                if (!item.IsPlotted)
+                    item.Brush = null;
+        foreach (var key in _loggers.Keys.Where(k => !keys.Contains(k)).ToList())
         {
-            logger.IsVisible = item.IsVisible;
-            if (_vm.Follow)
-                FitY(Plot.Plot.Axes.GetLimits().Left);
-            Plot.Refresh();
+            Plot.Plot.Remove(_loggers[key]);
+            _loggers.Remove(key);
         }
+        if (_vm.Follow)
+            FitY(Plot.Plot.Axes.GetLimits().Left);
+        Plot.Refresh();
     }
 
     private void Render()
@@ -105,13 +119,13 @@ public partial class ChartView : UserControl
 
         bool added = false;
         double lastX = 0;
-        while (_vm.TryDequeue(out var timestamp, out var values))
+        while (_vm.TryDequeue(out var timestamp, out var points))
         {
             _t0 ??= timestamp;
-            lastX = (timestamp - _t0.Value).TotalSeconds;
-            for (int i = 0; i < values.Length; i++)
-                if (values[i] is { } v && double.IsFinite(v) && _loggers.TryGetValue(i, out var logger))
-                    logger.Add(lastX, v);
+            lastX = Math.Max(lastX, (timestamp - _t0.Value).TotalSeconds);
+            foreach (var p in points)
+                if (double.IsFinite(p.Value) && _loggers.TryGetValue(p.Key, out var logger))
+                    logger.Add((timestamp - _t0.Value).TotalSeconds, p.Value);
             added = true;
         }
 
@@ -137,8 +151,6 @@ public partial class ChartView : UserControl
         double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
         foreach (var logger in _loggers.Values)
         {
-            if (!logger.IsVisible)
-                continue;
             foreach (var c in logger.Data.Coordinates)
                 if (c.X >= fromX)
                 {

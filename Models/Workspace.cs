@@ -14,7 +14,7 @@ namespace Gekpull.Models;
 /// so older files still load and older versions ignore what they don't know.
 /// </summary>
 public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
-    AddressMode AddressMode = AddressMode.Protocol)
+    AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -52,7 +52,8 @@ public sealed record WorkspaceRegister(
     ushort Address, string? Alias = null, string? Unit = null, DataFormat Format = DataFormat.UInt16,
     ByteOrder ByteOrder = ByteOrder.ABCD, double Scale = 1, double Offset = 0, int? Decimals = null,
     double? AlarmLow = null, double? AlarmHigh = null,
-    string? Comment = null, string? Foreground = null, string? Background = null, string? Group = null);
+    string? Comment = null, string? Foreground = null, string? Background = null, string? Group = null,
+    int? Length = null);
 
 /// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
 public sealed record WorkspaceSimulator(
@@ -67,7 +68,10 @@ public sealed record WorkspaceSimSlave(
 /// <summary>A simulator register that isn't all defaults: its raw word, how it's shown, and its generator.</summary>
 public sealed record WorkspaceSimRegister(
     ushort Address, ushort Raw = 0, string? Name = null, DataFormat Format = DataFormat.UInt16,
-    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null);
+    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null, int? Length = null);
+
+/// <summary>A register plotted on the Graph page, by connection and poll name.</summary>
+public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address);
 
 /// <summary>A JavaScript script from the Scripts tab.</summary>
 public sealed record WorkspaceScript(string Name, string Code);

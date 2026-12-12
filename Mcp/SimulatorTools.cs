@@ -1,0 +1,254 @@
+using System;
+using System.ComponentModel;
+using System.IO.Ports;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Gekpull.Models;
+using Gekpull.Simulator;
+using Gekpull.ViewModels;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+
+namespace Gekpull.Mcp;
+
+/// <summary>
+/// MCP tools for the Slave Simulator tab. Like <see cref="GekpullTools"/>, every call runs on the UI thread
+/// and goes through <see cref="SimulatorViewModel"/>, so the user sees each change. These tools write only the
+/// simulator's own registers (a local test device), never a real device's. Errors are thrown as McpException.
+/// </summary>
+[McpServerToolType]
+public sealed class SimulatorTools(SimulatorViewModel sim)
+{
+    private static Task<T> Ui<T>(Func<T> f) => Dispatcher.UIThread.InvokeAsync(f).GetTask();
+    private static Task<T> Ui<T>(Func<Task<T>> f) => Dispatcher.UIThread.InvokeAsync(f);
+
+    [McpServerTool(Name = "sim_get_status", ReadOnly = true, Idempotent = true)]
+    [Description("Slave simulator state: running/listening, transport and endpoint (TCP bind:port or serial settings), status message, " +
+                 "and the simulated slaves (unit ID, register count, active generators).")]
+    public Task<SimStatusDto> GetStatus() => Ui(Status);
+
+    [McpServerTool(Name = "sim_start")]
+    [Description("Start the slave simulator so a Modbus master can connect to it. Omitted arguments keep their current values " +
+                 "(defaults: TCP on 127.0.0.1:1502). If it's already running it is restarted with the new settings.")]
+    public Task<SimStatusDto> Start(
+        [Description("tcp or rtu.")] string? transport = null,
+        [Description("TCP port to listen on, 1-65535.")] int? port = null,
+        [Description("TCP bind address: 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces).")] string? bindAddress = null,
+        [Description("RTU: serial port, e.g. /dev/cu.usbserial-110 or COM3.")] string? serialPort = null,
+        [Description("RTU: baud rate, e.g. 9600, 19200, 115200.")] int? baudRate = null,
+        [Description("RTU: None, Even or Odd.")] string? parity = null,
+        [Description("RTU: 7 or 8.")] int? dataBits = null,
+        [Description("RTU: 1 or 2.")] int? stopBits = null) =>
+        Ui(async () =>
+        {
+            if (sim.IsRunning)
+                await sim.StopCommand.ExecuteAsync(null);
+
+            if (transport is not null)
+                sim.Transport = transport.Trim().ToLowerInvariant() switch
+                {
+                    "tcp" => SimTransport.Tcp,
+                    "rtu" or "serial" => SimTransport.Rtu,
+                    _ => throw new McpException($"Unknown transport '{transport}': use tcp or rtu."),
+                };
+            if (port is { } p)
+                sim.TcpPort = p is > 0 and < 65536 ? p : throw new McpException("port must be 1-65535");
+            if (bindAddress is not null) sim.BindAddress = bindAddress;
+            if (serialPort is not null)
+            {
+                sim.RefreshPortsCommand.Execute(null);
+                if (!sim.Ports.Contains(serialPort))
+                    throw new McpException($"Serial port '{serialPort}' not found. Available: {string.Join(", ", sim.Ports)}");
+                sim.PortName = serialPort;
+            }
+            if (baudRate is { } b) sim.BaudRate = b;
+            if (parity is not null)
+                sim.Parity = Enum.TryParse<Parity>(parity, true, out var par) && par is Parity.None or Parity.Even or Parity.Odd
+                    ? par : throw new McpException($"Unknown parity '{parity}'.");
+            if (dataBits is { } db)
+                sim.DataBits = db is 7 or 8 ? db : throw new McpException("dataBits must be 7 or 8");
+            if (stopBits is { } sb)
+                sim.StopBits = sb switch { 1 => StopBits.One, 2 => StopBits.Two, _ => throw new McpException("stopBits must be 1 or 2") };
+
+            sim.Start();
+            if (!sim.IsRunning)
+                throw new McpException($"Simulator did not start: {sim.Status}");
+
+            // Binding happens on the background task; give it a moment so the status says Running or why not.
+            for (int i = 0; i < 20 && sim.IsRunning && !sim.IsListening; i++)
+                await Task.Delay(50);
+            if (!sim.IsRunning)
+                throw new McpException($"Simulator stopped: {sim.Status}");
+            return Status();
+        });
+
+    [McpServerTool(Name = "sim_stop", Idempotent = true)]
+    [Description("Stop the slave simulator (closes the TCP listener or serial port; register values are kept).")]
+    public Task<SimStatusDto> Stop() => Ui(async () =>
+    {
+        if (sim.IsRunning)
+            await sim.StopCommand.ExecuteAsync(null);
+        return Status();
+    });
+
+    [McpServerTool(Name = "sim_add_slave")]
+    [Description("Add a simulated slave with its own holding (4x) and input (3x) registers, addresses 0..registerCount-1, all 0. " +
+                 "If the simulator is running it restarts (connected masters must reconnect).")]
+    public Task<SimStatusDto> AddSlave(
+        [Description("Unit ID 1-247, unique.")] int unitId,
+        [Description("Number of registers per table, 1-10000 (default 100).")] int registerCount = 100) =>
+        Ui(async () =>
+        {
+            try
+            {
+                var slave = await sim.AddSlaveAsync(unitId, registerCount);
+                sim.SelectedSlave = slave;
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new McpException(ex.Message);
+            }
+            sim.Status = $"[MCP] added unit {unitId} ({registerCount} registers)";
+            return Status();
+        });
+
+    [McpServerTool(Name = "sim_read_registers", ReadOnly = true, Idempotent = true)]
+    [Description("Read the simulator's own registers as shown in its table: address, name, format, decoded value, raw word and generator. " +
+                 "Continuation rows (2nd-4th word of a 32/64-bit value) are left out unless includeContinuation is true.")]
+    public Task<SimRegisterDto[]> ReadRegisters(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("holding (4x, default) or input (3x).")] string table = "holding",
+        [Description("First address (default 0).")] int start = 0,
+        [Description("Number of rows, 1-500 (default 20).")] int count = 20,
+        [Description("Include continuation rows.")] bool includeContinuation = false) =>
+        Ui(() =>
+        {
+            var slave = Slave(unitId);
+            var t = ParseTable(table);
+            if (count is < 1 or > 500) throw new McpException("count must be 1-500");
+            return slave.RowsOf(t).Skip(Math.Max(start, 0)).Take(count)
+                .Where(r => includeContinuation || !r.IsContinuation)
+                .Select(r => Dto(slave, r)).ToArray();
+        });
+
+    [McpServerTool(Name = "sim_set_register", Idempotent = true)]
+    [Description("Set a simulator register's value, optionally changing its format first (a 32-bit format also uses the next register, " +
+                 "a 64-bit one the next three). This writes only the simulator's local test data. A generator on that register is cleared.")]
+    public Task<SimRegisterDto> SetRegister(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Register address (0-based).")] int address,
+        [Description("Value as text: a decimal number, or 0x1A2B for hex. 64-bit integers are exact.")] string value,
+        [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64. Omit to keep the current format.")] string? format = null,
+        [Description("ABCD (big-endian, default), CDAB, BADC or DCBA. Only for 32/64-bit formats.")] string? byteOrder = null,
+        [Description("holding (4x, default) or input (3x).")] string table = "holding",
+        [Description("Optional display name for the register.")] string? name = null) =>
+        Ui(() =>
+        {
+            var slave = Slave(unitId);
+            var row = Row(slave, table, address);
+            if (format is not null)
+                row.Format = Enum.TryParse<DataFormat>(format, true, out var f) ? f : throw new McpException($"Unknown format '{format}'.");
+            if (byteOrder is not null)
+                row.ByteOrder = Enum.TryParse<ByteOrder>(byteOrder, true, out var o) ? o : throw new McpException($"Unknown byte order '{byteOrder}'.");
+            if (name is not null)
+                row.Name = name;
+            if (row.IsContinuation)
+                throw new McpException($"Address {address} is part of a multi-register value that starts earlier; set that register, or change its format first.");
+            if (row.HasGenerator)
+                slave.SetGenerator(row, GeneratorSettings.None);
+            if (!slave.TrySetValue(row, value, out var error))
+                throw new McpException(error);
+            sim.SelectedSlave = slave;
+            sim.Status = $"[MCP] unit {unitId} {row.Table} {address} = {row.ValueText} ({row.Format})";
+            return Dto(slave, row);
+        });
+
+    [McpServerTool(Name = "sim_set_generator", Idempotent = true)]
+    [Description("Attach a value generator to a simulator register; it updates every 100 ms in the register's format. " +
+                 "kind: None (stop), Ramp (Min→Max over duration), Sine (offset + amplitude·sin(2πt/duration)), Random (uniform Min..Max), " +
+                 "Easing (Min→Max along an easing function over duration). Omitted parameters use the register's current generator values, else defaults.")]
+    public Task<SimRegisterDto> SetGenerator(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Register address (0-based); must be the first register of its value.")] int address,
+        [Description("None, Ramp, Sine, Random or Easing.")] string kind,
+        [Description("holding (4x, default) or input (3x).")] string table = "holding",
+        [Description("Ramp/Random/Easing: lowest value.")] double? min = null,
+        [Description("Ramp/Random/Easing: highest value.")] double? max = null,
+        [Description("Seconds: ramp/easing duration or sine period (default 10).")] double? duration = null,
+        [Description("Sine: amplitude.")] double? amplitude = null,
+        [Description("Sine: offset (centre value).")] double? offset = null,
+        [Description("Ramp/Easing: Increment (Min→Max) or Decrement (Max→Min).")] string? direction = null,
+        [Description("Ramp/Easing: Stay (hold last value), Repeat or PingPong.")] string? end = null,
+        [Description("Easing: Linear, EaseIn/EaseOut/EaseInOut + Quad, Cubic, Sine, Back, Bounce or Elastic (e.g. EaseOutElastic).")] string? function = null) =>
+        Ui(() =>
+        {
+            var slave = Slave(unitId);
+            var row = Row(slave, table, address);
+            if (row.IsContinuation)
+                throw new McpException($"Address {address} is part of a multi-register value that starts earlier.");
+
+            var g = row.Generator with
+            {
+                Kind = Parse<GeneratorKind>(kind, nameof(kind)),
+            };
+            if (min is { } mn) g = g with { Min = mn };
+            if (max is { } mx) g = g with { Max = mx };
+            if (duration is { } d) g = g with { Duration = d is > 0 and <= 86400 ? d : throw new McpException("duration must be > 0 and <= 86400 s") };
+            if (amplitude is { } a) g = g with { Amplitude = a };
+            if (offset is { } of) g = g with { Offset = of };
+            if (direction is not null) g = g with { Direction = Parse<EasingDirection>(direction, nameof(direction)) };
+            if (end is not null) g = g with { End = Parse<EndBehavior>(end.Replace("-", ""), nameof(end)) };
+            if (function is not null) g = g with { Function = Parse<EasingFunction>(function, nameof(function)) };
+
+            slave.SetGenerator(row, g);
+            sim.SelectedSlave = slave;
+            sim.Status = $"[MCP] unit {unitId} {row.Table} {address}: {(g.IsActive ? g.Summary : "generator cleared")}";
+            return Dto(slave, row);
+        });
+
+    // ---------- helpers (UI thread) ----------
+
+    private SimStatusDto Status() => new(
+        sim.IsRunning, sim.IsListening, sim.StateText, sim.Status, sim.Transport.ToString(),
+        sim.Transport == SimTransport.Tcp
+            ? $"{sim.BindAddress}:{sim.TcpPort}"
+            : $"{sim.PortName} {sim.BaudRate} {sim.DataBits}{sim.Parity.ToString()[0]}{(sim.StopBits == StopBits.Two ? 2 : 1)}",
+        sim.Slaves.Select(s => new SimSlaveDto(s.UnitId, s.RegisterCount,
+            s.HoldingRows.Concat(s.InputRows).Count(r => r.HasGenerator && !r.IsContinuation))).ToArray());
+
+    private SimSlaveViewModel Slave(int unitId) => sim.FindSlave(unitId)
+        ?? throw new McpException($"No simulated slave with unit ID {unitId}. Slaves: {string.Join(", ", sim.Slaves.Select(s => s.UnitId))}");
+
+    private static SimRegisterViewModel Row(SimSlaveViewModel slave, string table, int address) =>
+        slave.Row(ParseTable(table), address)
+        ?? throw new McpException($"Address {address} is outside 0..{slave.RegisterCount - 1} for unit {slave.UnitId}.");
+
+    private static SimTable ParseTable(string table) => table.Trim().ToLowerInvariant() switch
+    {
+        "holding" or "4x" or "hr" or "holdingregisters" => SimTable.HoldingRegisters,
+        "input" or "3x" or "ir" or "inputregisters" => SimTable.InputRegisters,
+        _ => throw new McpException($"Unknown table '{table}': use holding or input."),
+    };
+
+    private static T Parse<T>(string text, string what) where T : struct, Enum =>
+        Enum.TryParse<T>(text.Trim(), true, out var v) && Enum.IsDefined(v)
+            ? v
+            : throw new McpException($"Unknown {what} '{text}'. Use one of: {string.Join(", ", Enum.GetNames<T>())}.");
+
+    private static SimRegisterDto Dto(SimSlaveViewModel slave, SimRegisterViewModel r)
+    {
+        int n = r.IsContinuation ? 1 : RegisterDecoder.WordCount(r.Format);
+        var words = slave.Store.Registers(r.Table).Snapshot(r.Address, n);
+        return new SimRegisterDto(slave.UnitId, r.Table == SimTable.InputRegisters ? "input" : "holding", r.Address, r.DisplayName,
+            r.Format.ToString(), r.ByteOrder.ToString(), r.ValueText, words.Select(w => (int)w).ToArray(),
+            r.HasGenerator ? r.Generator.Summary : null, r.IsContinuation);
+    }
+}
+
+public sealed record SimSlaveDto(int UnitId, int RegisterCount, int ActiveGenerators);
+
+public sealed record SimStatusDto(bool Running, bool Listening, string State, string Status, string Transport, string Endpoint, SimSlaveDto[] Slaves);
+
+public sealed record SimRegisterDto(int UnitId, string Table, int Address, string Name, string Format, string ByteOrder,
+    string Value, int[] Words, string? Generator, bool Continuation);

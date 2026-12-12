@@ -1,0 +1,99 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gekpull.ViewModels"
+        xmlns:sp="clr-namespace:ScottPlot.Avalonia;assembly=ScottPlot.Avalonia"
+        x:Class="Gekpull.Views.GeneratorDialog"
+        x:DataType="vm:GeneratorDialogViewModel"
+        Icon="/Assets/icon/gekpull.ico"
+        Title="Value Generator"
+        Width="860" Height="540" MinWidth="680" MinHeight="440"
+        WindowStartupLocation="CenterOwner">
+
+    <Window.Styles>
+        <Style Selector="StackPanel.field">
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Opacity" Value="0.8" />
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="16">
+        <!-- Header -->
+        <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,12">
+            <TextBlock Text="Value generator" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Target}" Opacity="0.6" />
+        </StackPanel>
+
+        <!-- Buttons -->
+        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*,Auto" Margin="0,12,0,0">
+            <Button x:Name="PreviewButton" Content="▶ Preview" Click="OnPreview" IsEnabled="{Binding HasPreview}"
+                    ToolTip.Tip="Plays the generator in real time on the chart" />
+            <TextBlock x:Name="ErrorText" Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
+                       Foreground="#E5484D" TextWrapping="Wrap" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Button Content="Cancel" Click="OnCancel" IsCancel="True" MinWidth="80" />
+                <Button Content="OK" Click="OnOk" IsDefault="True" Classes="accent" MinWidth="80" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Parameters -->
+        <Border DockPanel.Dock="Left" Width="270" Margin="0,0,12,0" Padding="12,12,4,12"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+            <ScrollViewer>
+                <StackPanel Spacing="10" Margin="0,0,14,0">
+                    <StackPanel Classes="field">
+                        <TextBlock Classes="label" Text="Generator" />
+                        <ComboBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" HorizontalAlignment="Stretch" />
+                        <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                    </StackPanel>
+
+                    <StackPanel Classes="field" IsVisible="{Binding UsesFunction}">
+                        <TextBlock Classes="label" Text="Easing function" />
+                        <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" HorizontalAlignment="Stretch" />
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" RowSpacing="4" IsVisible="{Binding UsesMinMax}">
+                        <TextBlock Classes="label" Text="Min" />
+                        <TextBlock Classes="label" Grid.Column="2" Text="Max" />
+                        <TextBox Grid.Row="1" Text="{Binding Min}" />
+                        <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Max}" />
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" RowSpacing="4" IsVisible="{Binding UsesSine}">
+                        <TextBlock Classes="label" Text="Amplitude" />
+                        <TextBlock Classes="label" Grid.Column="2" Text="Offset" />
+                        <TextBox Grid.Row="1" Text="{Binding Amplitude}" />
+                        <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Offset}" />
+                    </Grid>
+
+                    <StackPanel Classes="field" IsVisible="{Binding UsesDuration}">
+                        <TextBlock Classes="label" Text="{Binding DurationLabel}" />
+                        <TextBox Text="{Binding Duration}" />
+                    </StackPanel>
+
+                    <StackPanel Classes="field" IsVisible="{Binding UsesShape}">
+                        <TextBlock Classes="label" Text="Direction" />
+                        <ComboBox ItemsSource="{Binding Directions}" SelectedItem="{Binding Direction}" HorizontalAlignment="Stretch" />
+                    </StackPanel>
+
+                    <StackPanel Classes="field" IsVisible="{Binding UsesShape}">
+                        <TextBlock Classes="label" Text="At the end" />
+                        <ComboBox ItemsSource="{Binding EndBehaviors}" SelectedItem="{Binding End}" HorizontalAlignment="Stretch" />
+                        <TextBlock Text="Stay = hold the last value · Repeat = start over · PingPong = run back and forth"
+                                   TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Preview chart -->
+        <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+            <Panel>
+                <sp:AvaPlot x:Name="Plot" IsVisible="{Binding HasPreview}" />
+                <TextBlock Text="No generator: choose one to see its curve." Opacity="0.6"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasPreview}" />
+            </Panel>
+        </Border>
+    </DockPanel>
+</Window>

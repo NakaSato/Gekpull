@@ -1,0 +1,239 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             xmlns:views="using:Gekpull.Views"
+             x:Class="Gekpull.Views.SimulatorView"
+             x:DataType="vm:SimulatorViewModel">
+  <UserControl.Styles>
+    <Style Selector="StackPanel.field">
+      <Setter Property="Margin" Value="0,0,12,8" />
+      <Setter Property="Spacing" Value="4" />
+    </Style>
+    <Style Selector="Border.panel">
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="12">
+    <!-- Transport settings + Start/Stop -->
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
+      <StackPanel Classes="field">
+        <TextBlock Text="Transport" />
+        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="90"
+                  IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+
+      <!-- TCP -->
+      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+        <TextBlock Text="Bind address" />
+        <TextBox Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding !IsRunning}"
+                 ToolTip.Tip="127.0.0.1 = this computer only, 0.0.0.0 = all network interfaces" />
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+        <TextBlock Text="Port" />
+        <TextBox Text="{Binding TcpPort}" Width="80" IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+
+      <!-- Serial RTU -->
+      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+        <TextBlock Text="Serial port" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
+                    IsEnabled="{Binding !IsRunning}" />
+          <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsRunning}" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+        <TextBlock Text="Baud" />
+        <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
+                  IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+        <TextBlock Text="Parity" />
+        <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80"
+                  IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+        <TextBlock Text="Data bits" />
+        <ComboBox ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70"
+                  IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+        <TextBlock Text="Stop bits" />
+        <ComboBox ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
+                  IsEnabled="{Binding !IsRunning}" />
+      </StackPanel>
+
+      <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
+        <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" />
+        <Button Content="Stop" Command="{Binding StopCommand}" />
+        <Border Padding="10,5" CornerRadius="12" Margin="6,0,0,0" VerticalAlignment="Center"
+                Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                     Fill="{Binding IsListening, Converter={x:Static views:StatusBrushes.OnOff}}" />
+            <TextBlock Text="{Binding StateText}" FontSize="12" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </WrapPanel>
+
+    <!-- Status line -->
+    <Border DockPanel.Dock="Bottom" Padding="0,8,0,0">
+      <SelectableTextBlock Text="{Binding Status}" />
+    </Border>
+
+    <!-- Slaves -->
+    <Border DockPanel.Dock="Left" Classes="panel" Width="200" Margin="0,0,8,0" Padding="8">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Slaves" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,8,0,0">
+          <Grid ColumnDefinitions="*,6,*" RowDefinitions="Auto,Auto" RowSpacing="4">
+            <TextBlock Text="Unit ID" FontSize="12" Opacity="0.8" />
+            <TextBlock Grid.Column="2" Text="Registers" FontSize="12" Opacity="0.8" />
+            <TextBox Grid.Row="1" Text="{Binding NewUnitId}" ToolTip.Tip="1-247" />
+            <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding NewRegisterCount}" />
+          </Grid>
+          <Grid ColumnDefinitions="*,6,*">
+            <Button Content="Add" Command="{Binding AddSlaveCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" />
+            <Button Grid.Column="2" Content="Remove" Command="{Binding RemoveSlaveCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" />
+          </Grid>
+          <TextBlock Text="Adding or removing while running restarts the network." TextWrapping="Wrap"
+                     FontSize="11" Opacity="0.55" IsVisible="{Binding IsRunning}" />
+        </StackPanel>
+        <ListBox ItemsSource="{Binding Slaves}" SelectedItem="{Binding SelectedSlave}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:SimSlaveViewModel">
+              <StackPanel Spacing="1">
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.6" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <Panel>
+      <TextBlock Text="Add a slave to simulate." Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 IsVisible="{Binding SelectedSlave, Converter={x:Static ObjectConverters.IsNull}}" />
+
+      <Panel IsVisible="{Binding SelectedSlave, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <DockPanel DataContext="{Binding SelectedSlave}" x:DataType="vm:SimSlaveViewModel">
+        <!-- Slave header: table switch + register count -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+          <TabStrip SelectedIndex="{Binding TableIndex}">
+            <TabStripItem Content="Holding registers (4x)" />
+            <TabStripItem Content="Input registers (3x)" />
+          </TabStrip>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBlock Text="Registers" VerticalAlignment="Center" Opacity="0.8" />
+            <TextBox Text="{Binding RegisterCount}" Width="80"
+                     ToolTip.Tip="Addresses 0 to count-1. Reads past the end get exception 02 (illegal data address)." />
+          </StackPanel>
+        </Grid>
+
+        <!-- Row editor -->
+        <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10">
+          <Panel>
+            <TextBlock Text="Select a register to name it, set its format and value, or attach a generator."
+                       TextWrapping="Wrap" Opacity="0.6"
+                       IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
+            <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:SimRegisterViewModel">
+                <TextBlock Text="{Binding Address, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
+                <TextBlock Text="{Binding TableText}" Opacity="0.6" FontSize="12" />
+                <TextBlock Text="Name" />
+                <TextBox Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
+                <TextBlock Text="Format" />
+                <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch"
+                          IsEnabled="{Binding !IsContinuation}" />
+                <TextBlock Text="Byte order (32/64-bit)" />
+                <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
+                          IsEnabled="{Binding IsMultiWord}" />
+                <TextBlock Text="Value" />
+                <TextBox Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}" FontFamily="monospace"
+                         IsReadOnly="{Binding !IsEditable}" KeyDown="OnValueKeyDown"
+                         ToolTip.Tip="Press Enter to write. Hex16 accepts 0x1A2B, Binary16 accepts 0101..." />
+                <TextBlock Text="{Binding RawHex, StringFormat='Raw word: {0}'}" FontSize="12" Opacity="0.6" />
+
+                <Border Classes="panel" Padding="8" Margin="0,8,0,0" IsVisible="{Binding !IsContinuation}">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="Generator" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding GeneratorSummary}" TextWrapping="Wrap" Opacity="0.8" />
+                    <Grid ColumnDefinitions="*,6,Auto">
+                      <Button Content="Edit generator…" Click="OnEditGenerator" Classes="accent"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Grid.Column="2" Content="Clear" Click="OnClearGenerator" IsEnabled="{Binding HasGenerator}" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </Panel>
+        </Border>
+
+        <!-- Register table -->
+        <Border Classes="panel">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="70,150,80,*,210" Margin="12,6">
+              <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="2" Text="Format" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="4" Text="Generator" FontWeight="SemiBold" />
+            </Grid>
+            <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" DoubleTapped="OnRowDoubleTapped">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="0" />
+                  <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+                <Style Selector="Border.row.continuation">
+                  <Setter Property="Opacity" Value="0.45" />
+                </Style>
+                <Style Selector="TextBox.cell">
+                  <Setter Property="MinHeight" Value="26" />
+                  <Setter Property="Padding" Value="6,2" />
+                  <Setter Property="Margin" Value="0,0,8,0" />
+                  <Setter Property="FontFamily" Value="monospace" />
+                </Style>
+                <Style Selector="TextBox.cell:not(:focus)">
+                  <Setter Property="BorderBrush" Value="Transparent" />
+                  <Setter Property="Background" Value="Transparent" />
+                </Style>
+                <Style Selector="TextBlock.generator.active">
+                  <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                  <Setter Property="Opacity" Value="1" />
+                </Style>
+              </ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SimRegisterViewModel">
+                  <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2">
+                    <Grid ColumnDefinitions="70,150,80,*,210">
+                      <TextBlock Grid.Column="0" Text="{Binding Address}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.6" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="3" Classes="cell" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}"
+                               IsReadOnly="{Binding !IsEditable}" KeyDown="OnValueKeyDown" GotFocus="OnCellGotFocus" />
+                      <TextBlock Grid.Column="4" Classes="generator" Classes.active="{Binding HasGenerator}"
+                                 Text="{Binding GeneratorSummary}" Opacity="0.5"
+                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                 ToolTip.Tip="Double-click a row to edit its generator" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+      </DockPanel>
+      </Panel>
+    </Panel>
+  </DockPanel>
+</UserControl>

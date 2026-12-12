@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Gekpull.Models;
+using Gekpull.Simulator;
+
+namespace Gekpull.ViewModels;
+
+/// <summary>
+/// One simulated slave: its unit ID, its <see cref="SlaveDataStore"/> and a row per register for the
+/// Holding (4x) and Input (3x) tables. Rows are kept when the register count changes (settings survive).
+/// All members run on the UI thread; master writes arrive through <see cref="OnMasterWrote"/> after a Post.
+/// </summary>
+public partial class SimSlaveViewModel : ViewModelBase
+{
+    public const int MaxRegisters = 10000;
+
+    private readonly Random _rng = new();
+    private readonly List<SimRegisterViewModel> _holdingCache = [];
+    private readonly List<SimRegisterViewModel> _inputCache = [];
+
+    public SimSlaveViewModel(byte unitId, int count)
+    {
+        UnitId = unitId;
+        count = Math.Clamp(count, 1, MaxRegisters);
+        Store = new SlaveDataStore(count);
+        RegisterCount = count;
+        SyncRows();
+    }
+
+    public SlaveDataStore Store { get; }
+    public byte UnitId { get; }
+
+    public ObservableCollection<SimRegisterViewModel> HoldingRows { get; } = [];
+    public ObservableCollection<SimRegisterViewModel> InputRows { get; } = [];
+
+    /// <summary>Raised when a value can't be parsed, with a message for the status line.</summary>
+    public event EventHandler<string>? Problem;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary))]
+    public partial int RegisterCount { get; set; }
+
+    /// <summary>0 = Holding registers (4x), 1 = Input registers (3x).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Rows), nameof(Table))]
+    public partial int TableIndex { get; set; }
+
+    [ObservableProperty] public partial SimRegisterViewModel? SelectedRow { get; set; }
+
+    public SimTable Table => TableIndex == 1 ? SimTable.InputRegisters : SimTable.HoldingRegisters;
+    public ObservableCollection<SimRegisterViewModel> Rows => RowsOf(Table);
+    public string Title => $"Unit {UnitId}";
+    public string Summary => $"{RegisterCount} registers (0–{RegisterCount - 1})";
+
+    public ObservableCollection<SimRegisterViewModel> RowsOf(SimTable t) =>
+        t == SimTable.InputRegisters ? InputRows : HoldingRows;
+
+    partial void OnRegisterCountChanged(int value)
+    {
+        int n = Math.Clamp(value, 1, MaxRegisters);
+        if (n != value)
+        {
+            RegisterCount = n; // re-enters with the clamped value
+            return;
+        }
+        if (Store is null)
+            return; // constructor: SyncRows() runs next
+        Store.Resize(n);
+        SyncRows();
+    }
+
+    partial void OnTableIndexChanged(int value) => SelectedRow = null;
+
+    private void SyncRows()
+    {
+        Sync(SimTable.HoldingRegisters, _holdingCache, HoldingRows);
+        Sync(SimTable.InputRegisters, _inputCache, InputRows);
+    }
+
+    private void Sync(SimTable table, List<SimRegisterViewModel> cache, ObservableCollection<SimRegisterViewModel> rows)
+    {
+        int n = RegisterCount;
+        while (cache.Count < n)
+        {
+            var row = new SimRegisterViewModel(table, (ushort)cache.Count);
+            row.LayoutChanged += (_, _) => Relayout(table);
+            row.ValueEdited += (s, text) => OnValueEdited((SimRegisterViewModel)s!, text);
+            cache.Add(row);
+        }
+        while (rows.Count > n)
+            rows.RemoveAt(rows.Count - 1);
+        while (rows.Count < n)
+            rows.Add(cache[rows.Count]);
+        Relayout(table);
+    }
+
+    /// <summary>
+    /// Walks the rows left to right: a row whose format takes N words owns the next N-1 rows (continuation).
+    /// Same rule as ModbusPollViewModel.Redecode().
+    /// </summary>
+    public void Relayout(SimTable table)
+    {
+        var rows = RowsOf(table);
+        var words = Store.Registers(table).Snapshot(0, rows.Count);
+        for (int i = 0; i < rows.Count;)
+        {
+            var owner = rows[i];
+            int n = RegisterDecoder.WordCount(owner.Format);
+            int avail = Math.Min(n, words.Length - i);
+            owner.ShowOwner(words.AsSpan(i, avail));
+            for (int k = 1; k < avail; k++)
+                rows[i + k].ShowContinuation(owner, words[i + k]);
+            i += Math.Max(avail, 1);
+        }
+    }
+
+    /// <summary>A master wrote registers (already posted to the UI thread).</summary>
+    public void OnMasterWrote(MasterWriteEventArgs e)
+    {
+        if (e.Table is SimTable.HoldingRegisters or SimTable.InputRegisters)
+            Relayout(e.Table); // a write can land in the middle of a 32/64-bit value; the walk is cheap
+    }
+
+    private void OnValueEdited(SimRegisterViewModel row, string text)
+    {
+        if (!row.IsEditable)
+        {
+            Relayout(row.Table);
+            return;
+        }
+        if (!TrySetValue(row, text, out var error))
+            Problem?.Invoke(this, error);
+    }
+
+    /// <summary>Parses <paramref name="text"/> in the row's format and writes it to the store.</summary>
+    public bool TrySetValue(SimRegisterViewModel row, string text, out string error)
+    {
+        error = "";
+        int n = RegisterDecoder.WordCount(row.Format);
+        if (row.Address + n > RegisterCount)
+        {
+            error = $"{row.Format} at {row.Address} needs {n} registers; the table ends at {RegisterCount - 1}.";
+        }
+        else if (!RegisterEncoder.TryParse(text, row.Format, row.ByteOrder, out var words))
+        {
+            error = $"'{text}' is not a valid {row.Format} value.";
+        }
+        else
+        {
+            Store.Registers(row.Table).Set(row.Address, words);
+        }
+        Relayout(row.Table); // show the stored value (or put the old one back)
+        return error.Length == 0;
+    }
+
+    public SimRegisterViewModel? Row(SimTable table, int address)
+    {
+        var rows = RowsOf(table);
+        return address >= 0 && address < rows.Count ? rows[address] : null;
+    }
+
+    public void SetGenerator(SimRegisterViewModel row, GeneratorSettings settings)
+    {
+        row.Generator = settings;
+        row.GeneratorStart = Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>Evaluates every active generator and writes the encoded words. Called by the 100 ms timer.</summary>
+    public void TickGenerators(long now)
+    {
+        TickTable(SimTable.HoldingRegisters, now);
+        TickTable(SimTable.InputRegisters, now);
+    }
+
+    private void TickTable(SimTable table, long now)
+    {
+        var store = Store.Registers(table);
+        var rows = RowsOf(table);
+        foreach (var row in rows)
+        {
+            if (!row.HasGenerator || row.IsContinuation)
+                continue;
+            int n = RegisterDecoder.WordCount(row.Format);
+            if (row.Address + n > rows.Count)
+                continue;
+            double t = Stopwatch.GetElapsedTime(row.GeneratorStart, now).TotalSeconds;
+            var words = RegisterEncoder.Encode(row.Generator.Evaluate(t, _rng), row.Format, row.ByteOrder);
+            store.Set(row.Address, words);
+            // update only this row and its continuation rows; the layout hasn't changed
+            row.ShowOwner(words);
+            for (int k = 1; k < n; k++)
+                rows[row.Address + k].ShowContinuation(row, words[k]);
+        }
+    }
+}

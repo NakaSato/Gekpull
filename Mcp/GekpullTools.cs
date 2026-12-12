@@ -426,6 +426,43 @@ public sealed class GekpullTools(MainViewModel main)
         return polls.Select(p => $"{p.Name}: {p.LogStatus}").ToArray();
     });
 
+    [McpServerTool(Name = "export_register_map")]
+    [Description("Write a poll's register settings (name, unit, format, byte order, length, scale, offset, decimals, alarms, " +
+                 "group, comment, colours) for every register in its range to an Excel .xlsx file. Addresses are protocol addresses.")]
+    public Task<string> ExportRegisterMap(
+        [Description("Absolute path of the .xlsx file to write.")] string path,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var p = FindPoll(poll, connection);
+        path = FullPath(path);
+        try
+        {
+            var msg = p.ExportMap(path);
+            main.Traffic.Note($"[MCP] export_register_map {p.Name} → {path}");
+            return msg;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new McpException($"Can't write {path}: {ex.Message}");
+        }
+    });
+
+    [McpServerTool(Name = "import_register_map")]
+    [Description("Read register display settings for a poll from an Excel .xlsx file (columns as export_register_map writes, " +
+                 "found by header; Address is required). Listed registers get the file's settings; others keep theirs. " +
+                 "If any row is invalid nothing changes and every problem is returned. Changes only how values are shown.")]
+    public Task<string> ImportRegisterMap(
+        [Description("Absolute path of the .xlsx file.")] string path,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var p = FindPoll(poll, connection);
+        var r = p.ImportMap(FullPath(path));
+        main.Traffic.Note($"[MCP] import_register_map {p.Name} ← {path}: {r.Summary}");
+        return r.Ok ? r.Summary : throw new McpException(string.Join("\n", [r.Summary, .. r.Errors]));
+    });
+
     private static string FullPath(string path)
     {
         if (!Path.IsPathFullyQualified(path))

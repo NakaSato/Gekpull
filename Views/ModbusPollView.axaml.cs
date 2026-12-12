@@ -83,6 +83,18 @@ public partial class ModbusPollView : UserControl
             BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
     }
 
+    private async void OnExportMap(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is ModbusPollViewModel vm)
+            await MapFiles.ExportAsync(this, $"{vm.Name} map", vm.ExportMap);
+    }
+
+    private async void OnImportMap(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is ModbusPollViewModel vm)
+            await MapFiles.ImportAsync(this, vm.ImportMap);
+    }
+
     private async void OnStartLog(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not ModbusPollViewModel vm || TopLevel.GetTopLevel(this) is not { } top)

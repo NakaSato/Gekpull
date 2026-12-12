@@ -48,6 +48,18 @@ public partial class SimulatorView : UserControl
         _ = EditGeneratorAsync();
     }
 
+    private async void OnExportMap(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedSlave is { } slave)
+            await MapFiles.ExportAsync(this, $"Unit {slave.UnitId} map", slave.ExportMap);
+    }
+
+    private async void OnImportMap(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedSlave is { } slave)
+            await MapFiles.ImportAsync(this, slave.ImportMap);
+    }
+
     private void OnEditGenerator(object? sender, RoutedEventArgs e) => _ = EditGeneratorAsync();
 
     private void OnClearGenerator(object? sender, RoutedEventArgs e)

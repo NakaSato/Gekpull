@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Gekpull.Models;
+using Gekpull.Services;
 using Gekpull.Simulator;
 
 namespace Gekpull.ViewModels;
@@ -315,6 +316,73 @@ public partial class SimSlaveViewModel : ViewModelBase
         }
         Relayout(row.Table); // show the stored value (or put the old one back)
         return error.Length == 0;
+    }
+
+    // ---------- register map (Excel) ----------
+
+    /// <summary>Writes every holding and input register (not continuation rows) and the coils/inputs that are on.</summary>
+    public string ExportMap(string path)
+    {
+        var regs = new List<(SimTable, WorkspaceSimRegister, string)>();
+        foreach (var table in new[] { SimTable.HoldingRegisters, SimTable.InputRegisters })
+        {
+            Relayout(table);
+            var words = Store.Registers(table).Snapshot(0, RegisterCount);
+            foreach (var r in RowsOf(table).Where(r => !r.IsContinuation))
+                regs.Add((table, r.ToModel(words[r.Address]) ?? new WorkspaceSimRegister(r.Address), r.ValueText));
+        }
+        var bits = OnList(SimTable.Coils, Store.Coils).Concat(OnList(SimTable.DiscreteInputs, Store.DiscreteInputs));
+        XlsxFile.Write(path, Title, RegisterMaps.ExportSim(regs, bits));
+        return $"Exported unit {UnitId}'s map to {System.IO.Path.GetFileName(path)}.";
+    }
+
+    private static IEnumerable<(SimTable, int)> OnList(SimTable t, SimPointSource<bool> bits) =>
+        bits.Snapshot(0, bits.Count).Select((on, i) => (on, i)).Where(x => x.on).Select(x => (t, x.i)).ToList();
+
+    /// <summary>
+    /// Reads a map from an .xlsx file: each listed register gets the file's name, format, colours and value; listed
+    /// coils/inputs are switched. Registers not listed are kept, and so are generators. Nothing changes if any row is invalid.
+    /// </summary>
+    public MapImportResult ImportMap(string path)
+    {
+        var errors = new List<string>();
+        List<SimMapEntry> entries;
+        try
+        {
+            entries = RegisterMaps.ImportSim(XlsxFile.Read(path), RegisterCount, errors);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return new MapImportResult(false, $"Can't read {System.IO.Path.GetFileName(path)}: {ex.Message}", []);
+        }
+        if (errors.Count > 0)
+            return new MapImportResult(false, $"Nothing imported: {errors.Count} problem(s) in {System.IO.Path.GetFileName(path)}.", errors);
+        int regs = 0, bits = 0;
+        foreach (var e in entries)
+        {
+            if (e.Register is { } r && Row(e.Table, e.Address) is { } row)
+            {
+                row.Name = r.Name;
+                row.Comment = r.Comment;
+                row.Foreground = r.Foreground;
+                row.Background = r.Background;
+                row.StringLength = r.Length ?? RegisterDecoder.DefaultStringLength;
+                row.Format = r.Format;
+                row.ByteOrder = r.ByteOrder;
+                if (e.Words.Length > 0)
+                    Store.Registers(e.Table).Set(e.Address, e.Words);
+                regs++;
+            }
+            else if (e.Register is null)
+            {
+                (e.Table == SimTable.Coils ? Store.Coils : Store.DiscreteInputs).Set(e.Address, [e.Bit]);
+                bits++;
+            }
+        }
+        Relayout(SimTable.HoldingRegisters);
+        Relayout(SimTable.InputRegisters);
+        RefreshBits();
+        return new MapImportResult(true, $"Imported {regs} register(s) and {bits} bit(s) into unit {UnitId}.", []);
     }
 
     // ---------- workspace ----------

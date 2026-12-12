@@ -80,6 +80,14 @@
               <Button Content="Log to CSV…" Click="OnStartLog" IsVisible="{Binding !IsLogging}"
                       ToolTip.Tip="Append every successful read to a CSV file (one column per value)" />
               <Button Content="Stop logging" Command="{Binding StopCsvLogCommand}" IsVisible="{Binding IsLogging}" Classes="accent" />
+              <Button Content="Map ▾" ToolTip.Tip="Register names, formats, scaling, groups, comments and colours as an Excel sheet">
+                  <Button.Flyout>
+                      <MenuFlyout>
+                          <MenuItem Header="Import from Excel…" Click="OnImportMap" />
+                          <MenuItem Header="Export to Excel…" Click="OnExportMap" />
+                      </MenuFlyout>
+                  </Button.Flyout>
+              </Button>
               <TextBlock Text="{Binding LogStatus}" VerticalAlignment="Center" FontSize="12" Opacity="0.75" />
           </StackPanel>
       </WrapPanel>

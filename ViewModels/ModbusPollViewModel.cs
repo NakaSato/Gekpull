@@ -314,6 +314,46 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         GroupRows = m.GroupRows;
     }
 
+    // ---- register map (Excel) ----
+
+    /// <summary>Writes the settings of the rows in range (not continuation rows) to an .xlsx file.</summary>
+    public string ExportMap(string path)
+    {
+        var regs = new List<WorkspaceRegister>();
+        for (int i = 0; i < Registers.Count; i += Math.Max(1, Registers[i].WordCount)) // owners only, as Redecode() walks
+            regs.Add(Registers[i].ToModel() ?? new WorkspaceRegister(Registers[i].Address));
+        XlsxFile.Write(path, Name, RegisterMaps.ExportPoll(regs));
+        return $"Exported {regs.Count} register(s) of {Name} to {System.IO.Path.GetFileName(path)}.";
+    }
+
+    /// <summary>
+    /// Reads register settings from an .xlsx file. Every listed register gets the file's settings (empty cells are
+    /// defaults); registers not listed keep theirs. Nothing changes if any row is invalid.
+    /// </summary>
+    public MapImportResult ImportMap(string path)
+    {
+        var errors = new List<string>();
+        List<WorkspaceRegister> regs;
+        try
+        {
+            regs = RegisterMaps.ImportPoll(XlsxFile.Read(path), errors);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return new MapImportResult(false, $"Can't read {System.IO.Path.GetFileName(path)}: {ex.Message}", []);
+        }
+        if (errors.Count > 0)
+            return new MapImportResult(false, $"Nothing imported: {errors.Count} problem(s) in {System.IO.Path.GetFileName(path)}.", errors);
+        foreach (var r in regs)
+            GetOrCreateRow(r.Address).Apply(r);
+        OnPropertyChanged(nameof(GroupNames));
+        if (GroupRows)
+            RebuildTableRows();
+        int outside = regs.Count(r => r.Address < StartAddress || r.Address >= StartAddress + Count);
+        return new MapImportResult(true, $"Imported settings for {regs.Count} register(s)" +
+            (outside > 0 ? $" ({outside} outside the current range: they apply when the range includes them)." : "."), []);
+    }
+
     // ---- CSV logging ----
 
     private CsvLogger? _csv;

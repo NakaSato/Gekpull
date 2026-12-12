@@ -114,7 +114,12 @@ faults. Faults apply to requests addressed to that slave, not to broadcasts.
 A slave in listen-only mode stays silent even with a forced exception. Faults are saved in the workspace, and set
 from MCP with `sim_set_faults`.
 
-## 6. Persistence
+## 6. Register maps
+
+**Map ▾** imports and exports the selected slave's map as an Excel sheet; see
+[10 §3](10-files-workspace-and-csv.md#3-register-maps-excel-xlsx).
+
+## 7. Persistence
 
 The workspace saves:
 - the transport and its settings;
@@ -129,8 +134,6 @@ File records are not saved.
 
 The counters are not saved.
 
-## 7. Planned (phase 4)
+## 8. Planned (phase 4)
 
-- **Excel import/export (.xlsx)** of a slave's register map: address, name, format, byte order, value, comment,
-  colours. Import shall report each rejected row with the reason, and change nothing if any row is invalid.
 - **Several networks**, each with its own transport and slaves.

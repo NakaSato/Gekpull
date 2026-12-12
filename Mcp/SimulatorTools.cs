@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.ComponentModel;
 using System.IO.Ports;
@@ -260,6 +261,42 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         sim.Status = $"[MCP] identity of unit {unitId} set";
         return Identity(s);
     });
+
+    [McpServerTool(Name = "sim_export_excel")]
+    [Description("Write a simulated slave's map to an Excel .xlsx file: every holding and input register (table, address, " +
+                 "name, format, byte order, length, value, comment, colours) and the coils/discrete inputs that are on.")]
+    public Task<string> ExportExcel(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Absolute path of the .xlsx file to write.")] string path) => Ui(() =>
+    {
+        var s = Slave(unitId);
+        try
+        {
+            return s.ExportMap(FullPath(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new McpException($"Can't write {path}: {ex.Message}");
+        }
+    });
+
+    [McpServerTool(Name = "sim_import_excel")]
+    [Description("Load a simulated slave's map from an Excel .xlsx file (columns as sim_export_excel writes, found by header; " +
+                 "Table and Address are required). Listed registers get the file's settings and value, listed coils/inputs are " +
+                 "switched; the rest is kept. If any row is invalid nothing changes and every problem is returned. Changes only the simulator.")]
+    public Task<string> ImportExcel(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Absolute path of the .xlsx file.")] string path) => Ui(() =>
+    {
+        var s = Slave(unitId);
+        var r = s.ImportMap(FullPath(path));
+        sim.SelectedSlave = s;
+        sim.Status = "[MCP] " + r.Summary;
+        return r.Ok ? r.Summary : throw new McpException(string.Join("\n", [r.Summary, .. r.Errors]));
+    });
+
+    private static string FullPath(string path) =>
+        Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : throw new McpException($"Use an absolute path, not '{path}'.");
 
     [McpServerTool(Name = "sim_set_bits")]
     [Description("Switch coils (0x) or discrete inputs (1x) of a simulated slave on or off, starting at an address, and " +

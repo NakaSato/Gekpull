@@ -100,10 +100,34 @@ Each poll can log to a CSV file, started with the poll's **Log to CSV…** butto
 | Appending | an existing file is appended to; a new file starts with a UTF-8 BOM (for Excel) |
 | Flushing | at most once a second, and when logging stops (a crash loses at most about 1 s) |
 
-## 3. Planned file formats
+## 3. Register maps (Excel .xlsx)
+
+A poll's register settings and a simulated slave's map can be exported to and imported from one-sheet `.xlsx`
+files: the **Map ▾** button on a poll and on a simulator slave, or MCP `export_register_map`/`import_register_map`
+and `sim_export_excel`/`sim_import_excel`.
+
+| | Poll map | Simulator map |
+|--|----------|---------------|
+| Columns | Address, Name, Unit, Format, ByteOrder, Length, Scale, Offset, Decimals, AlarmLow, AlarmHigh, Group, Comment, Foreground, Background | Table, Address, Name, Format, ByteOrder, Length, Value, Comment, Foreground, Background |
+| Required | Address | Table (Holding, Input, Coil, Discrete; also 4x/3x/0x/1x), Address |
+| Export | every row in the poll's range, continuation rows skipped | every holding and input register (continuation rows skipped), and the coils and discrete inputs that are on |
+| Import | listed registers get the file's settings (empty cells are defaults); others keep theirs, including registers outside the current range | listed registers get the file's name, format, colours and value; listed bits are switched (no value = on); others are kept, and so are generators |
+
+Rules:
+- Row 1 is the header. Columns are found by name, in any order, ignoring case, spaces and `_`; other columns are ignored.
+- Addresses are protocol addresses (0-based), whatever the address mode.
+- Formats and byte orders use the app's names (`Float32`, `CDAB`); numbers use a dot for decimals; colours are
+  `#RRGGBB` or `#AARRGGBB`; simulator values are typed as in the value cell, and out-of-range numbers are clamped.
+- Import checks every row first. If any row is invalid, nothing changes and up to 50 problems are listed, each as
+  `Row N, Column: problem` (unknown format, a duplicate address, overlapping multi-word values, a value past the
+  slave's register count, a bad colour, …).
+- The reader takes the first sheet of files saved by Excel, LibreOffice or Numbers (shared and inline strings,
+  numbers, booleans, formula results); formatting is ignored. Gekpull writes plain numbers as numbers, everything
+  else (hex, leading zeros) as text, with a bold, frozen header row.
+
+## 4. Planned file formats
 
 | Format | Use | Phase |
 |--------|-----|-------|
-| Excel `.xlsx` | Import/export register maps (simulator slaves and poll register settings). Columns: Address, Name, Format, ByteOrder, Length, Value/Scale/Offset/Unit, Group, Comment, Foreground, Background | 4 |
 | Traffic log `.txt` / `.csv` | Save the analyzer log | 5 |
 | Certificates | Paths to PEM/PFX files or OS store references, never key material | 6 |

@@ -217,6 +217,15 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
+            <Button Content="Map ▾" Margin="0,0,8,0"
+                    ToolTip.Tip="This slave's registers (names, formats, values, comments, colours) and coils as an Excel sheet">
+              <Button.Flyout>
+                <MenuFlyout>
+                  <MenuItem Header="Import from Excel…" Click="OnImportMap" />
+                  <MenuItem Header="Export to Excel…" Click="OnExportMap" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
             <TextBlock Text="Registers" VerticalAlignment="Center" Opacity="0.8" />
             <TextBox Text="{Binding RegisterCount}" Width="80"
                      ToolTip.Tip="Addresses 0 to count-1. Reads past the end get exception 02 (illegal data address)." />

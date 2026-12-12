@@ -43,6 +43,7 @@ always shows what the AI did**.
 | `configure_register` | display | alias, unit, group, comment, format, string length, byte order, scale, offset, decimals, alarms |
 | `save_workspace` / `open_workspace` | file | local workspace files |
 | `start_csv_log` / `stop_csv_log` | file | CSV logging of a poll |
+| `export_register_map` / `import_register_map` | file | a poll's register settings as an Excel sheet (display settings only) |
 
 ## 4. Simulator tools
 
@@ -55,6 +56,7 @@ always shows what the AI did**.
 | `sim_set_register` | set a value, optionally with format, string length, byte order, name |
 | `sim_set_generator` | attach a ramp, sine, random or easing generator |
 | `sim_set_identity` | FC43/14 objects, FC17 server ID and run indicator, FC07 status byte |
+| `sim_export_excel` / `sim_import_excel` | a slave's map as an Excel sheet |
 | `sim_set_bits` | switch coils or discrete inputs on or off |
 | `sim_set_faults` | response delay, drop 1 in N, forced exception (optionally for an address range), corrupt checksum |
 | `sim_get_counters` | identity, FC08/FC11 counters, listen-only flag, files written (read-only) |
@@ -63,7 +65,6 @@ always shows what the AI did**.
 
 | Tool | Phase |
 |------|-------|
-| `sim_import_excel` / `sim_export_excel` (local files) | 4 |
 | `get_monitor` (read passively captured frames) | 5 |
 | Optional bearer-token authentication for the MCP endpoint | 6 |
 

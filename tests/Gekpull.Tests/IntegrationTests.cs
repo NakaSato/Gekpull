@@ -609,6 +609,62 @@ public sealed class IntegrationTests : IAsyncDisposable
         Assert.Equal(0, Poll.ErrorCount);
     }
 
+    [AvaloniaFact]
+    public async Task Simulator_faults_reach_the_master()
+    {
+        await StartBenchAsync();
+        var conn = Conn.Service;
+        var slave = _vm.Simulator.Slaves[0];
+
+        slave.FaultException = SimSlaveViewModel.ExceptionChoices.First(c => c.Code == 6);
+        slave.FaultFrom = 50;
+        Assert.Equal("Faults: exception 06 at 50-65535", slave.FaultSummary);
+        Assert.Equal(new ushort[] { 0 }, await conn.ReadOnceAsync(1, PollFunction.HoldingRegisters, 49, 1));
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => conn.ReadOnceAsync(1, PollFunction.HoldingRegisters, 50, 1));
+        Assert.Contains("busy", Gekpull.Services.ModbusFrameDecoder.ErrorText(ex), StringComparison.OrdinalIgnoreCase);
+        slave.ClearFaultsCommand.Execute(null);
+        Assert.False(slave.HasFaults);
+
+        slave.FaultDelayMs = 150;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await conn.ReadOnceAsync(1, PollFunction.HoldingRegisters, 0, 1);
+        Assert.InRange(sw.ElapsedMilliseconds, 140, 450);
+        slave.FaultDelayMs = 0;
+
+        slave.FaultDropEvery = 1; // nothing answers: the poll times out
+        long errors = Poll.ErrorCount;
+        await Until(() => Poll.ErrorCount > errors, "a timeout", 3000);
+        slave.FaultDropEvery = 0;
+        long ok = Poll.OkCount;
+        await Until(() => Poll.OkCount > ok, "polls recover", 3000);
+
+        var model = _vm.Simulator.ToModel();
+        Assert.Null(model.Slaves[0].Faults); // cleared faults are not saved
+        slave.FaultCorrupt = true;
+        Assert.True(_vm.Simulator.ToModel().Slaves[0].Faults!.CorruptChecksum);
+    }
+
+    [AvaloniaFact]
+    public async Task Corrupt_checksum_fault_is_caught_by_the_master_on_rtu_over_tcp()
+    {
+        int port = FreePort();
+        var sim = _vm.Simulator;
+        sim.Transport = SimTransport.RtuOverTcp;
+        sim.TcpPort = port;
+        sim.Slaves[0].FaultCorrupt = true;
+        sim.Start();
+        await Until(() => sim.IsListening, "simulator listening");
+        Conn.ConnectionKind = ConnectionKind.RtuOverTcp;
+        Conn.Host = "127.0.0.1";
+        Conn.TcpPort = port;
+        Poll.IntervalMs = 100;
+        Conn.ConnectCommand.Execute(null);
+        await Until(() => Poll.ErrorCount > 0, "a CRC error");
+        Assert.Equal(0, Poll.OkCount);
+        sim.Slaves[0].FaultCorrupt = false;
+        await Until(() => Poll.OkCount > 0, "polls recover", 5000);
+    }
+
     /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
     private sealed class RtuGateway : IAsyncDisposable
     {

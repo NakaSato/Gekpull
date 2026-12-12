@@ -83,6 +83,64 @@ public partial class SimSlaveViewModel : ViewModelBase
         ExceptionStatus = id.ExceptionStatus;
     }
 
+    // ---- fault injection ----
+
+    public sealed record ExceptionChoice(byte Code, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    public static ExceptionChoice[] ExceptionChoices { get; } =
+    [
+        new(0, "Off"), new(1, "01 Illegal function"), new(2, "02 Illegal data address"), new(3, "03 Illegal data value"),
+        new(4, "04 Server device failure"), new(5, "05 Acknowledge"), new(6, "06 Server device busy"),
+        new(8, "08 Memory parity error"), new(0x0A, "0A Gateway path unavailable"), new(0x0B, "0B Gateway target failed to respond"),
+    ];
+
+    [ObservableProperty] public partial int FaultDelayMs { get; set; }
+    [ObservableProperty] public partial int FaultDropEvery { get; set; }
+    [ObservableProperty] public partial ExceptionChoice FaultException { get; set; } = ExceptionChoices[0];
+    [ObservableProperty] public partial decimal? FaultFrom { get; set; }
+    [ObservableProperty] public partial decimal? FaultTo { get; set; }
+    [ObservableProperty] public partial bool FaultCorrupt { get; set; }
+
+    partial void OnFaultDelayMsChanged(int value) => PushFaults();
+    partial void OnFaultDropEveryChanged(int value) => PushFaults();
+    partial void OnFaultExceptionChanged(ExceptionChoice value) => PushFaults();
+    partial void OnFaultFromChanged(decimal? value) => PushFaults();
+    partial void OnFaultToChanged(decimal? value) => PushFaults();
+    partial void OnFaultCorruptChanged(bool value) => PushFaults();
+
+    public SlaveFaults CurrentFaults => new(
+        Math.Clamp(FaultDelayMs, 0, SlaveFaults.MaxDelayMs), Math.Max(0, FaultDropEvery), FaultException?.Code ?? 0,
+        FaultFrom is { } f ? (ushort)Math.Clamp(f, 0, 65535) : null, FaultTo is { } t ? (ushort)Math.Clamp(t, 0, 65535) : null,
+        FaultCorrupt);
+
+    public bool HasFaults => CurrentFaults.IsActive;
+    public string FaultSummary => CurrentFaults.IsActive ? "Faults: " + CurrentFaults.Summary : "";
+
+    private void PushFaults()
+    {
+        if (Store is null)
+            return;
+        Store.Faults = CurrentFaults;
+        OnPropertyChanged(nameof(HasFaults));
+        OnPropertyChanged(nameof(FaultSummary));
+    }
+
+    public void ApplyFaults(SlaveFaults f)
+    {
+        FaultDelayMs = f.DelayMs;
+        FaultDropEvery = f.DropEvery;
+        FaultException = ExceptionChoices.FirstOrDefault(c => c.Code == f.ExceptionCode) ?? new(f.ExceptionCode, $"{f.ExceptionCode:X2}");
+        FaultFrom = f.ExceptionFrom;
+        FaultTo = f.ExceptionTo;
+        FaultCorrupt = f.CorruptChecksum;
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void ClearFaults() => ApplyFaults(new SlaveFaults());
+
     public ObservableCollection<SimRegisterViewModel> HoldingRows { get; } = [];
     public ObservableCollection<SimRegisterViewModel> InputRows { get; } = [];
 
@@ -216,7 +274,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     public WorkspaceSimSlave ToModel() => new(UnitId, RegisterCount,
         Saved(SimTable.HoldingRegisters), Saved(SimTable.InputRegisters),
         OnAddresses(Store.Coils), OnAddresses(Store.DiscreteInputs),
-        CurrentIdentity == new SlaveIdentity() ? null : CurrentIdentity);
+        CurrentIdentity == new SlaveIdentity() ? null : CurrentIdentity,
+        CurrentFaults.IsActive ? CurrentFaults : null);
 
     private WorkspaceSimRegister[] Saved(SimTable table)
     {
@@ -236,6 +295,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     {
         if (m.Identity is { } id)
             ApplyIdentity(id);
+        if (m.Faults is { } f)
+            ApplyFaults(f);
         Apply(SimTable.HoldingRegisters, m.Holding);
         Apply(SimTable.InputRegisters, m.Input);
         foreach (var a in m.Coils ?? [])

@@ -63,7 +63,7 @@ public sealed record WorkspaceSimulator(
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(
     byte UnitId, int RegisterCount, WorkspaceSimRegister[] Holding, WorkspaceSimRegister[] Input,
-    int[]? Coils = null, int[]? DiscreteInputs = null, SlaveIdentity? Identity = null);
+    int[]? Coils = null, int[]? DiscreteInputs = null, SlaveIdentity? Identity = null, SlaveFaults? Faults = null);
 
 /// <summary>A simulator register that isn't all defaults: its raw word, how it's shown, and its generator.</summary>
 public sealed record WorkspaceSimRegister(

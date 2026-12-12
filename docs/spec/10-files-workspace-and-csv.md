@@ -61,7 +61,8 @@ WorkspaceSimulator
 
 WorkspaceSimSlave
   unitId, registerCount, holding: WorkspaceSimRegister[], input: WorkspaceSimRegister[],
-  coils?: int[] (addresses that are on), discreteInputs?: int[], identity?: SlaveIdentity
+  coils?: int[] (addresses that are on), discreteInputs?: int[], identity?: SlaveIdentity,
+  faults?: { delayMs, dropEvery, exceptionCode, exceptionFrom?, exceptionTo?, corruptChecksum }
 
 SlaveIdentity
   vendorName, productCode, revision, vendorUrl, productName, modelName, userApplicationName,

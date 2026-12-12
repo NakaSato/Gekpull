@@ -214,14 +214,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                 header.CopyTo(adu, 0);
                 if (!await ReadFullyAsync(stream, adu.AsMemory(7), ct).ConfigureAwait(false))
                     break;
-                Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, adu, Protocol: FrameProtocol.Tcp));
-
-                var response = ModbusSlaveEngine.Dispatch(slaves, adu[6], adu[7..]);
-                if (response is null)
-                    continue;
-                var reply = ModbusFrameBuilder.Frame(FrameProtocol.Tcp, adu[6], response, (ushort)(adu[0] << 8 | adu[1]));
-                await stream.WriteAsync(reply, ct).ConfigureAwait(false);
-                Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: FrameProtocol.Tcp));
+                await AnswerAsync(FrameProtocol.Tcp, adu, slaves, async r => await stream.WriteAsync(r, ct), ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -265,7 +258,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        await AnswerAsync(FrameProtocol.Rtu, [.. rx], slaves, async r => await stream.WriteAsync(r, ct)).ConfigureAwait(false);
+                        await AnswerAsync(FrameProtocol.Rtu, [.. rx], slaves, async r => await stream.WriteAsync(r, ct), ct).ConfigureAwait(false);
                         rx.Clear();
                         continue;
                     }
@@ -277,7 +270,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                 {
                     var frame = rx.GetRange(0, len).ToArray();
                     rx.RemoveRange(0, len);
-                    await AnswerAsync(FrameProtocol.Rtu, frame, slaves, async r => await stream.WriteAsync(r, ct)).ConfigureAwait(false);
+                    await AnswerAsync(FrameProtocol.Rtu, frame, slaves, async r => await stream.WriteAsync(r, ct), ct).ConfigureAwait(false);
                 }
                 if (rx.Count > 512)
                     rx.Clear();
@@ -307,7 +300,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             var d = await udp.ReceiveAsync(ct).ConfigureAwait(false);
             try
             {
-                await AnswerAsync(s.Framing, d.Buffer, slaves, async r => await udp.SendAsync(r, d.RemoteEndPoint, ct)).ConfigureAwait(false);
+                await AnswerAsync(s.Framing, d.Buffer, slaves, async r => await udp.SendAsync(r, d.RemoteEndPoint, ct), ct).ConfigureAwait(false);
             }
             catch (SocketException)
             {
@@ -321,33 +314,59 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
     /// answer in the same framing. A frame that fails its check counts as a communication error and gets no answer.
     /// </summary>
     private async Task AnswerAsync(FrameProtocol p, byte[] wire, Dictionary<byte, SlaveDataStore> slaves,
-        Func<byte[], Task> send)
+        Func<byte[], Task> send, CancellationToken ct)
     {
-        if (Answer(p, wire, slaves) is { } reply)
+        var (reply, delay) = Answer(p, wire, slaves);
+        if (reply is not null)
         {
+            if (delay > 0)
+                await Task.Delay(delay, ct).ConfigureAwait(false);
             await send(reply).ConfigureAwait(false);
             Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: p));
         }
     }
 
-    /// <summary>The reply bytes for a request frame, or null when there is no answer (bad frame, broadcast, unknown unit).</summary>
-    private byte[]? Answer(FrameProtocol p, byte[] wire, Dictionary<byte, SlaveDataStore> slaves)
+    /// <summary>
+    /// The reply bytes for a request frame, or null when there is no answer (bad frame, broadcast, unknown unit, a
+    /// dropped request), and how long to wait before sending it (the slave's delay fault).
+    /// </summary>
+    private (byte[]? Reply, int DelayMs) Answer(FrameProtocol p, byte[] wire, Dictionary<byte, SlaveDataStore> slaves)
     {
         Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, wire, Protocol: p));
         if (!ModbusFrameDecoder.TryUnwrap(p, wire, out byte unit, out byte[] pdu, out string check, out bool problem, out ushort? tid)
             || problem || pdu.Length == 0)
         {
             if (p != FrameProtocol.Tcp)
-                foreach (var store in slaves.Values)
-                    store.Counters.CommError();
+                foreach (var each in slaves.Values)
+                    each.Counters.CommError();
             else
                 Log(TrafficKind.Error, $"Bad MBAP frame ({check}); ignored");
-            return null;
+            return (null, 0);
         }
-        var response = ModbusSlaveEngine.Dispatch(slaves, unit, pdu);
+        SlaveDataStore? store = unit != 0 ? slaves.GetValueOrDefault(unit) : null;
+        var faults = store is { Faults.IsActive: true } ? store.Faults : null;
+        if (faults is not null && store!.DropThisRequest())
+        {
+            Log(TrafficKind.Info, $"[fault] unit {unit}: request dropped");
+            return (null, 0);
+        }
+        byte[]? response;
+        if (faults is not null && faults.ForcesException(pdu) && !store!.Counters.ListenOnly)
+        {
+            store.Counters.Message();
+            response = [(byte)(pdu[0] | 0x80), faults.ExceptionCode];
+            Log(TrafficKind.Info, $"[fault] unit {unit}: forced exception {faults.ExceptionCode:X2}");
+        }
+        else
+        {
+            response = ModbusSlaveEngine.Dispatch(slaves, unit, pdu);
+        }
         if (response is null)
-            return null;
-        return ModbusFrameBuilder.ToWire(p, ModbusFrameBuilder.Frame(p, unit, response, tid ?? 1));
+            return (null, 0);
+        var frame = ModbusFrameBuilder.Frame(p, unit, response, tid ?? 1);
+        if (faults is { CorruptChecksum: true })
+            frame = ModbusFrameBuilder.CorruptChecksum(p, frame);
+        return (ModbusFrameBuilder.ToWire(p, frame), faults?.DelayMs ?? 0);
     }
 
     private static async Task<bool> ReadFullyAsync(NetworkStream s, Memory<byte> buffer, CancellationToken ct)
@@ -398,7 +417,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                 // ASCII frames only end at CRLF (the 1 s inter-character timeout is not enforced).
                 if (rx.Count > 0 && s.Framing == FrameProtocol.Rtu)
                 {
-                    ServeSerialFrame(port, FrameProtocol.Rtu, slaves, [.. rx]);
+                    ServeSerialFrame(port, FrameProtocol.Rtu, slaves, [.. rx], ct);
                     rx.Clear();
                 }
                 continue;
@@ -408,7 +427,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             {
                 var frame = rx.GetRange(0, len).ToArray();
                 rx.RemoveRange(0, len);
-                ServeSerialFrame(port, s.Framing, slaves, frame);
+                ServeSerialFrame(port, s.Framing, slaves, frame, ct);
             }
             if (rx.Count > 1024)
                 rx.Clear(); // noise
@@ -439,10 +458,14 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
     /// <summary>3.5 characters of silence end a frame; at least 20 ms, since OS serial timeouts are coarse.</summary>
     private static int SilenceMs(int baud) => Math.Max(20, (int)Math.Ceiling(3.5 * 11 * 1000.0 / Math.Max(baud, 300)));
 
-    private void ServeSerialFrame(SerialPort port, FrameProtocol p, Dictionary<byte, SlaveDataStore> slaves, byte[] frame)
+    private void ServeSerialFrame(SerialPort port, FrameProtocol p, Dictionary<byte, SlaveDataStore> slaves, byte[] frame,
+        CancellationToken ct)
     {
-        if (Answer(p, frame, slaves) is not { } reply)
+        var (reply, delay) = Answer(p, frame, slaves);
+        if (reply is null)
             return;
+        if (delay > 0 && ct.WaitHandle.WaitOne(delay))
+            return; // stopping
         port.Write(reply, 0, reply.Length);
         Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: p));
     }

@@ -135,6 +135,8 @@
             <TabStripItem Content="Holding registers (4x)" />
             <TabStripItem Content="Input registers (3x)" />
           </TabStrip>
+          <TextBlock Grid.Column="1" Text="{Binding FaultSummary}" Foreground="#D97706" VerticalAlignment="Center"
+                     Margin="12,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FaultSummary}" />
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
             <Button Content="Identity…" Margin="0,0,8,0"
@@ -163,6 +165,36 @@
                     <TextBlock Grid.Row="9" Text="Exception status (FC07)" VerticalAlignment="Center" />
                     <NumericUpDown Grid.Row="9" Grid.Column="1" Value="{Binding ExceptionStatus}" Minimum="0" Maximum="255" FormatString="0"
                                    ToolTip.Tip="Eight device-specific bits, 0-255" />
+                  </Grid>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button Margin="0,0,8,0" ToolTip.Tip="Make this slave misbehave: slow answers, dropped requests, forced exceptions, bad checksums">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="⚠" Foreground="#D97706" IsVisible="{Binding HasFaults}" />
+                <TextBlock Text="Faults…" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <Grid ColumnDefinitions="170,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
+                    <TextBlock Text="Response delay (ms)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Column="1" Value="{Binding FaultDelayMs}" Minimum="0" Maximum="10000" Increment="50" FormatString="0" />
+                    <TextBlock Grid.Row="1" Text="Drop 1 request in N" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding FaultDropEvery}" Minimum="0" Maximum="1000" FormatString="0"
+                                   ToolTip.Tip="0 = never, 1 = every request, 3 = every third request" />
+                    <TextBlock Grid.Row="2" Text="Forced exception" VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:SimSlaveViewModel.ExceptionChoices}"
+                              SelectedItem="{Binding FaultException}" HorizontalAlignment="Stretch" />
+                    <TextBlock Grid.Row="3" Text="… for addresses" VerticalAlignment="Center" />
+                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <NumericUpDown Value="{Binding FaultFrom}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="from"
+                                     ShowButtonSpinner="False" />
+                      <NumericUpDown Value="{Binding FaultTo}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="to"
+                                     ShowButtonSpinner="False" />
+                    </StackPanel>
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="Both empty: every request." FontSize="12" Opacity="0.6" />
+                    <CheckBox Grid.Row="5" Grid.Column="1" Content="Corrupt the CRC/LRC of answers" IsChecked="{Binding FaultCorrupt}" />
+                    <Button Grid.Row="6" Grid.Column="1" Content="Clear faults" Command="{Binding ClearFaultsCommand}" />
                   </Grid>
                 </Flyout>
               </Button.Flyout>

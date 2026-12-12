@@ -93,7 +93,23 @@ follow the common definitions (easings.net).
 Planned (phase 4): **script-driven values**, where a JavaScript expression or function computes a register's value
 on each tick. This is the counterpart of the "scripts that return data dynamically" feature.
 
-## 5. Persistence
+## 5. Fault injection
+
+Each slave has a **Faults…** flyout. While any fault is on, the button shows ⚠ and the slave's header lists the
+faults. Faults apply to requests addressed to that slave, not to broadcasts.
+
+| Fault | Values | Effect |
+|-------|--------|--------|
+| Response delay | 0–10000 ms | the answer is sent this late (on a serial line, the line is busy meanwhile) |
+| Drop 1 request in N | 0 = never, 1 = all | every Nth request gets no answer; logged as `[fault] unit U: request dropped` |
+| Forced exception | 01–06, 08, 0A, 0B, or off | answered instead of serving the request, so nothing is written |
+| … for addresses | from–to, both empty = every request | only requests for FC01–06, 15, 16, 22, 23 whose addresses overlap the range; functions without addresses get the exception only when no range is set |
+| Corrupt checksum | on/off | answers get a wrong CRC (RTU) or LRC (ASCII); on MBAP framing, a length field one too big |
+
+A slave in listen-only mode stays silent even with a forced exception. Faults are saved in the workspace, and set
+from MCP with `sim_set_faults`.
+
+## 6. Persistence
 
 The workspace saves:
 - the transport and its settings;
@@ -101,16 +117,15 @@ The workspace saves:
 - each slave's register count;
 - registers that aren't all defaults (raw word, name, format, byte order, generator, string length);
 - the addresses of coils and discrete inputs that are on;
-- the identity, when it differs from the default (including the FC07 status byte).
+- the identity, when it differs from the default (including the FC07 status byte);
+- the faults, when any is on.
 
 File records are not saved.
 
 The counters are not saved.
 
-## 6. Planned (phase 4)
+## 7. Planned (phase 4)
 
 - **Excel import/export (.xlsx)** of a slave's register map: address, name, format, byte order, value, comment,
   colours. Import shall report each rejected row with the reason, and change nothing if any row is invalid.
-- **Fault injection** per slave: response delay, a forced exception code for chosen addresses, dropping 1 in N
-  requests, a corrupt CRC.
 - **Several networks**, each with its own transport and slaves.

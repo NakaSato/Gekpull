@@ -136,6 +136,9 @@ public sealed class ModbusConnection : IDisposable
         master.Transport.ReadTimeout = timeoutMs;
         master.Transport.WriteTimeout = timeoutMs;
         master.Transport.Retries = 0; // the next poll is the retry
+        // NModbus retries "slave busy" (exception 06) forever unless told to count it as a retry: a device that stays
+        // busy would hang the loop. With 0 retries the exception is reported like any other.
+        master.Transport.SlaveBusyUsesRetryCount = true;
         return new ModbusConnection(s, stream, master, sink);
     }
 

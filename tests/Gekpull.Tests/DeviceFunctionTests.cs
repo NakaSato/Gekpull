@@ -211,4 +211,32 @@ public sealed class DeviceFunctionTests
         Assert.Equal(new ushort[] { 1, 16, 0xFFFF }, v);
         Assert.False(Gekpull.ViewModels.DeviceFunctionsViewModel.TryParseValues("70000", out _, out _));
     }
+
+    [Fact]
+    public void Forced_exceptions_hit_only_the_chosen_addresses()
+    {
+        var all = new SlaveFaults(ExceptionCode: 4);
+        Assert.True(all.ForcesException([17]));
+        Assert.True(all.ForcesException([3, 0, 0, 0, 1]));
+
+        var range = new SlaveFaults(ExceptionCode: 2, ExceptionFrom: 10, ExceptionTo: 19);
+        Assert.False(range.ForcesException([3, 0, 0, 0, 10])); // 0-9
+        Assert.True(range.ForcesException([3, 0, 0, 0, 11]));  // 0-10 touches 10
+        Assert.True(range.ForcesException([6, 0, 19, 0, 1]));
+        Assert.False(range.ForcesException([6, 0, 20, 0, 1]));
+        Assert.True(range.ForcesException([23, 0, 0, 0, 1, 0, 15, 0, 1, 2, 0, 0])); // write part at 15
+        Assert.False(range.ForcesException([17])); // no address: only when no range is set
+        Assert.False(new SlaveFaults(ExceptionFrom: 0).ForcesException([3, 0, 0, 0, 1])); // code 0 = off
+
+        Assert.Equal("delay 200 ms, drop 1 in 3, exception 02 at 10-19, corrupt checksum",
+            (range with { DelayMs = 200, DropEvery = 3, CorruptChecksum = true }).Summary);
+        Assert.False(new SlaveFaults().IsActive);
+    }
+
+    [Fact]
+    public void Drop_fault_skips_every_nth_request()
+    {
+        var store = new SlaveDataStore(10) { Faults = new SlaveFaults(DropEvery: 3) };
+        Assert.Equal([false, false, true, false, false, true], Enumerable.Range(0, 6).Select(_ => store.DropThisRequest()));
+    }
 }

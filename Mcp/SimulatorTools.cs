@@ -261,6 +261,40 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         return Identity(s);
     });
 
+    [McpServerTool(Name = "sim_set_faults")]
+    [Description("Make a simulated slave misbehave, to test how a master copes: delay its answers, drop 1 request in N, " +
+                 "answer with a forced exception (for an address range, or every request), or corrupt the CRC/LRC of its " +
+                 "answers. Omitted arguments keep their current values; clear=true removes every fault first. Changes only the simulator.")]
+    public Task<string> SetFaults(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Remove all faults before applying the other arguments.")] bool clear = false,
+        [Description("Response delay in ms, 0-10000.")] int? delayMs = null,
+        [Description("Drop every Nth request: 0 = never, 1 = all.")] int? dropEvery = null,
+        [Description("Forced exception code (1-4, 5, 6, 8, 10, 11); 0 = off.")] int? exceptionCode = null,
+        [Description("First address that gets the exception; -1 = no lower limit. With both limits unset, every request gets it.")] int? exceptionFrom = null,
+        [Description("Last address that gets the exception; -1 = no upper limit.")] int? exceptionTo = null,
+        [Description("Corrupt the checksum of answers (MBAP framing: a wrong length field).")] bool? corruptChecksum = null) => Ui(() =>
+    {
+        var s = Slave(unitId);
+        if (delayMs is < 0 or > SlaveFaults.MaxDelayMs) throw new McpException("delayMs must be 0-10000");
+        if (dropEvery is < 0) throw new McpException("dropEvery must be 0 or more");
+        if (exceptionCode is < 0 or > 255) throw new McpException("exceptionCode must be 0-255");
+        if (exceptionFrom is < -1 or > 65535 || exceptionTo is < -1 or > 65535) throw new McpException("addresses must be -1 or 0-65535");
+        if (clear)
+            s.ApplyFaults(new SlaveFaults());
+        var f = s.CurrentFaults;
+        if (delayMs is { } d) f = f with { DelayMs = d };
+        if (dropEvery is { } n) f = f with { DropEvery = n };
+        if (exceptionCode is { } c) f = f with { ExceptionCode = (byte)c };
+        if (exceptionFrom is { } a) f = f with { ExceptionFrom = a < 0 ? null : (ushort)a };
+        if (exceptionTo is { } b) f = f with { ExceptionTo = b < 0 ? null : (ushort)b };
+        if (corruptChecksum is { } cc) f = f with { CorruptChecksum = cc };
+        s.ApplyFaults(f);
+        sim.SelectedSlave = s;
+        sim.Status = $"[MCP] unit {unitId}: {f.Summary}";
+        return $"Unit {unitId}: {f.Summary}";
+    });
+
     [McpServerTool(Name = "sim_get_counters", ReadOnly = true)]
     [Description("A simulated slave's identity and its FC08/FC11 counters: bus messages, comm errors (bad CRC), exceptions, " +
                  "slave messages, no-response count, comm events, and whether it is in listen-only mode (after FC08/04).")]

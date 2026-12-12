@@ -48,6 +48,7 @@ A poll is one read request repeated at an interval.
 Each poll has:
 - an OK count and an error count;
 - the last error, as one line (timeout, CRC, slave exception with its name, connection lost);
+  exception 06 (server device busy) is reported like any other exception, not retried: the next poll is the retry;
 - the time of the last response.
 
 Results reach the poll's table on the UI thread. Rows keep their settings when the range changes. See

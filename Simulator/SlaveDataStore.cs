@@ -173,6 +173,18 @@ public sealed class SlaveDataStore : ISlaveDataStore
     /// <summary>What FC43/14 and FC17 report. Replace as a whole; read by the network threads.</summary>
     public SlaveIdentity Identity { get; set; } = new();
 
+    /// <summary>Faults injected into this slave's answers. Replace as a whole; read by the network threads.</summary>
+    public SlaveFaults Faults { get; set; } = new();
+
+    private long _requests;
+
+    /// <summary>Counts a unicast request and says whether the drop fault skips it.</summary>
+    public bool DropThisRequest()
+    {
+        int every = Faults.DropEvery;
+        return every > 0 && Interlocked.Increment(ref _requests) % every == 0;
+    }
+
     /// <summary>FC08/FC11 counters and listen-only mode.</summary>
     public SlaveCounters Counters { get; } = new();
 

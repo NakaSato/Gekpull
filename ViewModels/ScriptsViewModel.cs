@@ -59,6 +59,9 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         sim.setRaw(unit, address, [words])
         decode([words], 'Int32', 'CDAB') / encode(value, 'Float32', 'ABCD')
         sleep(ms)   log(...)   now()
+        every(ms, fn) → id   cancel(id)   on('poll', 'Poll 1', e => …)   exit()
+            With handlers, the script keeps running after its last line and calls them until Stop or exit().
+            e = { poll, time }; read the values with value(e.poll, address).
         Without { connection: 'name' }, Modbus calls use the active poll's connection, else the first open one.
         Writes to devices only work with "Allow device writes" ticked.
         """;

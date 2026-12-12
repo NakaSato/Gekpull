@@ -211,6 +211,8 @@ public sealed class SimulatorTools(MainViewModel main)
             {
                 Kind = Parse<GeneratorKind>(kind, nameof(kind)),
             };
+            if (g.Kind == GeneratorKind.Script)
+                throw new McpException("Script generators can only be set in the app (MCP doesn't run JavaScript).");
             if (min is { } mn) g = g with { Min = mn };
             if (max is { } mx) g = g with { Max = mx };
             if (duration is { } d) g = g with { Duration = d is > 0 and <= 86400 ? d : throw new McpException("duration must be > 0 and <= 86400 s") };

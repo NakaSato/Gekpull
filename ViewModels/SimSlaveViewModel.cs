@@ -476,7 +476,28 @@ public partial class SimSlaveViewModel : ViewModelBase
             if (row.Address + n > rows.Count || !RegisterDecoder.IsNumeric(row.Format))
                 continue;
             double t = Stopwatch.GetElapsedTime(row.GeneratorStart, now).TotalSeconds;
-            var words = RegisterEncoder.Encode(row.Generator.Evaluate(t, _rng), row.Format, row.ByteOrder);
+            double value;
+            if (row.Generator.Kind == GeneratorKind.Script)
+            {
+                if (row.Script is null)
+                    continue; // didn't compile: the row shows why
+                double prev = RegisterDecoder.TryDecode(store.Snapshot(row.Address, n), row.Format, row.ByteOrder, out var p, out _) ? p : double.NaN;
+                try
+                {
+                    value = row.Script.Evaluate(t, UnitId, row.Address, prev);
+                    row.GeneratorError = null;
+                }
+                catch (ScriptGeneratorException ex)
+                {
+                    row.GeneratorError = ex.Message; // keep the last good value
+                    continue;
+                }
+            }
+            else
+            {
+                value = row.Generator.Evaluate(t, _rng);
+            }
+            var words = RegisterEncoder.Encode(value, row.Format, row.ByteOrder);
             if (RegisterDecoder.IsByte(row.Format))
                 words[0] = RegisterEncoder.MergeByte(row.Format, words[0], store.Snapshot(row.Address, 1)[0]);
             store.Set(row.Address, words);

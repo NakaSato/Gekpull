@@ -88,6 +88,26 @@ public partial class SimRegisterViewModel : ViewModelBase
     /// <summary>Stopwatch timestamp when the generator was set: its t = 0.</summary>
     public long GeneratorStart { get; set; }
 
+    /// <summary>The compiled Script generator (its own engine, so globalThis state is per register); null otherwise.</summary>
+    public ScriptGenerator? Script { get; private set; }
+
+    /// <summary>Why the Script generator didn't produce a value on the last tick (shown instead of the summary); null when fine.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GeneratorSummary))]
+    public partial string? GeneratorError { get; set; }
+
+    partial void OnGeneratorChanged(GeneratorSettings value)
+    {
+        GeneratorError = null;
+        Script = null;
+        if (value.Kind == GeneratorKind.Script)
+        {
+            Script = ScriptGenerator.TryCreate(value.Expression, out var error);
+            if (Script is null)
+                GeneratorError = error;
+        }
+    }
+
     /// <summary>The saved form of this row, or null when it is all defaults (raw 0, no name, UInt16 ABCD, no generator).</summary>
     /// <param name="raw">The word in the store (the row's <see cref="Raw"/> can lag behind until the next relayout).</param>
     public WorkspaceSimRegister? ToModel(ushort raw)
@@ -108,7 +128,8 @@ public partial class SimRegisterViewModel : ViewModelBase
     public bool IsString => Format == DataFormat.String;
     public bool UsesByteOrder => RegisterDecoder.UsesByteOrder(Format, StringLength);
     public bool HasGenerator => Generator.IsActive;
-    public string GeneratorSummary => IsContinuation ? "" : HasGenerator ? Generator.Summary : "—";
+    public string GeneratorSummary => IsContinuation ? "" : !HasGenerator ? "—"
+        : GeneratorError is { } e ? $"⚠ {e}" : Generator.Summary;
     /// <summary>Hand edits are off for continuation rows and while a generator drives the value.</summary>
     public bool IsEditable => !IsContinuation && !HasGenerator;
 

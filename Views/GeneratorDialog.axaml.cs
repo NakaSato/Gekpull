@@ -25,6 +25,8 @@ public partial class GeneratorDialog : Window
     private VerticalLine? _cursor;
     private Marker? _marker;
     private readonly Random _previewRng = new();
+    /// <summary>The curve drawn (a Script preview replays it rather than re-running the script).</summary>
+    private double[] _ys = [];
 
     public GeneratorDialog()
     {
@@ -67,7 +69,7 @@ public partial class GeneratorDialog : Window
     /// <summary>How many seconds the chart shows: one run plus a bit for Stay, two cycles otherwise.</summary>
     private static double SpanOf(GeneratorSettings g) => g.Kind switch
     {
-        GeneratorKind.Random => 10,
+        GeneratorKind.Random or GeneratorKind.Script => 10,
         GeneratorKind.Sine => 2 * g.Duration,
         _ => g.End == EndBehavior.Stay ? 1.25 * g.Duration : 2 * g.Duration,
     };
@@ -89,26 +91,49 @@ public partial class GeneratorDialog : Window
         }
 
         _span = SpanOf(_shown);
-        int n = _shown.Kind == GeneratorKind.Random ? 101 : 600;
+        bool script = _shown.Kind == GeneratorKind.Script;
+        int n = _shown.Kind is GeneratorKind.Random or GeneratorKind.Script ? 101 : 600;
         var xs = new double[n];
         var ys = new double[n];
         var rng = new Random(1); // same random curve on every redraw
+        // A script runs in a fresh engine, ticking every 0.1 s as the simulator does, with prev carried along
+        string compileError = "";
+        var gen = script ? ScriptGenerator.TryCreate(_shown.Expression, out compileError) : null;
+        if (script && gen is null)
+        {
+            ErrorText.Text = compileError;
+            StopPreview();
+            Plot.Refresh();
+            return;
+        }
+        double prev = double.NaN;
         for (int i = 0; i < n; i++)
         {
             xs[i] = _span * i / (n - 1);
-            ys[i] = _shown.Evaluate(xs[i], rng);
+            try
+            {
+                ys[i] = gen is not null ? prev = gen.Evaluate(xs[i], _vm.UnitId, _vm.Address, prev) : _shown.Evaluate(xs[i], rng);
+            }
+            catch (ScriptGeneratorException ex)
+            {
+                ErrorText.Text = $"At t = {xs[i]:0.0} s: {ex.Message}";
+                StopPreview();
+                Plot.Refresh();
+                return;
+            }
         }
+        _ys = ys;
 
         var accent = new ScottPlot.Color(0x0F, 0x6C, 0xBD); // Fluent blue
         var curve = plot.Add.ScatterLine(xs, ys);
         curve.LineWidth = 2;
         curve.Color = accent;
-        if (_shown.Kind == GeneratorKind.Random)
+        if (_shown.Kind is GeneratorKind.Random or GeneratorKind.Script)
         {
             curve.ConnectStyle = ConnectStyle.StepHorizontal;
         }
 
-        var (lo, hi) = _shown.Range;
+        var (lo, hi) = script ? (Min(ys), Max(ys)) : _shown.Range;
         AddLimit(plot, hi, $"max {hi:G6}", Alignment.LowerRight);
         AddLimit(plot, lo, $"min {lo:G6}", Alignment.UpperRight);
         if (_shown.Kind is GeneratorKind.Ramp or GeneratorKind.Easing && _shown.End != EndBehavior.Repeat || _shown.Kind == GeneratorKind.Sine)
@@ -183,7 +208,10 @@ public partial class GeneratorDialog : Window
             return;
         double t = Stopwatch.GetElapsedTime(_previewStart).TotalSeconds % _span;
         _cursor.X = t;
-        _marker.Location = new Coordinates(t, _shown.Evaluate(t, _previewRng));
+        double y = _shown.Kind == GeneratorKind.Script && _ys.Length > 1
+            ? _ys[Math.Clamp((int)Math.Round(t / _span * (_ys.Length - 1)), 0, _ys.Length - 1)]
+            : _shown.Evaluate(t, _previewRng);
+        _marker.Location = new Coordinates(t, y);
         Plot.Refresh();
     }
 

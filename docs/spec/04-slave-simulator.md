@@ -96,12 +96,28 @@ have one.
 | Sine | amplitude, offset, period |
 | Random | min, max |
 | Easing | min, max, duration, direction, end behaviour, function |
+| Script | a JavaScript expression or function body (§4.1) |
 
 The 19 easing functions: Linear; In, Out and InOut variants of Quad, Cubic, Sine, Back, Bounce and Elastic. They
 follow the common definitions (easings.net).
 
-Planned (phase 4): **script-driven values**, where a JavaScript expression or function computes a register's value
-on each tick. This is the counterpart of the "scripts that return data dynamically" feature.
+### 4.1 Script generator
+
+A JavaScript expression computes the register's value on every tick (100 ms), in the register's format.
+
+- **Text:** an expression (`50 + 20 * Math.sin(t)`), or a function body with `return` (several lines).
+- **Variables:** `t` (seconds since the generator was set), `unit`, `address`, `prev` (the register's decoded value
+  before this tick; `undefined` the first time or when it can't be decoded). `Math`, `Date`, `JSON` are there.
+  `globalThis` keeps state between ticks, e.g. `globalThis.n = (globalThis.n ?? 0) + 1`.
+- **Sandbox:** each register has its own Jint engine with no .NET access and none of the script API (`modbus.*`,
+  `sim.*`, `log`). Each call may take at most 50 ms, 100 000 statements and 8 MB.
+- **Result:** a number or a boolean (1/0), encoded like any generator value (integers round and saturate). Anything
+  else, an exception or a limit is an error: the register keeps its last value and the Generator column shows
+  `⚠ <reason>` until a tick succeeds. Text that doesn't compile is refused by the dialog's OK.
+- **Dialog:** the preview runs the script in a fresh engine for 10 s at 0.1 s steps (with `prev` carried along) and
+  shows the first error with its time.
+- Saved in the workspace as the generator's `expression`. MCP `sim_set_generator` refuses the Script kind: MCP
+  doesn't run JavaScript.
 
 ## 5. Fault injection
 

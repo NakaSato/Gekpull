@@ -190,6 +190,87 @@ public sealed class IntegrationTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public async Task Scripts_run_handlers_on_timers_and_poll_reads()
+    {
+        await StartBenchAsync();
+        var s = _vm.Scripts;
+
+        // a timer that cancels itself, then exit() ends the run without an error
+        await s.RunAsync(new ScriptItem("timer", """
+            let n = 0;
+            const id = every(50, () => { n++; log('tick', n); if (n === 3) { cancel(id); exit(); } });
+            log('main done');
+            """)).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(["main done", "tick 1", "tick 2", "tick 3"], s.Output.Where(l => !l.StartsWith("Waiting")));
+        Assert.Contains("finished", s.Status);
+
+        // a poll handler sees each read, and the run lasts until Stop
+        var run = s.RunAsync(new ScriptItem("poll", "on('Poll 1', 'x', e => {})"));
+        await run;
+        Assert.Contains("only event is 'poll'", s.Status);
+        await s.RunAsync(new ScriptItem("nopoll", "on('poll', 'Nope', e => {})"));
+        Assert.Contains("No poll named 'Nope'", s.Status);
+
+        run = s.RunAsync(new ScriptItem("poll", "on('poll', 'Poll 1', e => log(e.poll, value(e.poll, 0) !== null))"));
+        await Until(() => s.Output.Count(l => l == "Poll 1 true") >= 3, "three poll events");
+        Assert.True(s.IsRunning);
+        s.Stop();
+        await run;
+        Assert.Contains("stopped", s.Status);
+        // handlers are unsubscribed once the run ends
+        int lines = s.Output.Count;
+        await Task.Delay(400, TestContext.Current.CancellationToken);
+        Assert.Equal(lines, s.Output.Count);
+
+        // an error in a handler ends the run with the handler's line
+        await s.RunAsync(new ScriptItem("bad", "every(50, () => {\n  null.x;\n})")).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.StartsWith("Error: line 2", s.Status);
+        await s.RunAsync(new ScriptItem("fast", "every(10, () => {})"));
+        Assert.Contains("at least 50", s.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task Script_generator_drives_a_simulator_register()
+    {
+        await StartBenchAsync();
+        var row = Unit1.Row(SimTable.HoldingRegisters, 20)!;
+        Unit1.SetGenerator(row, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "(prev ?? 100) + address" });
+        Assert.Null(row.GeneratorError);
+        Assert.StartsWith("Script: (prev ?? 100) + address", row.GeneratorSummary);
+        await Until(() => Unit1.Store.Holding.Snapshot(20, 1)[0] >= 160, "counts up by 20 a tick");
+        Assert.Equal(0, Unit1.Store.Holding.Snapshot(20, 1)[0] % 20);
+
+        // globalThis keeps state per register; a function body with return works too
+        var r2 = Unit1.Row(SimTable.HoldingRegisters, 21)!;
+        Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script,
+            Expression = "globalThis.n = (globalThis.n ?? 0) + 1;\nreturn unit * 1000 + Math.min(n, 5);" });
+        await Until(() => Unit1.Store.Holding.Snapshot(21, 1)[0] == 1005, "unit and state");
+
+        // a runtime error keeps the last value and shows on the row
+        Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "t > 0.15 ? undefinedThing : 7" });
+        await Until(() => r2.GeneratorError is not null, "runtime error shown");
+        Assert.Equal((ushort)7, Unit1.Store.Holding.Snapshot(21, 1)[0]);
+        Assert.Contains("undefinedThing", r2.GeneratorSummary);
+
+        // runaway code is stopped by the time limit; bad syntax doesn't compile
+        Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "{ while (true) {} return 1; }" });
+        await Until(() => r2.GeneratorError is not null, "timeout shown");
+        Assert.True(r2.GeneratorError!.Contains("50 ms") || r2.GeneratorError.Contains("statements"), r2.GeneratorError);
+        Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "1 +" });
+        Assert.NotNull(r2.GeneratorError);
+        Assert.Throws<ScriptGeneratorException>(() => ScriptGenerator.TryCreate("'text'", out _)!.Evaluate(0, 1, 0, double.NaN));
+
+        // the sandbox has no app API and no CLR
+        Assert.Throws<ScriptGeneratorException>(() => ScriptGenerator.TryCreate("modbus.read(1, 0)", out _)!.Evaluate(0, 1, 0, 0));
+        Assert.Throws<ScriptGeneratorException>(() => ScriptGenerator.TryCreate("System.IO.File", out _)!.Evaluate(0, 1, 0, 0));
+
+        // saved in the workspace and back
+        Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "42" });
+        var saved = _vm.Simulator.ToModel();
+        Assert.Contains(saved.Slaves[0].Holding, r => r.Generator?.Expression == "42");
+    }
+
+    [AvaloniaFact]
     public async Task Workspace_save_and_open_restores_everything()
     {
         await StartBenchAsync();

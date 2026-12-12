@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,6 +19,9 @@ namespace Gekpull.Scripting;
 
 /// <summary>An error meant for the script (catchable with try/catch in JavaScript).</summary>
 public sealed class ScriptError(string message) : Exception(message);
+
+/// <summary>Thrown by exit(): not catchable in JavaScript, ends the run normally.</summary>
+internal sealed class ScriptExit : Exception;
 
 /// <summary>
 /// Runs one JavaScript script (Jint) on the calling thread, which must not be the UI thread: Modbus calls block
@@ -63,7 +69,23 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         function sleep(ms) { __sleep(ms); }
         function log(...args) { __log(args.map(a => typeof a === 'object' && a !== null ? JSON.stringify(a) : String(a)).join(' ')); }
         function now() { return new Date(); }
+        function every(ms, fn) { return __every(ms, fn); }
+        function on(event, name, fn) { __on(String(event), String(name), fn); }
+        function cancel(id) { __cancel(id); }
+        function exit() { __exit(); }
+        function __fire(fn, poll) { fn({ poll, time: new Date() }); }
         """;
+
+    /// <summary>Shortest timer interval for every(ms, fn).</summary>
+    public const int MinTimerMs = 50;
+
+    private sealed class TimerHandler(int id, double ms, JsValue fn, long due)
+    {
+        public int Id { get; } = id;
+        public double Ms { get; } = ms;
+        public JsValue Fn { get; } = fn;
+        public long Due { get; set; } = due;
+    }
 
     /// <summary>Runs <paramref name="code"/> to the end. Throws <see cref="OperationCanceledException"/> when stopped.</summary>
     public void Run(string code, CancellationToken ct)
@@ -240,15 +262,104 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
 
         engine.SetValue("__log", new Action<string>(log));
 
+        // ---------- event handlers: every(ms, fn), on('poll', name, fn), cancel(id), exit() ----------
+        var timers = new List<TimerHandler>();
+        var pollHandlers = new List<(ModbusPollViewModel Poll, JsValue Fn)>();
+        int nextId = 1;
+        engine.SetValue("__every", new Func<double, JsValue, double>((ms, fn) =>
+        {
+            if (fn is not Jint.Native.Function.Function)
+                throw new ScriptError("every(ms, fn): fn must be a function");
+            if (!(ms >= MinTimerMs) || !double.IsFinite(ms))
+                throw new ScriptError($"every(ms, fn): ms must be at least {MinTimerMs}");
+            var t = new TimerHandler(nextId++, ms, fn, Stopwatch.GetTimestamp() + Ticks(ms));
+            timers.Add(t);
+            return t.Id;
+        }));
+        engine.SetValue("__cancel", new Action<double>(id => timers.RemoveAll(t => t.Id == id)));
+        engine.SetValue("__on", new Action<string, string, JsValue>((ev, name, fn) =>
+        {
+            if (ev != "poll")
+                throw new ScriptError($"on('{ev}', ...): the only event is 'poll'");
+            if (fn is not Jint.Native.Function.Function)
+                throw new ScriptError("on('poll', name, fn): fn must be a function");
+            var poll = Ui(() => main.AllPolls.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+                       ?? throw new ScriptError($"No poll named '{name}'.");
+            pollHandlers.Add((poll, fn));
+        }));
+        engine.SetValue("__exit", new Action(() => throw new ScriptExit()));
+
         engine.Execute(Prelude, "prelude");
         try
         {
             engine.Execute(code, "script");
+            if (timers.Count > 0 || pollHandlers.Count > 0)
+                RunEvents(engine, timers, pollHandlers, ct);
         }
         catch (ExecutionCanceledException)
         {
             throw new OperationCanceledException(ct);
         }
+        catch (ScriptExit)
+        {
+            // exit(): a normal end
+        }
+    }
+
+    private static long Ticks(double ms) => (long)(ms * Stopwatch.Frequency / 1000);
+
+    /// <summary>
+    /// After the main code: runs timer and poll handlers on this thread (Jint isn't thread-safe) until Stop, exit(),
+    /// or no handler is left. Poll reads are coalesced: if a poll is read again before its handler ran, it runs once.
+    /// </summary>
+    private void RunEvents(Engine engine, List<TimerHandler> timers, List<(ModbusPollViewModel Poll, JsValue Fn)> pollHandlers,
+        CancellationToken ct)
+    {
+        using var queue = new BlockingCollection<ModbusPollViewModel>();
+        var pending = new ConcurrentDictionary<ModbusPollViewModel, byte>();
+        var polls = pollHandlers.Select(h => h.Poll).Distinct().ToList();
+        EventHandler<PollResult> onSampled = (sender, _) =>
+        {
+            if (sender is ModbusPollViewModel p && pending.TryAdd(p, 0))
+                queue.Add(p);
+        };
+        Ui(() => { foreach (var p in polls) p.Sampled += onSampled; return 0; });
+        var fire = engine.GetValue("__fire");
+        log($"Waiting for events: {Describe(timers, polls)}. Stop ends the script.");
+        try
+        {
+            while (timers.Count > 0 || pollHandlers.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                long now = Stopwatch.GetTimestamp();
+                int wait = timers.Count == 0 ? Timeout.Infinite
+                    : (int)Math.Clamp((timers.Min(t => t.Due) - now) * 1000 / Stopwatch.Frequency, 0, int.MaxValue);
+                if (queue.TryTake(out var poll, wait, ct))
+                {
+                    pending.TryRemove(poll, out _);
+                    foreach (var h in pollHandlers.Where(h => h.Poll == poll).ToList())
+                        engine.Invoke(fire, h.Fn, poll.Name);
+                }
+                now = Stopwatch.GetTimestamp();
+                foreach (var t in timers.Where(t => t.Due <= now).ToList())
+                {
+                    t.Due += Ticks(t.Ms);
+                    if (t.Due <= now) // fell behind (a slow handler): skip the missed ticks
+                        t.Due = now + Ticks(t.Ms);
+                    engine.Invoke(t.Fn);
+                }
+            }
+        }
+        finally
+        {
+            Ui(() => { foreach (var p in polls) p.Sampled -= onSampled; return 0; });
+        }
+    }
+
+    private static string Describe(List<TimerHandler> timers, List<ModbusPollViewModel> polls)
+    {
+        var parts = timers.Select(t => $"every {t.Ms.ToString(Inv)} ms").Concat(polls.Select(p => $"reads of '{p.Name}'"));
+        return string.Join(", ", parts);
     }
 
     /// <summary>One-line description of a script failure, with the line number when known.</summary>

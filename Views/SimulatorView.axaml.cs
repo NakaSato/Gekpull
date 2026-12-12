@@ -76,7 +76,7 @@ public partial class SimulatorView : UserControl
             return;
 
         var target = $"Unit {slave.UnitId} · {(row.Table == SimTable.InputRegisters ? "Input" : "Holding")} register {row.Address} · {row.DisplayName} · {row.Format}";
-        var dialog = new GeneratorDialog(new GeneratorDialogViewModel(row.Generator, target));
+        var dialog = new GeneratorDialog(new GeneratorDialogViewModel(row.Generator, target, slave.UnitId, row.Address));
         var result = await dialog.ShowDialog<GeneratorSettings?>(owner);
         if (result is not null)
             slave.SetGenerator(row, result);

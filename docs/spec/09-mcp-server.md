@@ -58,7 +58,7 @@ uses the first network.
 | `sim_add_slave` | add a unit with N registers |
 | `sim_read_registers` | rows of the simulator table |
 | `sim_set_register` | set a value, optionally with format, string length, byte order, name |
-| `sim_set_generator` | attach a ramp, sine, random or easing generator |
+| `sim_set_generator` | attach a ramp, sine, random or easing generator (not Script: MCP runs no JavaScript) |
 | `sim_set_identity` | FC43/14 objects, FC17 server ID and run indicator, FC07 status byte |
 | `sim_export_excel` / `sim_import_excel` | a slave's map as an Excel sheet |
 | `sim_set_bits` | switch coils or discrete inputs on or off |

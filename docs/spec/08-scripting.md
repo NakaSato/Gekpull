@@ -47,8 +47,34 @@ The Scripts document (Ctrl+6) runs JavaScript to automate tests, read and comput
 | `sim.setRaw(unit, address, [words], table)` | — | |
 | `decode([words], format, order)` / `encode(value, format, order)` | value / `[words]` | any of the 27 formats |
 | `sleep(ms)`, `log(...)`, `now()` | | `log` prints objects as JSON |
+| `every(ms, fn)` | id | call `fn()` every `ms` (at least 50) after the main code ends |
+| `cancel(id)` | — | stop a timer |
+| `on('poll', name, fn)` | — | call `fn({ poll, time })` after each successful read of the named poll |
+| `exit()` | — | end the run now (not catchable); a normal finish |
 
 Without `{ connection: 'name' }`, Modbus calls use the active poll's connection, or else the first open one.
+
+### 3.1 Event handlers
+
+- A script that registers handlers with `every` or `on` keeps running after its last line. It then waits for events
+  and calls the handlers on its own thread, one at a time, until **Stop**, `exit()`, or the last timer is cancelled
+  with no poll handler left. The output shows `Waiting for events: …` when this starts.
+- **Timers** keep their period. If a handler runs late, missed ticks are skipped, not queued.
+- **Poll events** are coalesced: if a poll is read again before its handler ran, the handler runs once. The handler
+  reads values with `value(e.poll, address)`. A poll named in `on` must exist when it's called; failed reads don't fire.
+- An error in a handler ends the run like an error in the main code, with the handler's line number.
+- Handlers have the same API and the same device-write guard as the main code.
+
+Example: log a value whenever it changes.
+
+```js
+let last;
+on('poll', 'Meter', e => {
+  const v = value(e.poll, 0);
+  if (v !== last) log(now().toISOString(), v);
+  last = v;
+});
+```
 
 ## 4. Device-write guard
 
@@ -58,10 +84,10 @@ Without `{ connection: 'name' }`, Modbus calls use the active poll's connection,
 - Simulator calls (`sim.*`) change only the simulator's memory and need no permission. They use the first simulator network.
 - There is deliberately **no MCP tool that runs scripts**, because it would give an AI client a way to write to devices.
 
+Done in phase 4: script-driven simulator values (see [04 §4.1](04-slave-simulator.md)) and the event handlers above.
+
 ## 5. Planned
 
 | Item | Phase |
 |------|-------|
-| **Script-driven simulator values**: a register's generator can be a JS function `(t, unit, address) => value`, evaluated each tick in a sandboxed engine with no `modbus.*` access | 4 |
-| Run a script on a timer, or when a poll updates (`on('poll', name, fn)`) | 4 |
 | Write a CSV file from a script, limited to a folder the user picks | 4 |

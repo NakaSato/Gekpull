@@ -74,6 +74,7 @@ public sealed class AccessibilityTests : IAsyncDisposable
                 ("Scripts", () => _vm.OpenScriptsCommand.Execute(null)),
                 ("Converter", () => _vm.OpenConverterCommand.Execute(null)),
                 ("Device Functions", () => _vm.OpenDeviceFunctionsCommand.Execute(null)),
+                ("Bus Monitor", () => _vm.OpenBusMonitorCommand.Execute(null)),
             })
             {
                 open.Item2();

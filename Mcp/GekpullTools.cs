@@ -525,7 +525,106 @@ public sealed class GekpullTools(MainViewModel main)
             main.Traffic.Note($"[MCP] configure_register {p.Name} {address}: {row.DisplayName} {row.Format} {row.ByteOrder} ×{row.Scale}+{row.Offset}");
             return ToDto(row);
         });
+
+    // ---------- bus monitor (listen-only: it never transmits) ----------
+
+    [McpServerTool(Name = "monitor_start")]
+    [Description("Start the Bus Monitor: listen on a serial port wired in parallel to an RS-485 bus and decode every frame on it " +
+                 "(both directions, also traffic between other devices). Receive-only: it never sends on that port. Omitted " +
+                 "arguments keep their current values. Restarts the monitor if it is running.")]
+    public Task<MonitorDto> MonitorStart(
+        [Description("Serial port of the listening adapter, e.g. /dev/cu.usbserial-110 or COM4.")] string? port = null,
+        [Description("Baud rate, e.g. 9600, 19200.")] int? baudRate = null,
+        [Description("Parity: none, even or odd.")] string? parity = null,
+        [Description("Data bits: 7 or 8.")] int? dataBits = null,
+        [Description("Stop bits: 1 or 2.")] double? stopBits = null,
+        [Description("rtu (default) or ascii.")] string? framing = null) =>
+        Ui(async () =>
+        {
+            var m = main.Monitor;
+            if (m.IsRunning)
+            {
+                await m.StopAsync();
+                await WaitStopped(m);
+            }
+            if (port is not null)
+            {
+                m.RefreshPortsCommand.Execute(null);
+                if (!m.Ports.Contains(port))
+                    throw new McpException($"Serial port '{port}' not found. Available: {string.Join(", ", m.Ports)}");
+                m.PortName = port;
+            }
+            if (baudRate is { } b) m.BaudRate = b is >= 300 and <= 1_000_000 ? b : throw new McpException("baudRate must be 300-1000000");
+            if (parity is not null) m.Parity = ParseParity(parity);
+            if (dataBits is { } db) m.DataBits = db is 7 or 8 ? db : throw new McpException("dataBits must be 7 or 8");
+            if (stopBits is { } sb) m.StopBits = ParseStopBits(sb);
+            if (framing is not null)
+                m.Framing = framing.Trim().ToLowerInvariant() switch
+                {
+                    "rtu" => FrameProtocol.Rtu,
+                    "ascii" => FrameProtocol.Ascii,
+                    _ => throw new McpException("framing must be rtu or ascii"),
+                };
+            if (string.IsNullOrWhiteSpace(m.PortName))
+                throw new McpException($"No port chosen. Available: {string.Join(", ", m.Ports)}");
+            main.Open(m);
+            m.Start();
+            // the port opens on the monitor's task: give it a moment so the status says Listening or why not
+            for (int i = 0; i < 25 && m.IsRunning && !m.Status.StartsWith("Listening", StringComparison.Ordinal); i++)
+                await Task.Delay(20);
+            main.Traffic.Note($"[MCP] monitor_start {m.Settings.Describe()}");
+            return MonitorToDto(m, 0, false);
+        });
+
+    [McpServerTool(Name = "monitor_stop")]
+    [Description("Stop the Bus Monitor. The captured frames stay in its list.")]
+    public Task<MonitorDto> MonitorStop() =>
+        Ui(async () =>
+        {
+            var m = main.Monitor;
+            await m.StopAsync();
+            await WaitStopped(m);
+            main.Traffic.Note("[MCP] monitor_stop");
+            return MonitorToDto(m, 0, false);
+        });
+
+    [McpServerTool(Name = "get_monitor")]
+    [Description("The Bus Monitor's state, per-slave statistics (requests, responses, exceptions, bad frames, requests with no " +
+                 "response, response time min/avg/max) and its most recent frames as shown (decoded, with REQ/RSP/?/ERR). " +
+                 "Times are approximate: they come from the OS and the USB adapter's buffering.")]
+    public Task<MonitorDto> GetMonitor(
+        [Description("How many recent frames to return (0-500, default 50).")] int count = 50,
+        [Description("Only bad checksums, exceptions and garbage.")] bool problemsOnly = false) =>
+        Ui(() =>
+        {
+            main.Monitor.Drain();
+            return MonitorToDto(main.Monitor, Math.Clamp(count, 0, 500), problemsOnly);
+        });
+
+    private static async Task WaitStopped(BusMonitorViewModel m)
+    {
+        for (int i = 0; i < 50 && m.IsRunning; i++)
+            await Task.Delay(20);
+    }
+
+    private static MonitorDto MonitorToDto(BusMonitorViewModel m, int count, bool problemsOnly)
+    {
+        var lines = m.Lines.Where(l => !problemsOnly || l.IsProblem).TakeLast(count)
+            .Select(l => new MonitorFrameDto(l.Time, l.Dir, l.Hex, l.Decoded, l.Frame.ResponseMs is { } ms ? Math.Round(ms, 1) : null, l.IsProblem))
+            .ToArray();
+        var slaves = m.SlaveStats.Select(s => new MonitorSlaveDto(s.Slave, s.Requests, s.Responses, s.Exceptions, s.BadFrames, s.NoResponse,
+            s.Timing.Length == 0 ? null : s.Timing)).ToArray();
+        return new MonitorDto(m.IsRunning, m.Status, m.Settings.Describe(), m.Frames, m.BadFrames, m.NoResponses, m.GarbageBytes,
+            m.FilterText.Length == 0 ? null : m.FilterText, slaves, lines);
+    }
 }
+
+public sealed record MonitorDto(bool Running, string Status, string Settings, long Frames, long BadFrames, long NoResponses, long GarbageBytes,
+    string? Filter, MonitorSlaveDto[] Slaves, MonitorFrameDto[] Recent);
+
+public sealed record MonitorSlaveDto(int Slave, int Requests, int Responses, int Exceptions, int BadFrames, int NoResponse, string? ResponseMinAvgMax);
+
+public sealed record MonitorFrameDto(string Time, string Dir, string Hex, string Decoded, double? ResponseMs, bool Problem);
 
 public sealed record StatusDto(string Version, ConnectionDto[] Connections);
 

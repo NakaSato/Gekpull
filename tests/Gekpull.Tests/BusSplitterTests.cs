@@ -1,0 +1,188 @@
+using System.Diagnostics;
+using System.Text;
+using Gekpull.Models;
+using Gekpull.Services;
+
+namespace Gekpull.Tests;
+
+/// <summary>The bus monitor's content-based framing (spec 14 §2), fed byte streams the way a serial port delivers them.</summary>
+public class BusSplitterTests
+{
+    private static readonly long Ms = Stopwatch.Frequency / 1000;
+    private static readonly long Silence = 20 * Ms;
+
+    private static byte[] Rtu(params byte[] body)
+    {
+        ushort c = ModbusFrameDecoder.Crc16(body);
+        return [.. body, (byte)c, (byte)(c >> 8)];
+    }
+
+    private static readonly byte[] ReadReq = Rtu(0x01, 0x03, 0x00, 0x00, 0x00, 0x02);           // slave 1, FC03, 2 registers
+    private static readonly byte[] ReadRsp = Rtu(0x01, 0x03, 0x04, 0x00, 0x0A, 0x00, 0x0B);     // 10, 11
+    private static readonly byte[] WriteReq = Rtu(0x02, 0x06, 0x00, 0x05, 0x12, 0x34);          // slave 2, FC06
+    private static readonly byte[] ExceptionRsp = Rtu(0x02, 0x86, 0x02);                         // illegal address
+
+    private static List<BusFrame> Feed(BusFrameSplitter s, IEnumerable<(byte[] Bytes, long AtMs)> chunks)
+    {
+        var all = new List<BusFrame>();
+        foreach (var (bytes, at) in chunks)
+            all.AddRange(s.Add(bytes, at * Ms));
+        all.AddRange(s.Flush());
+        return all;
+    }
+
+    [Fact]
+    public void Back_to_back_request_and_response_in_one_chunk_are_split_by_length()
+    {
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = Feed(s, [([.. ReadReq, .. ReadRsp], 0)]);
+        Assert.Equal(2, frames.Count);
+        Assert.Equal((BusFrameKind.Frame, BusDirection.Request), (frames[0].Kind, frames[0].Direction));
+        Assert.Equal((BusFrameKind.Frame, BusDirection.Response), (frames[1].Kind, frames[1].Direction));
+        Assert.Equal(ReadRsp, frames[1].Data);
+        Assert.Equal(new ModbusRequestInfo(1, 3, 0, 2), frames[1].AnsweredRequest);
+    }
+
+    [Fact]
+    public void Frames_arriving_in_pieces_wait_for_the_rest()
+    {
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        Assert.Empty(s.Add(ReadReq.AsSpan(0, 3), 0));
+        var done = s.Add(ReadReq.AsSpan(3), 1 * Ms);
+        Assert.Single(done);
+        Assert.Equal(ReadReq, done[0].Data);
+        Assert.Empty(s.Add(ReadRsp.AsSpan(0, 2), 10 * Ms)); // byte count not here yet
+        Assert.Empty(s.Add(ReadRsp.AsSpan(2, 4), 11 * Ms));
+        var rsp = s.Add(ReadRsp.AsSpan(6), 12 * Ms);
+        Assert.Equal(BusDirection.Response, Assert.Single(rsp).Direction);
+        // response time: from the request's last chunk (1 ms) to the response's first (10 ms)
+        Assert.Equal(9, rsp[0].ResponseMs!.Value, 3);
+        Assert.Equal(10 * Ms, rsp[0].StartTicks);
+        Assert.Equal(12 * Ms, rsp[0].EndTicks);
+    }
+
+    [Fact]
+    public void Noise_before_a_frame_becomes_one_garbage_entry_and_the_frame_is_found()
+    {
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = Feed(s, [([0xFF, 0x00, 0x7E, .. WriteReq, .. ExceptionRsp], 0)]);
+        Assert.Equal([BusFrameKind.Garbage, BusFrameKind.Frame, BusFrameKind.Frame], frames.Select(f => f.Kind));
+        Assert.Equal([0xFF, 0x00, 0x7E], frames[0].Data);
+        Assert.Equal(BusDirection.Request, frames[1].Direction);
+        Assert.Equal(BusDirection.Response, frames[2].Direction); // exception to slave 2's FC06
+        Assert.Equal((byte)0x86, frames[2].Function);
+    }
+
+    [Fact]
+    public void A_frame_with_a_bad_crc_is_kept_and_the_next_one_still_decodes()
+    {
+        var bad = ReadReq.ToArray();
+        bad[^1] ^= 0x55;
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = Feed(s, [([.. bad, .. WriteReq], 0)]);
+        Assert.Equal([BusFrameKind.BadChecksum, BusFrameKind.Frame], frames.Select(f => f.Kind));
+        Assert.Equal(bad, frames[0].Data);
+        Assert.Equal((byte)1, frames[0].Slave);
+        Assert.Equal(WriteReq, frames[1].Data);
+    }
+
+    [Fact]
+    public void A_bad_frame_alone_waits_for_silence_then_is_reported()
+    {
+        var bad = ReadRsp.ToArray();
+        bad[4] ^= 0x01;
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        Assert.Empty(s.Add(bad, 0));
+        Assert.Empty(s.Idle(5 * Ms)); // not quiet long enough yet
+        var f = Assert.Single(s.Idle(25 * Ms));
+        Assert.Equal(BusFrameKind.BadChecksum, f.Kind);
+    }
+
+    [Fact]
+    public void Silence_ends_a_frame_of_an_unknown_function()
+    {
+        var vendor = Rtu(0x05, 0x41, 0x01, 0x02, 0x03); // FC65, user-defined
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = Feed(s, [(vendor, 0), (ReadReq, 30)]);
+        Assert.Equal(2, frames.Count);
+        Assert.Equal(BusFrameKind.Frame, frames[0].Kind);
+        Assert.Equal(vendor, frames[0].Data);
+        Assert.Equal(BusDirection.Unknown, frames[0].Direction);
+        Assert.Equal(ReadReq, frames[1].Data);
+    }
+
+    [Fact]
+    public void A_request_without_an_answer_counts_as_no_response()
+    {
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var missed = new List<byte>();
+        s.NoResponse += missed.Add;
+        var frames = Feed(s, [(ReadReq, 0), (WriteReq, 500), (WriteReq, 520)]);
+        Assert.Equal([(byte)1], missed);
+        // an FC06 answer is an echo of the request: the second copy is the response
+        Assert.Equal([BusDirection.Request, BusDirection.Request, BusDirection.Response], frames.Select(f => f.Direction));
+    }
+
+    [Fact]
+    public void Broadcasts_expect_no_answer()
+    {
+        var broadcast = Rtu(0x00, 0x06, 0x00, 0x01, 0x00, 0x01);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var missed = new List<byte>();
+        s.NoResponse += missed.Add;
+        var frames = Feed(s, [(broadcast, 0), (ReadReq, 200), (ReadRsp, 210)]);
+        Assert.True(frames[0].IsBroadcastRequest);
+        Assert.Empty(missed);
+        Assert.Equal(BusDirection.Response, frames[2].Direction);
+    }
+
+    [Fact]
+    public void A_long_capture_cut_at_random_points_decodes_every_frame()
+    {
+        // 200 transactions, chunked the way a USB adapter might deliver them
+        var stream = new List<byte>();
+        for (int i = 0; i < 100; i++)
+            stream.AddRange([.. ReadReq, .. ReadRsp, .. WriteReq, .. WriteReq]);
+        var rnd = new Random(7);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = new List<BusFrame>();
+        int pos = 0, t = 0;
+        while (pos < stream.Count)
+        {
+            int n = Math.Min(rnd.Next(1, 30), stream.Count - pos);
+            frames.AddRange(s.Add(stream.GetRange(pos, n).ToArray(), t++ * Ms));
+            pos += n;
+        }
+        frames.AddRange(s.Flush());
+        Assert.Equal(400, frames.Count);
+        Assert.All(frames, f => Assert.Equal(BusFrameKind.Frame, f.Kind));
+        Assert.Equal(200, frames.Count(f => f.Direction == BusDirection.Response));
+    }
+
+    [Fact]
+    public void Ascii_frames_run_from_colon_to_crlf_and_restart_at_a_new_colon()
+    {
+        static byte[] Ascii(params byte[] bin)
+        {
+            byte lrc = ModbusFrameDecoder.Lrc(bin);
+            return Encoding.ASCII.GetBytes(":" + Convert.ToHexString([.. bin, lrc]) + "\r\n");
+        }
+        var req = Ascii(0x01, 0x03, 0x00, 0x00, 0x00, 0x01);
+        var rsp = Ascii(0x01, 0x03, 0x02, 0x00, 0x2A);
+        var cut = Encoding.ASCII.GetBytes(":0103");
+        var s = new BusFrameSplitter(FrameProtocol.Ascii, Silence);
+        var frames = Feed(s, [([(byte)'x', .. req], 0), ([.. cut, .. rsp], 5)]);
+        Assert.Equal([BusFrameKind.Garbage, BusFrameKind.Frame, BusFrameKind.BadChecksum, BusFrameKind.Frame], frames.Select(f => f.Kind));
+        Assert.Equal(BusDirection.Request, frames[1].Direction);
+        Assert.Equal(BusDirection.Response, frames[3].Direction);
+        Assert.Equal((byte)1, frames[3].Slave);
+    }
+
+    [Fact]
+    public void Silence_threshold_follows_the_baud_rate_with_a_floor()
+    {
+        Assert.Equal(4.01, BusFrameSplitter.SilenceMs(9600, 11, 0), 2);   // 3.5 characters of 11 bits
+        Assert.Equal(1.75, BusFrameSplitter.SilenceMs(115200, 10, 0));    // fixed above 19200
+        Assert.Equal(20, BusFrameSplitter.SilenceMs(9600, 10, 20));       // the OS floor
+    }
+}

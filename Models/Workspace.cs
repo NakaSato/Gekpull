@@ -15,7 +15,7 @@ namespace Gekpull.Models;
 /// </summary>
 public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
     AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null,
-    WorkspaceSimulator[]? MoreSimulators = null, WorkspaceLayout? Layout = null)
+    WorkspaceSimulator[]? MoreSimulators = null, WorkspaceLayout? Layout = null, WorkspaceMonitor? Monitor = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -60,6 +60,10 @@ public sealed record WorkspaceRegister(
 public sealed record WorkspaceSimulator(
     SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
     StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null, RtsControl Rts = RtsControl.Off);
+
+/// <summary>The bus monitor's port settings (spec 14); the capture itself is not saved.</summary>
+public sealed record WorkspaceMonitor(string? PortName, int BaudRate = 9600, Parity Parity = Parity.None, int DataBits = 8,
+    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(

@@ -1,6 +1,7 @@
 using System.IO.Ports;
 using Avalonia.Data.Converters;
 using Gekpull.Models;
+using Gekpull.ViewModels;
 
 namespace Gekpull.Views;
 
@@ -29,6 +30,9 @@ public static class EnumLabels
         RtsControl.Off => "Off (adapter switches)",
         RtsControl.HighWhileSending => "High while sending",
         RtsControl.LowWhileSending => "Low while sending",
+        MonitorDirectionFilter.All => "All frames",
+        MonitorDirectionFilter.Requests => "Requests",
+        MonitorDirectionFilter.Responses => "Responses",
         FrameProtocol.Rtu => "RTU (CRC16)",
         FrameProtocol.Ascii => "ASCII (LRC)",
         FrameProtocol.Tcp => "TCP (MBAP)",

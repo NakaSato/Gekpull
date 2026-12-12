@@ -1,0 +1,220 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Avalonia.Headless.XUnit;
+using Gekpull.Models;
+using Gekpull.Services;
+using Gekpull.Simulator;
+using Gekpull.ViewModels;
+
+namespace Gekpull.Tests;
+
+/// <summary>
+/// The Bus Monitor document against a fake line: the app's own master polls the simulator over RTU over TCP, and every
+/// frame on that link is fed to the monitor as if it were heard on an RS-485 bus.
+/// </summary>
+public sealed class BusMonitorTests : IAsyncDisposable
+{
+    private readonly MainViewModel _vm = new();
+
+    public async ValueTask DisposeAsync() => await _vm.DisposeAsync();
+
+    /// <summary>A line that delivers queued bytes, a few at a time like a USB adapter, and counts any write attempt.</summary>
+    private sealed class FakeLine : IBusSource
+    {
+        public readonly ConcurrentQueue<byte[]> Chunks = new();
+        public bool Disposed;
+
+        public int Read(byte[] buffer)
+        {
+            if (!Chunks.TryDequeue(out var c))
+            {
+                Thread.Sleep(5);
+                return 0;
+            }
+            c.CopyTo(buffer, 0);
+            return c.Length;
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    private static async Task Until(Func<bool> condition, string what, int timeoutMs = 5000)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs)
+                Assert.Fail($"Timed out waiting for: {what}");
+            await Task.Delay(20);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Monitor_hears_a_master_polling_the_simulator()
+    {
+        var line = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+
+        // the simulator answers unit 1 over RTU over TCP; the master polls it
+        int port = FreePort();
+        var sim = _vm.Simulator;
+        sim.Transport = SimTransport.RtuOverTcp;
+        sim.TcpPort = port;
+        sim.Start();
+        await Until(() => sim.IsListening, "simulator listening");
+        var conn = _vm.Connections[0];
+        conn.ConnectionKind = ConnectionKind.RtuOverTcp;
+        conn.Host = "127.0.0.1";
+        conn.TcpPort = port;
+        var poll = conn.Polls[0];
+        poll.IntervalMs = 50;
+        poll.Count = 4;
+        var rnd = new Random(3);
+        conn.Service.Traffic += (_, t) =>
+        {
+            if (t.Data is not { } d)
+                return;
+            // split each frame into random chunks, as an adapter would deliver it
+            for (int i = 0; i < d.Length;)
+            {
+                int n = Math.Min(rnd.Next(1, 6), d.Length - i);
+                line.Chunks.Enqueue(d[i..(i + n)]);
+                i += n;
+            }
+        };
+        monitor.Start();
+        await Until(() => monitor.Status.StartsWith("Listening", StringComparison.Ordinal), "monitor listening");
+        Assert.Contains("receive-only", monitor.Status);
+
+        conn.ConnectCommand.Execute(null);
+        await Until(() => { monitor.Drain(); return monitor.SlaveStats.FirstOrDefault()?.Responses >= 5; }, "five answered polls");
+        await conn.Service.StopAsync();
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "monitor stopped");
+        Assert.True(line.Disposed);
+
+        var stats = Assert.Single(monitor.SlaveStats);
+        Assert.Equal(1, stats.Slave);
+        Assert.InRange(stats.Requests - stats.Responses, 0, 1); // the last request may have been cut off by the stop
+        Assert.Equal(0, monitor.BadFrames);
+        Assert.Equal(0, monitor.GarbageBytes);
+        Assert.NotEmpty(stats.Timing);
+        var rsp = monitor.Lines.First(l => l.IsResponse);
+        Assert.Equal("RSP", rsp.Dir);
+        Assert.Contains("Read Holding Registers", rsp.Decoded);
+        Assert.Contains("CRC OK", rsp.Decoded);
+        Assert.NotNull(rsp.ResponseText);
+
+        // filters hide rows and say so (FL-1, FL-5)
+        int all = monitor.Lines.Count;
+        monitor.DirectionFilter = MonitorDirectionFilter.Requests;
+        Assert.All(monitor.Lines, l => Assert.Equal("REQ", l.Dir));
+        Assert.StartsWith("Filtered: requests only", monitor.FilterText);
+        monitor.SlaveFilter = "2-5";
+        Assert.Empty(monitor.Lines);
+        monitor.SlaveFilter = "x";
+        Assert.NotNull(monitor.SlaveFilterError);
+        monitor.SlaveFilter = "";
+        monitor.DirectionFilter = MonitorDirectionFilter.All;
+        Assert.Equal(all, monitor.Lines.Count);
+        Assert.Equal("", monitor.FilterText);
+        monitor.ProblemsOnly = true;
+        Assert.Empty(monitor.Lines);
+    }
+
+    [AvaloniaFact]
+    public async Task Noise_and_a_silent_slave_show_as_problems()
+    {
+        var line = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        static byte[] Rtu(params byte[] body)
+        {
+            ushort c = ModbusFrameDecoder.Crc16(body);
+            return [.. body, (byte)c, (byte)(c >> 8)];
+        }
+        monitor.Start();
+        line.Chunks.Enqueue([0x00, 0xFF, 0x13]);                        // noise
+        line.Chunks.Enqueue(Rtu(0x07, 0x03, 0x00, 0x10, 0x00, 0x01));  // slave 7 never answers
+        line.Chunks.Enqueue(Rtu(0x08, 0x03, 0x00, 0x10, 0x00, 0x01));
+        line.Chunks.Enqueue(Rtu(0x08, 0x83, 0x02));                    // exception
+        await Until(() => { monitor.Drain(); return monitor.Frames >= 3; }, "frames");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+
+        Assert.Equal(3, monitor.GarbageBytes);
+        Assert.Equal(1, monitor.NoResponses);
+        Assert.Equal(1, monitor.SlaveStats.Single(s => s.Slave == 7).NoResponse);
+        Assert.Equal(1, monitor.SlaveStats.Single(s => s.Slave == 8).Exceptions);
+        monitor.ProblemsOnly = true;
+        Assert.Equal(["ERR", "RSP"], monitor.Lines.Select(l => l.Dir));
+    }
+
+    [AvaloniaFact]
+    public async Task A_port_that_fails_to_open_says_why()
+    {
+        await using var monitor = new BusMonitorViewModel(_ => throw new UnauthorizedAccessException("Access to the port is denied."))
+            { PortName = "COM9" };
+        monitor.Start();
+        await Until(() => !monitor.IsRunning, "stopped");
+        Assert.Equal("Stopped: Access to the port is denied.", monitor.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task Mcp_reports_the_monitor_and_refuses_unknown_ports()
+    {
+        var tools = new Gekpull.Mcp.GekpullTools(_vm);
+        var dto = await tools.GetMonitor();
+        Assert.False(dto.Running);
+        Assert.Empty(dto.Recent);
+        var ex = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.MonitorStart(port: "/dev/does-not-exist"));
+        Assert.Contains("not found", ex.Message);
+        Assert.False(_vm.Monitor.IsRunning);
+    }
+
+    [Fact]
+    public void Slave_filter_parses_lists_and_ranges()
+    {
+        Assert.True(BusMonitorViewModel.TryParseSlaves("1, 3-5;17", out var set));
+        Assert.Equal([1, 3, 4, 5, 17], set.Order());
+        Assert.False(BusMonitorViewModel.TryParseSlaves("5-3", out _));
+        Assert.False(BusMonitorViewModel.TryParseSlaves("256", out _));
+    }
+
+    [AvaloniaFact]
+    public async Task Monitor_settings_and_tab_are_saved_in_the_workspace()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-monitor-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            _vm.Monitor.PortName = "/dev/cu.tap";
+            _vm.Monitor.BaudRate = 19200;
+            _vm.Monitor.Parity = System.IO.Ports.Parity.Even;
+            _vm.Monitor.Framing = FrameProtocol.Ascii;
+            _vm.OpenBusMonitorCommand.Execute(null);
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+
+            _vm.Monitor.BaudRate = 9600;
+            _vm.Monitor.Framing = FrameProtocol.Rtu;
+            _vm.NewWorkspaceCommand.Execute(null);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal((19200, System.IO.Ports.Parity.Even, FrameProtocol.Ascii, "/dev/cu.tap"),
+                (_vm.Monitor.BaudRate, _vm.Monitor.Parity, _vm.Monitor.Framing, _vm.Monitor.PortName));
+            Assert.Contains(_vm.Monitor, _vm.Documents);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

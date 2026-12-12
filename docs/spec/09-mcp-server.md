@@ -44,6 +44,8 @@ always shows what the AI did**.
 | `save_workspace` / `open_workspace` | file | local workspace files |
 | `start_csv_log` / `stop_csv_log` | file | CSV logging of a poll |
 | `export_register_map` / `import_register_map` | file | a poll's register settings as an Excel sheet (display settings only) |
+| `monitor_start` / `monitor_stop` | control | start (with port, serial settings, RTU/ASCII) or stop the Bus Monitor; it only listens, never transmits |
+| `get_monitor` | read | the Bus Monitor's state, per-slave statistics and its newest frames (0–500), optionally problems only |
 
 ## 4. Simulator tools
 
@@ -69,7 +71,6 @@ uses the first network.
 
 | Tool | Phase |
 |------|-------|
-| `get_monitor` (read passively captured frames) | 5 |
 | Optional bearer-token authentication for the MCP endpoint | 6 |
 
 Device writes will never be added to MCP. Neither will FC08 sub-functions that change the device.

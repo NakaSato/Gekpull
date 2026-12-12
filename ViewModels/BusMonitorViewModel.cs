@@ -1,0 +1,396 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO.Ports;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Gekpull.Models;
+using Gekpull.Services;
+
+namespace Gekpull.ViewModels;
+
+public enum MonitorDirectionFilter { All, Requests, Responses }
+
+/// <summary>One captured frame as the monitor shows it (spec 14 V-1).</summary>
+public sealed class MonitorLine
+{
+    public required BusFrame Frame { get; init; }
+    /// <summary>Seconds since the session started, to 0.1 ms (TM-1).</summary>
+    public required string Time { get; init; }
+    /// <summary>REQ, RSP, ? (direction unknown) or ERR (garbage).</summary>
+    public required string Dir { get; init; }
+    public required string Hex { get; init; }
+    public required string Decoded { get; init; }
+    public required bool IsProblem { get; init; }
+    public string? ResponseText => Frame.ResponseMs is { } ms ? $"{ms:0.0} ms" : null;
+    public bool IsRequest => Frame.Direction == BusDirection.Request;
+    public bool IsResponse => Frame.Direction == BusDirection.Response;
+
+    /// <summary>What a screen reader says for the row.</summary>
+    public override string ToString() => $"{Time} s {Dir} {Decoded}{(ResponseText is null ? "" : ", " + ResponseText)}";
+}
+
+/// <summary>Counters for one slave address (spec 14 V-5).</summary>
+public sealed partial class MonitorSlaveStats(byte slave) : ObservableObject
+{
+    public byte Slave { get; } = slave;
+    [ObservableProperty] public partial int Requests { get; set; }
+    [ObservableProperty] public partial int Responses { get; set; }
+    [ObservableProperty] public partial int Exceptions { get; set; }
+    [ObservableProperty] public partial int BadFrames { get; set; }
+    [ObservableProperty] public partial int NoResponse { get; set; }
+    [ObservableProperty] public partial string Timing { get; set; } = "";
+
+    private double _min = double.MaxValue, _max, _sum;
+    private int _timed;
+
+    public void AddResponseTime(double ms)
+    {
+        _min = Math.Min(_min, ms);
+        _max = Math.Max(_max, ms);
+        _sum += ms;
+        _timed++;
+        Timing = $"{_min:0.0} / {_sum / _timed:0.0} / {_max:0.0} ms";
+    }
+
+    public override string ToString() =>
+        $"Slave {Slave}: {Requests} requests, {Responses} responses, {Exceptions} exceptions, {BadFrames} bad frames, {NoResponse} no response" +
+        (Timing.Length > 0 ? $", response min/avg/max {Timing}" : "");
+}
+
+/// <summary>
+/// The Bus Monitor document (spec 14, CAP-1 bus tap): listens on a serial port receive-only and shows every frame on the
+/// line, both directions, including traffic between other devices. Frames are queued on the monitor's task and added in
+/// batches every 100 ms; the list keeps the last <see cref="MaxLines"/> frames, filtered by direction, slave and problems.
+/// </summary>
+public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDisposable
+{
+    public string DocTitle => "Bus Monitor";
+    public override string ToString() => DocTitle;
+
+    public const int MaxLines = 20000;
+
+    private readonly BusMonitorService _service;
+    private readonly ConcurrentQueue<BusFrame> _incoming = new();
+    private readonly ConcurrentQueue<byte> _noResponse = new();
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly List<MonitorLine> _all = [];
+    private readonly Dictionary<byte, ModbusRequestInfo?> _lastRequest = [];
+    private long _startTicks;
+    private FrameProtocol _framing;
+    private HashSet<int>? _slaveSet;
+
+    public BusMonitorViewModel(Func<BusMonitorSettings, IBusSource>? open = null)
+    {
+        _service = new BusMonitorService(open);
+        _service.FramesCaptured += frames => { foreach (var f in frames) _incoming.Enqueue(f); };
+        _service.NoResponse += _noResponse.Enqueue;
+        _service.Listening += () => Dispatcher.UIThread.Post(() => Status = $"Listening on {_settingsText} · receive-only");
+        _service.Stopped += ex => Dispatcher.UIThread.Post(() => OnStopped(ex));
+        _timer.Tick += (_, _) => Drain();
+        RefreshPorts();
+    }
+
+    // ---------- settings ----------
+
+    public ObservableCollection<string> Ports { get; } = [];
+    public int[] BaudRates { get; } = [1200, 2400, 4800, 9600, 14400, 19200, 38400, 57600, 115200];
+    public Parity[] Parities { get; } = [Parity.None, Parity.Even, Parity.Odd];
+    public int[] DataBitsChoices { get; } = [7, 8];
+    public StopBits[] StopBitsChoices { get; } = [StopBits.One, StopBits.Two];
+    public FrameProtocol[] Framings { get; } = [FrameProtocol.Rtu, FrameProtocol.Ascii];
+    public MonitorDirectionFilter[] DirectionFilters { get; } = Enum.GetValues<MonitorDirectionFilter>();
+
+    [ObservableProperty] public partial string? PortName { get; set; }
+    [ObservableProperty] public partial int BaudRate { get; set; } = 9600;
+    [ObservableProperty] public partial Parity Parity { get; set; } = Parity.None;
+    [ObservableProperty] public partial int DataBits { get; set; } = 8;
+    [ObservableProperty] public partial StopBits StopBits { get; set; } = StopBits.One;
+    [ObservableProperty] public partial FrameProtocol Framing { get; set; } = FrameProtocol.Rtu;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStopped))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand))]
+    public partial bool IsRunning { get; set; }
+    public bool IsStopped => !IsRunning;
+
+    [ObservableProperty] public partial string Status { get; set; } = "Stopped. The monitor only listens: it never sends on its port.";
+
+    public BusMonitorSettings Settings => new(PortName ?? "", BaudRate, Parity, DataBits, StopBits, Framing);
+    private string _settingsText = "";
+
+    [RelayCommand]
+    private void RefreshPorts()
+    {
+        var current = PortName;
+        Ports.Clear();
+        foreach (var p in SerialPort.GetPortNames().Where(p => !p.StartsWith("/dev/tty.", StringComparison.Ordinal)).Order())
+            Ports.Add(p);
+        if (current is not null && !Ports.Contains(current))
+            Ports.Add(current);
+        PortName = current ?? Ports.FirstOrDefault();
+    }
+
+    // ---------- session ----------
+
+    [RelayCommand(CanExecute = nameof(IsStopped))]
+    public void Start()
+    {
+        if (string.IsNullOrWhiteSpace(PortName))
+        {
+            Status = "Choose the serial port of the adapter wired to the bus.";
+            return;
+        }
+        var s = Settings;
+        _settingsText = s.Describe();
+        _framing = s.Framing;
+        _startTicks = Stopwatch.GetTimestamp();
+        _lastRequest.Clear();
+        Status = $"Opening {s.PortName}…";
+        IsRunning = true;
+        _timer.Start();
+        _service.Start(s);
+    }
+
+    [RelayCommand(CanExecute = nameof(IsRunning))]
+    public Task StopAsync() => _service.StopAsync();
+
+    private void OnStopped(Exception? ex)
+    {
+        Drain();
+        _timer.Stop();
+        IsRunning = false;
+        Status = ex is null ? $"Stopped. {Frames} frames captured." : $"Stopped: {ex.Message}";
+    }
+
+    // ---------- frames ----------
+
+    public ObservableCollection<MonitorLine> Lines { get; } = [];
+    public ObservableCollection<MonitorSlaveStats> SlaveStats { get; } = [];
+
+    [ObservableProperty] public partial bool AutoScroll { get; set; } = true;
+    [ObservableProperty] public partial long Frames { get; set; }
+    [ObservableProperty] public partial long BadFrames { get; set; }
+    [ObservableProperty] public partial long GarbageBytes { get; set; }
+    [ObservableProperty] public partial long NoResponses { get; set; }
+
+    /// <summary>Raised after lines were added, so the view can scroll to the end.</summary>
+    public event EventHandler? LinesAdded;
+
+    /// <summary>Takes queued frames onto the list (UI thread). Public for tests.</summary>
+    public void Drain()
+    {
+        bool added = false;
+        while (_incoming.TryDequeue(out var f))
+        {
+            var line = ToLine(f);
+            Count(line);
+            _all.Add(line);
+            if (Passes(line))
+            {
+                Lines.Add(line);
+                added = true;
+            }
+        }
+        while (_noResponse.TryDequeue(out byte slave))
+        {
+            NoResponses++;
+            Stats(slave).NoResponse++;
+        }
+        if (_all.Count > MaxLines)
+        {
+            int drop = _all.Count - MaxLines;
+            var dropped = _all.GetRange(0, drop);
+            _all.RemoveRange(0, drop);
+            var gone = dropped.ToHashSet();
+            while (Lines.Count > 0 && gone.Contains(Lines[0]))
+                Lines.RemoveAt(0);
+        }
+        if (added)
+            LinesAdded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private MonitorLine ToLine(BusFrame f)
+    {
+        double s = (f.StartTicks - _startTicks) / (double)Stopwatch.Frequency;
+        string hex = ModbusFrameDecoder.FormatBytes(f.Data, _framing);
+        string dir;
+        string decoded;
+        bool problem;
+        switch (f.Kind)
+        {
+            case BusFrameKind.Garbage:
+                dir = "ERR";
+                decoded = $"{f.Data.Length} byte(s) that are no frame (noise, a cut frame, or wrong serial settings)";
+                problem = true;
+                break;
+            default:
+                bool isRequest = f.Direction != BusDirection.Response && (f.Function ?? 0) < 0x80;
+                var last = f.AnsweredRequest ?? (f.Slave is { } sl && _lastRequest.TryGetValue(sl, out var r) ? r : null);
+                var d = ModbusFrameDecoder.Decode(_framing, f.Data, isRequest, isRequest ? null : last);
+                if (isRequest && d.Request is { } req && f.Direction == BusDirection.Request)
+                    _lastRequest[req.Slave] = req;
+                dir = f.Direction switch { BusDirection.Request => "REQ", BusDirection.Response => "RSP", _ => "?" };
+                decoded = d.Text;
+                problem = d.IsProblem || f.Kind == BusFrameKind.BadChecksum || d.Text.Contains("EXCEPTION", StringComparison.Ordinal);
+                break;
+        }
+        return new MonitorLine { Frame = f, Time = s.ToString("0.0000"), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
+    }
+
+    private void Count(MonitorLine line)
+    {
+        var f = line.Frame;
+        if (f.Kind == BusFrameKind.Garbage)
+        {
+            GarbageBytes += f.Data.Length;
+            return;
+        }
+        Frames++;
+        if (f.Slave is not { } slave)
+            return;
+        var st = Stats(slave);
+        if (f.Kind == BusFrameKind.BadChecksum)
+        {
+            BadFrames++;
+            st.BadFrames++;
+            return;
+        }
+        if (f.Direction == BusDirection.Request)
+            st.Requests++;
+        else if (f.Direction == BusDirection.Response)
+        {
+            st.Responses++;
+            if ((f.Function ?? 0) >= 0x80)
+                st.Exceptions++;
+            if (f.ResponseMs is { } ms)
+                st.AddResponseTime(ms);
+        }
+    }
+
+    private MonitorSlaveStats Stats(byte slave)
+    {
+        var st = SlaveStats.FirstOrDefault(s => s.Slave == slave);
+        if (st is not null)
+            return st;
+        st = new MonitorSlaveStats(slave);
+        int i = 0;
+        while (i < SlaveStats.Count && SlaveStats[i].Slave < slave)
+            i++;
+        SlaveStats.Insert(i, st);
+        return st;
+    }
+
+    [RelayCommand]
+    private void Clear()
+    {
+        _all.Clear();
+        Lines.Clear();
+        SlaveStats.Clear();
+        Frames = BadFrames = GarbageBytes = NoResponses = 0;
+    }
+
+    // ---------- filters (spec 14 FL-1, FL-5) ----------
+
+    [ObservableProperty] public partial bool ProblemsOnly { get; set; }
+    [ObservableProperty] public partial MonitorDirectionFilter DirectionFilter { get; set; }
+    /// <summary>Slave addresses to show, e.g. "1, 3-5"; empty shows all.</summary>
+    [ObservableProperty] public partial string? SlaveFilter { get; set; }
+    [ObservableProperty] public partial string? SlaveFilterError { get; set; }
+    /// <summary>The filter in words, shown above the list so a filtered log isn't taken for the whole log (FL-5).</summary>
+    [ObservableProperty] public partial string FilterText { get; set; } = "";
+
+    partial void OnProblemsOnlyChanged(bool value) => Refilter();
+    partial void OnDirectionFilterChanged(MonitorDirectionFilter value) => Refilter();
+
+    partial void OnSlaveFilterChanged(string? value)
+    {
+        SlaveFilterError = null;
+        _slaveSet = null;
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            if (TryParseSlaves(value, out var set))
+                _slaveSet = set;
+            else
+                SlaveFilterError = "Use slave numbers and ranges, e.g. 1, 3-5";
+        }
+        Refilter();
+    }
+
+    /// <summary>"1, 3-5, 17" → {1, 3, 4, 5, 17}. Addresses 0-255.</summary>
+    public static bool TryParseSlaves(string text, out HashSet<int> set)
+    {
+        set = [];
+        foreach (var part in text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var ends = part.Split('-');
+            if (ends.Length is < 1 or > 2 || !int.TryParse(ends[0], out int a) || !int.TryParse(ends[^1], out int b)
+                || a < 0 || b > 255 || a > b)
+                return false;
+            for (int i = a; i <= b; i++)
+                set.Add(i);
+        }
+        return set.Count > 0;
+    }
+
+    private bool Passes(MonitorLine l)
+    {
+        if (ProblemsOnly && !l.IsProblem)
+            return false;
+        if (DirectionFilter == MonitorDirectionFilter.Requests && !l.IsRequest)
+            return false;
+        if (DirectionFilter == MonitorDirectionFilter.Responses && !l.IsResponse)
+            return false;
+        if (_slaveSet is { } set && (l.Frame.Slave is not { } s || !set.Contains(s)))
+            return false;
+        return true;
+    }
+
+    private void Refilter()
+    {
+        Lines.Clear();
+        foreach (var l in _all)
+            if (Passes(l))
+                Lines.Add(l);
+        var parts = new List<string>();
+        if (DirectionFilter != MonitorDirectionFilter.All)
+            parts.Add(DirectionFilter == MonitorDirectionFilter.Requests ? "requests only" : "responses only");
+        if (_slaveSet is not null)
+            parts.Add($"slaves {SlaveFilter!.Trim()}");
+        if (ProblemsOnly)
+            parts.Add("problems only");
+        FilterText = parts.Count == 0 ? "" : $"Filtered: {string.Join(", ", parts)} · showing {Lines.Count} of {_all.Count}";
+    }
+
+    // ---------- workspace ----------
+
+    public WorkspaceMonitor ToModel() => new(PortName, BaudRate, Parity, DataBits, StopBits, Framing);
+
+    public async Task ApplyAsync(WorkspaceMonitor m)
+    {
+        if (IsRunning)
+            await StopAsync();
+        BaudRate = m.BaudRate;
+        Parity = m.Parity;
+        DataBits = m.DataBits;
+        StopBits = m.StopBits;
+        Framing = m.Framing == FrameProtocol.Ascii ? FrameProtocol.Ascii : FrameProtocol.Rtu;
+        if (m.PortName is { } port)
+        {
+            if (!Ports.Contains(port))
+                Ports.Add(port);
+            PortName = port;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _timer.Stop();
+        await _service.DisposeAsync();
+    }
+}

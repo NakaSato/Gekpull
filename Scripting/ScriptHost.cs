@@ -1,0 +1,236 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Avalonia.Threading;
+using Gekpull.Models;
+using Gekpull.Simulator;
+using Gekpull.ViewModels;
+using Jint;
+using Jint.Native;
+using Jint.Runtime;
+
+namespace Gekpull.Scripting;
+
+/// <summary>An error meant for the script (catchable with try/catch in JavaScript).</summary>
+public sealed class ScriptError(string message) : Exception(message);
+
+/// <summary>
+/// Runs one JavaScript script (Jint) on the calling thread, which must not be the UI thread: Modbus calls block
+/// until the connection's polling loop has served them, and app state (polls, simulator) is read with
+/// Dispatcher.UIThread.Invoke. The friendly API (modbus.read, sim.set, ...) is defined in <see cref="Prelude"/>
+/// on top of the __-prefixed functions registered here.
+/// Device writes throw unless <paramref name="allowWrites"/> is set (the "Allow device writes" box).
+/// </summary>
+public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allowWrites)
+{
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    public const string Prelude = """
+        const modbus = {
+          read(slave, address, count = 1, opts = {}) { return __read(opts.connection ?? null, slave, opts.fn ?? 3, address, count); },
+          readHolding(slave, address, count = 1, opts = {}) { return __read(opts.connection ?? null, slave, 3, address, count); },
+          readInput(slave, address, count = 1, opts = {}) { return __read(opts.connection ?? null, slave, 4, address, count); },
+          readCoils(slave, address, count = 1, opts = {}) { return __read(opts.connection ?? null, slave, 1, address, count).map(v => v !== 0); },
+          readDiscrete(slave, address, count = 1, opts = {}) { return __read(opts.connection ?? null, slave, 2, address, count).map(v => v !== 0); },
+          write(slave, address, values, opts = {}) { __write(opts.connection ?? null, slave, false, address, Array.isArray(values) ? values : [values], !!opts.multiple); },
+          writeValue(slave, address, value, format = 'UInt16', order = 'ABCD', opts = {}) { __write(opts.connection ?? null, slave, false, address, __encode(value, format, order), !!opts.multiple); },
+          writeCoil(slave, address, on, opts = {}) { __write(opts.connection ?? null, slave, true, address, [on ? 1 : 0], !!opts.multiple); },
+        };
+        const sim = {
+          get(unit, address, count = 1, table = 'holding') { return __simGet(unit, address, count, table); },
+          set(unit, address, value, table = 'holding') { __simSet(unit, address, String(value), table); },
+          setRaw(unit, address, words, table = 'holding') { __simSetRaw(unit, address, Array.isArray(words) ? words : [words], table); },
+        };
+        function value(poll, address) { return __value(poll, address, true); }
+        function raw(poll, address) { return __value(poll, address, false); }
+        function decode(words, format = 'UInt16', order = 'ABCD') { return __decode(Array.isArray(words) ? words : [words], format, order); }
+        function encode(value, format = 'UInt16', order = 'ABCD') { return __encode(value, format, order); }
+        function sleep(ms) { __sleep(ms); }
+        function log(...args) { __log(args.map(a => typeof a === 'object' && a !== null ? JSON.stringify(a) : String(a)).join(' ')); }
+        function now() { return new Date(); }
+        """;
+
+    /// <summary>Runs <paramref name="code"/> to the end. Throws <see cref="OperationCanceledException"/> when stopped.</summary>
+    public void Run(string code, CancellationToken ct)
+    {
+        var engine = new Engine(o =>
+        {
+            o.CancellationToken(ct);
+            o.LimitRecursion(512);
+            o.CatchClrExceptions(e => e is ScriptError);
+        });
+
+        JsValue Arr(ushort[] words) => new JsArray(engine, words.Select(w => (JsValue)(int)w).ToArray());
+
+        engine.SetValue("__read", new Func<string?, double, double, double, double, JsValue>((conn, slave, fn, address, count) =>
+        {
+            var c = Connection(conn);
+            var f = fn switch { 1 => PollFunction.Coils, 2 => PollFunction.DiscreteInputs, 4 => PollFunction.InputRegisters, 3 => PollFunction.HoldingRegisters,
+                _ => throw new ScriptError($"fn must be 1-4, not {fn}") };
+            int max = PollRequest.MaxCount(f);
+            if (count < 1 || count > max) throw new ScriptError($"count must be 1-{max}");
+            return Arr(Wait(c.Service.ReadOnceAsync(Byte(slave, "slave"), f, Word(address, "address"), (ushort)count), ct));
+        }));
+
+        engine.SetValue("__write", new Action<string?, double, bool, double, JsValue, bool>((conn, slave, coils, address, values, multiple) =>
+        {
+            if (!allowWrites)
+                throw new ScriptError("Device writes are off. Tick 'Allow device writes' to let scripts write.");
+            var c = Connection(conn);
+            var words = Words(values);
+            if (words.Length is < 1 or > 123) throw new ScriptError("write 1-123 values at a time");
+            var request = new WriteRequest(Byte(slave, "slave"), coils, Word(address, "address"), words, multiple);
+            if (Wait(c.Service.WriteAsync(request), ct) is { } error)
+                throw new ScriptError($"Write failed: {error}");
+        }));
+
+        engine.SetValue("__value", new Func<string, double, bool, JsValue>((poll, address, engineering) => Ui(() =>
+        {
+            var p = main.AllPolls.FirstOrDefault(x => string.Equals(x.Name, poll, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new ScriptError($"No poll named '{poll}'.");
+            var row = p.Registers.FirstOrDefault(r => r.Address == address)
+                      ?? throw new ScriptError($"Address {address} is not in poll '{p.Name}'.");
+            if (p.OkCount == 0) return JsValue.Null; // nothing read yet
+            return engineering ? (row.Value is { } v ? v : JsValue.Null) : (int)row.Raw;
+        })));
+
+        engine.SetValue("__simGet", new Func<double, double, double, string, JsValue>((unit, address, count, table) =>
+            Arr(Ui(() => SimSlave(unit).Store.Registers(Table(table)).Snapshot((int)address, (int)Math.Max(1, count))))));
+
+        engine.SetValue("__simSet", new Action<double, double, string, string>((unit, address, text, table) => Ui(() =>
+        {
+            var slave = SimSlave(unit);
+            var row = slave.Row(Table(table), (int)address) ?? throw new ScriptError($"Unit {unit} has no register {address}.");
+            if (!slave.TrySetValue(row, text, out var error))
+                throw new ScriptError(error);
+            return 0;
+        })));
+
+        engine.SetValue("__simSetRaw", new Action<double, double, JsValue, string>((unit, address, values, table) => Ui(() =>
+        {
+            var slave = SimSlave(unit);
+            var t = Table(table);
+            slave.Store.Registers(t).Set((int)address, Words(values));
+            slave.Relayout(t);
+            return 0;
+        })));
+
+        engine.SetValue("__decode", new Func<JsValue, string, string, JsValue>((values, format, order) =>
+        {
+            var f = Format(format);
+            var words = Words(values);
+            if (words.Length < RegisterDecoder.WordCount(f))
+                throw new ScriptError($"{f} needs {RegisterDecoder.WordCount(f)} words, got {words.Length}");
+            return RegisterDecoder.TryDecode(words, f, Order(order), out var v, out _) ? v : JsValue.Null;
+        }));
+
+        engine.SetValue("__encode", new Func<double, string, string, JsValue>((v, format, order) =>
+            Arr(RegisterEncoder.Encode(v, Format(format), Order(order)))));
+
+        engine.SetValue("__sleep", new Action<double>(ms =>
+        {
+            if (ct.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(Math.Clamp(ms, 0, 86_400_000))))
+                throw new OperationCanceledException(ct);
+        }));
+
+        engine.SetValue("__log", new Action<string>(log));
+
+        engine.Execute(Prelude, "prelude");
+        try
+        {
+            engine.Execute(code, "script");
+        }
+        catch (ExecutionCanceledException)
+        {
+            throw new OperationCanceledException(ct);
+        }
+    }
+
+    /// <summary>One-line description of a script failure, with the line number when known.</summary>
+    public static string Describe(Exception ex) => ex switch
+    {
+        JavaScriptException js => ScriptLine(js) is { } line ? $"line {line}: {js.Message}" : js.Message,
+        ScriptError se => se.Message,
+        _ => ex.Message.ReplaceLineEndings(" "),
+    };
+
+    /// <summary>
+    /// The line in the user's script: errors thrown inside API functions are located in the prelude, so take the
+    /// first stack frame that is in "script".
+    /// </summary>
+    private static int? ScriptLine(JavaScriptException js)
+    {
+        if (js.Location.SourceFile == "script" && js.Location.Start.Line > 0)
+            return js.Location.Start.Line;
+        var m = System.Text.RegularExpressions.Regex.Match(js.JavaScriptStackTrace ?? "", @"script:(\d+)");
+        return m.Success ? int.Parse(m.Groups[1].Value, Inv) : null;
+    }
+
+    // ---------- helpers ----------
+
+    private static T Ui<T>(Func<T> f) => Dispatcher.UIThread.Invoke(f);
+
+    private static T Wait<T>(System.Threading.Tasks.Task<T> task, CancellationToken ct)
+    {
+        try
+        {
+            return task.WaitAsync(ct).GetAwaiter().GetResult();
+        }
+        catch (IOException ex)
+        {
+            throw new ScriptError(ex.Message);
+        }
+    }
+
+    /// <summary>The named connection (must be open), else the active poll's connection, else the first open one.</summary>
+    private ConnectionViewModel Connection(string? name) => Ui(() =>
+    {
+        var c = name is not null
+            ? main.Connections.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
+              ?? throw new ScriptError($"No connection named '{name}'.")
+            : main.ActivePoll?.Connection is { IsOpen: true } a ? a
+            : main.Connections.FirstOrDefault(x => x.IsOpen)
+              ?? throw new ScriptError("No connection is open. Connect one first, or pass { connection: 'name' }.");
+        return c.IsOpen ? c : throw new ScriptError($"'{c.Name}' is not connected.");
+    });
+
+    private SimSlaveViewModel SimSlave(double unit) =>
+        main.Simulator.FindSlave((int)unit) ?? throw new ScriptError($"The simulator has no unit {unit}.");
+
+    private static SimTable Table(string t) => t.Trim().ToLowerInvariant() switch
+    {
+        "holding" or "4x" => SimTable.HoldingRegisters,
+        "input" or "3x" => SimTable.InputRegisters,
+        _ => throw new ScriptError($"table must be 'holding' or 'input', not '{t}'"),
+    };
+
+    private static DataFormat Format(string f) =>
+        Enum.TryParse<DataFormat>(f, true, out var v) ? v : throw new ScriptError($"Unknown format '{f}'. Use {string.Join(", ", Enum.GetNames<DataFormat>())}.");
+
+    private static ByteOrder Order(string o) =>
+        Enum.TryParse<ByteOrder>(o, true, out var v) ? v : throw new ScriptError($"Unknown byte order '{o}'. Use ABCD, CDAB, BADC or DCBA.");
+
+    private static byte Byte(double v, string what) =>
+        v is >= 0 and <= 255 && v == Math.Floor(v) ? (byte)v : throw new ScriptError($"{what} must be 0-255, not {v.ToString(Inv)}");
+
+    private static ushort Word(double v, string what) =>
+        v is >= 0 and <= 65535 && v == Math.Floor(v) ? (ushort)v : throw new ScriptError($"{what} must be 0-65535, not {v.ToString(Inv)}");
+
+    private static ushort[] Words(JsValue values)
+    {
+        if (!values.IsArray())
+            throw new ScriptError("expected an array of numbers");
+        var a = values.AsArray();
+        var words = new ushort[(int)a.Length];
+        for (int i = 0; i < words.Length; i++)
+        {
+            var v = a.Get(i);
+            words[i] = v.IsNumber() ? Word(v.AsNumber(), $"value [{i}]")
+                : v.IsBoolean() ? (ushort)(v.AsBoolean() ? 1 : 0)
+                : throw new ScriptError($"value [{i}] is not a number");
+        }
+        return words;
+    }
+}

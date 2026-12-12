@@ -293,6 +293,44 @@ public sealed class GekpullTools(MainViewModel main)
         return StatusNow();
     });
 
+    [McpServerTool(Name = "scan_bus", ReadOnly = true)]
+    [Description("Find which slave IDs answer on a connection: reads one value (FC01-04) from every ID in a range with a short timeout. " +
+                 "Connects if needed; the connection's polls pause during the scan. Result per answering ID: Response (device found), " +
+                 "Exception (device found, but it refused this function/address) or Garbled (bytes but no valid frame: wrong serial settings, " +
+                 "duplicate IDs or noise). Takes about (to-from+1) x timeoutMs on a silent bus.")]
+    public Task<ScanDto> ScanBus(
+        [Description("Connection name (default: the active poll's connection).")] string? connection = null,
+        [Description("First slave ID (default 1).")] int from = 1,
+        [Description("Last slave ID (default 247; up to 255 on Modbus TCP).")] int to = 247,
+        [Description("Read function used to probe: 1/coils, 2/discrete, 3/holding (default), 4/input.")] string function = "3",
+        [Description("Address to read (default 0).")] int address = 0,
+        [Description("Timeout per ID in ms, 20-5000 (default 150).")] int timeoutMs = 150) => Ui(async () =>
+    {
+        var sc = main.Scanner;
+        if (sc.IsScanning)
+            throw new McpException("A scan is already running.");
+        if (address is < 0 or > 65535) throw new McpException("address must be 0-65535");
+        if (timeoutMs is < 20 or > 5000) throw new McpException("timeoutMs must be 20-5000");
+        sc.Connection = FindConnection(connection);
+        sc.Function = ParseFunction(function);
+        sc.Address = (ushort)address;
+        sc.FromId = from;
+        sc.ToId = to;
+        sc.TimeoutMs = timeoutMs;
+        main.Open(sc);
+        main.Traffic.Note($"[MCP] scan_bus {sc.Connection.Name} IDs {from}-{to}");
+        ProbeResult[] results;
+        try
+        {
+            results = await sc.ScanAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+        return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds))]);
+    });
+
     // ---------- workspace & logging (local files only) ----------
 
     [McpServerTool(Name = "save_workspace")]
@@ -409,5 +447,9 @@ public sealed record PollDto(string Name, bool Active, bool Enabled, int SlaveId
 
 public sealed record RegisterDto(int Address, string Name, string? Unit, string Format, string ByteOrder,
     int Raw, double? Value, string Display, bool Alarm, bool Continuation);
+
+public sealed record ScanDto(string Summary, ProbeDto[] Answered);
+
+public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms);
 
 public sealed record TrafficDto(string Time, string Kind, string Text, string? Note, bool Problem);

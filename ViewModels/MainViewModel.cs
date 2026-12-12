@@ -28,6 +28,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Traffic = new TrafficViewModel();
         Chart = new ChartViewModel(AllPolls);
         Simulator = new SimulatorViewModel();
+        Scanner = new ScannerViewModel(this);
+        Scripts = new ScriptsViewModel(this);
         // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
         Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
         {
@@ -53,6 +55,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public TrafficViewModel Traffic { get; }
     public ChartViewModel Chart { get; }
     public SimulatorViewModel Simulator { get; }
+    public ScannerViewModel Scanner { get; }
+    public ScriptsViewModel Scripts { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -214,6 +218,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     private async Task RemoveConnectionAsync(ConnectionViewModel conn)
     {
+        if (Scanner.Connection == conn)
+            Scanner.Connection = null;
         await conn.DisposeAsync();
         foreach (var p in conn.Polls.ToList())
             conn.Polls.Remove(p);
@@ -261,6 +267,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     private async Task NewWorkspace()
     {
         await ClearAsync();
+        Scripts.Apply([new WorkspaceScript("Example", ScriptsViewModel.Example)]);
         var poll = AddConnection().AddPoll();
         Open(poll);
         SelectedTreeItem = poll;
@@ -268,7 +275,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Notice = null;
     }
 
-    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel());
+    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel());
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -306,6 +313,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             await Simulator.ApplyAsync(sim);
         foreach (var m in ws.Connections)
             AddConnection(m.Name).Apply(m);
+        if (ws.Scripts is { } scripts)
+            Scripts.Apply(scripts);
         if (Connections.Count == 0)
             AddConnection().AddPoll();
         if (AllPolls.FirstOrDefault() is { } first)
@@ -364,6 +373,17 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand] private void OpenTraffic() => Open(Traffic);
     [RelayCommand] private void OpenGraph() => Open(Chart);
     [RelayCommand] private void OpenSimulator() => Open(Simulator);
+    [RelayCommand] private void OpenScripts() => Open(Scripts);
+
+    /// <summary>Opens the bus scanner on the selected connection.</summary>
+    [RelayCommand]
+    private void OpenScanner()
+    {
+        if (SelectedConnection is { } c && !Scanner.IsScanning)
+            Scanner.Connection = c;
+        Scanner.Connection ??= Connections.FirstOrDefault();
+        Open(Scanner);
+    }
 
     // ---------- format toolbar ----------
 
@@ -419,6 +439,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _mcp.DisposeAsync();
+        Scripts.Stop();
         foreach (var p in AllPolls)
             p.StopCsvLog();
         foreach (var c in Connections)

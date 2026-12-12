@@ -12,7 +12,7 @@ namespace Gekpull.Models;
 /// Live state (values, counters, open/closed) is not saved; a loaded workspace starts disconnected.
 /// Bump <see cref="CurrentVersion"/> when the format changes incompatibly.
 /// </summary>
-public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null)
+public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -65,6 +65,9 @@ public sealed record WorkspaceSimSlave(
 public sealed record WorkspaceSimRegister(
     ushort Address, ushort Raw = 0, string? Name = null, DataFormat Format = DataFormat.UInt16,
     ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null);
+
+/// <summary>A JavaScript script from the Scripts tab.</summary>
+public sealed record WorkspaceScript(string Name, string Code);
 
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

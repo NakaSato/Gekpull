@@ -36,6 +36,16 @@ public sealed class ModbusPollingService : IAsyncDisposable
         public override void Fail(string error) => Done.TrySetResult(new RawExchangeResult(Wire, null, TimeSpan.Zero, error));
     }
 
+    private sealed record ProbeJob(byte SlaveId, PollFunction Function, ushort Address, int TimeoutMs, TaskCompletionSource<ProbeResult?> Done) : LoopRequest
+    {
+        public override void Fail(string error) => Done.TrySetResult(null);
+    }
+
+    private sealed record ReadJob(byte SlaveId, PollFunction Function, ushort Address, ushort Count, TaskCompletionSource<ushort[]> Done) : LoopRequest
+    {
+        public override void Fail(string error) => Done.TrySetException(new IOException(error));
+    }
+
     private sealed record WriteJob(WriteRequest Request, TaskCompletionSource<string?> Done) : LoopRequest
     {
         public override void Fail(string error) => Done.TrySetResult(error);
@@ -135,6 +145,35 @@ public sealed class ModbusPollingService : IAsyncDisposable
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new WriteJob(w, tcs)))
             tcs.SetResult("Not connected: connect first.");
+        else
+            Wake();
+        return tcs.Task;
+    }
+
+    /// <summary>
+    /// Queues a one-off read (scripts). Completes with the values, or fails with an IOException carrying a one-line
+    /// error (timeout, slave exception, not connected). Any thread.
+    /// </summary>
+    public Task<ushort[]> ReadOnceAsync(byte slaveId, PollFunction function, ushort address, ushort count)
+    {
+        var tcs = new TaskCompletionSource<ushort[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new ReadJob(slaveId, function, address, count, tcs)))
+            tcs.SetException(new IOException("Not connected: connect first."));
+        else
+            Wake();
+        return tcs.Task;
+    }
+
+    /// <summary>
+    /// Queues one bus-scan probe (a single read with a short timeout). Completes with null when the connection
+    /// is closed or down. Polls keep running between probes. Any thread.
+    /// </summary>
+    public Task<ProbeResult?> ProbeAsync(byte slaveId, PollFunction function, ushort address, int timeoutMs)
+    {
+        var tcs = new TaskCompletionSource<ProbeResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_raw is not { } channel || !IsRunning
+            || !channel.Writer.TryWrite(new ProbeJob(slaveId, function, address, Math.Clamp(timeoutMs, 20, 5000), tcs)))
+            tcs.SetResult(null);
         else
             Wake();
         return tcs.Task;
@@ -285,6 +324,28 @@ public sealed class ModbusPollingService : IAsyncDisposable
                         conn.Flush();
                         Log(TrafficKind.Error, $"Send Packet: {ex.Message}");
                         r.Fail(ex.Message);
+                    }
+                    break;
+
+                case ProbeJob p:
+                    var result = await conn.ProbeAsync(p.SlaveId, p.Function, p.Address, p.TimeoutMs).ConfigureAwait(false);
+                    if (result.Outcome is ProbeOutcome.Timeout or ProbeOutcome.Garbled)
+                        conn.DiscardInBuffer(); // a late reply would spoil the next probe
+                    p.Done.TrySetResult(result);
+                    break;
+
+                case ReadJob rd:
+                    try
+                    {
+                        var values = await conn.ReadAsync(rd.Function, rd.SlaveId, rd.Address, rd.Count).ConfigureAwait(false);
+                        conn.Flush();
+                        rd.Done.TrySetResult(values);
+                    }
+                    catch (Exception ex) when (IsCommError(ex))
+                    {
+                        conn.Flush();
+                        conn.DiscardInBuffer();
+                        rd.Fail(ex is TimeoutException ? "Timeout: no response" : ModbusFrameDecoder.ErrorText(ex));
                     }
                     break;
 

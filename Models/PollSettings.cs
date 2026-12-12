@@ -42,3 +42,21 @@ public sealed record WriteRequest(byte SlaveId, bool Coils, ushort Address, usho
         $"FC{FunctionCode:D2} slave {SlaveId} @{Address} = " +
         (Coils ? string.Join(' ', Values.Select(v => v != 0 ? "ON" : "OFF")) : string.Join(' ', Values.Select(v => $"0x{v:X4}")));
 }
+
+public enum ProbeOutcome
+{
+    /// <summary>A normal response: a device answered.</summary>
+    Response,
+    /// <summary>A Modbus exception response: a device is there but refused this function/address.</summary>
+    Exception,
+    /// <summary>Bytes came back but not a valid frame (CRC error, collision, wrong framing): something may be there.</summary>
+    Garbled,
+    /// <summary>Nothing came back within the scan timeout.</summary>
+    Timeout,
+}
+
+/// <summary>Result of probing one slave ID during a bus scan.</summary>
+public sealed record ProbeResult(byte SlaveId, ProbeOutcome Outcome, string Detail, TimeSpan Elapsed, ushort[]? Values = null)
+{
+    public bool Found => Outcome is ProbeOutcome.Response or ProbeOutcome.Exception;
+}

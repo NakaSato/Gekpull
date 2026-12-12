@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -155,6 +156,40 @@ public sealed class ModbusConnection : IDisposable
         6 => _master.WriteSingleRegisterAsync(w.SlaveId, w.Address, w.Values[0]),
         _ => _master.WriteMultipleRegistersAsync(w.SlaveId, w.Address, w.Values),
     };
+
+    /// <summary>
+    /// Reads one value from <paramref name="slave"/> with a short timeout, to see whether anything answers there
+    /// (bus scan). The connection's normal timeout is restored afterwards.
+    /// </summary>
+    public async Task<ProbeResult> ProbeAsync(byte slave, PollFunction function, ushort address, int timeoutMs)
+    {
+        int normal = _master.Transport.ReadTimeout;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            _master.Transport.ReadTimeout = timeoutMs;
+            var values = await ReadAsync(function, slave, address, 1).ConfigureAwait(false);
+            return new ProbeResult(slave, ProbeOutcome.Response, $"value {values[0]} (0x{values[0]:X4}) at {address}", sw.Elapsed, values);
+        }
+        catch (SlaveException ex)
+        {
+            return new ProbeResult(slave, ProbeOutcome.Exception, ModbusFrameDecoder.ErrorText(ex), sw.Elapsed);
+        }
+        catch (TimeoutException)
+        {
+            return new ProbeResult(slave, ProbeOutcome.Timeout, "no response", sw.Elapsed);
+        }
+        catch (Exception ex) when (ex is IOException or FormatException or InvalidOperationException)
+        {
+            // a reply with a bad CRC, a reply from another ID, or a collision of several devices
+            return new ProbeResult(slave, ProbeOutcome.Garbled, ModbusFrameDecoder.ErrorText(ex), sw.Elapsed);
+        }
+        finally
+        {
+            Flush();
+            try { _master.Transport.ReadTimeout = normal; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { }
+        }
+    }
 
     /// <summary>Emit the collected Rx bytes as one Traffic entry.</summary>
     public void Flush() => _stream.Flush();

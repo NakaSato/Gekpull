@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, RTU over TCP/UDP), ScottPlot 5, an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
+Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, RTU over TCP/UDP), ScottPlot 5, Jint (scripts), an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
 
 ## Commands
 
@@ -41,6 +41,10 @@ All of these events fire on the polling thread, **except `Started`**, which `Sta
 
 **Writes.** `ModbusPollingService.WriteAsync(WriteRequest)` queues an FC05/06/15/16 write for the loop (the same queue as Send Packet's raw frames), and after a successful write every poll is re-read at once. The write dialog undoes scale/offset and encodes the value with `RegisterEncoder` in the row's format and byte order. `ModbusFrameDecoder.ErrorText` turns NModbus slave exceptions into one line. The workspace also saves the simulator (transport, slaves, register words, formats, generators, coils that are on) and restarts it if it was running.
 
+**Bus scanner.** `ScannerViewModel` (a document) probes each slave ID with `ModbusPollingService.ProbeAsync`, a one-value read with a short timeout queued on the connection's loop like writes. While it runs, `ConnectionViewModel.IsScanning` makes `PushPolls` send no polls. Outcomes: Response, Exception (both mean a device is there), Garbled, Timeout.
+
+**Scripts.** JavaScript through Jint (`Scripting/ScriptHost.cs`). Each run gets a fresh engine on a background thread. The script API (`modbus.*`, `sim.*`, `value()`, `decode()`, …) is a JS prelude over `__`-prefixed C# delegates. Modbus calls block on the connection loop's queue (`ReadOnceAsync`, `WriteAsync`); app state is read with `Dispatcher.UIThread.Invoke`. Stop is a CancellationToken (Jint checks it between statements; `sleep` waits on it). Device writes throw unless **Allow device writes** is ticked; that flag is never saved. Scripts are saved in the workspace. There is deliberately **no MCP tool to run scripts**, because it would let MCP reach device writes.
+
 **Register decoding.** Display settings live on `RegisterItemViewModel`, one per address: alias, unit, `DataFormat`, `ByteOrder`, scale/offset, decimals, alarm limits. A row whose format takes N words (32-bit = 2, 64-bit = 4) owns the next N-1 rows, which show as `IsContinuation`. Two methods walk the rows left to right with this rule and must stay in sync:
 - `ModbusPollViewModel.Redecode()` for the table;
 - `ModbusPollViewModel.ComputeEngineering()` for the chart, which plots scaled values with the current settings.
@@ -55,7 +59,7 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 - `McpServerHost` runs Kestrel inside the app on loopback only, and rejects requests with a non-loopback `Origin` header (403).
 - `GekpullTools` runs every tool through `Dispatcher.UIThread.InvokeAsync` and the **same view models and commands the UI uses**, so the screen always shows what the AI did. Control actions are also logged in the Traffic tab as `[MCP] ...`.
-- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling` (any transport/FC; optional `connection`/`poll` names, created if new), `add_poll`, `stop_polling`, `configure_register` (display settings), `save_workspace`, `open_workspace`, `start_csv_log`, `stop_csv_log` (local files, absolute paths only). Tools without names target the active poll and its connection. **No MCP tool writes to a real device.** Keep it that way. Device writes are user actions only: the Write Value dialog (`WriteValueViewModel`, opened by double-clicking a poll row; it shows the exact request and what the device will read back before **Write to device**) and the Send Packet window.
+- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic`, `scan_bus` (read-only); `start_polling` (any transport/FC; optional `connection`/`poll` names, created if new), `add_poll`, `stop_polling`, `configure_register` (display settings), `save_workspace`, `open_workspace`, `start_csv_log`, `stop_csv_log` (local files, absolute paths only). Tools without names target the active poll and its connection. **No MCP tool writes to a real device.** Keep it that way. Device writes are user actions only: the Write Value dialog (`WriteValueViewModel`, opened by double-clicking a poll row; it shows the exact request and what the device will read back before **Write to device**) and the Send Packet window.
 - Simulator tools (`SimulatorTools`): `sim_get_status`, `sim_start`, `sim_stop`, `sim_add_slave`, `sim_read_registers`, `sim_set_register`, `sim_set_generator`. These only change the simulator's own in-memory registers.
 - `McpServerHost` replaces the generic host's `IHostLifetime` with `NoSignalLifetime`. The default `ConsoleLifetime` takes over SIGTERM/Ctrl+C, and the app would then stop quitting on signals. Keep that override.
 - Throw `McpException` for errors meant for the client. The SDK replaces any other exception's message with "An error occurred invoking ...".
@@ -70,4 +74,4 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 ## Roadmap
 
-Done: connection tree + document tabs, inspector cards, toolbar + format buttons, workspace save/load + CSV logging. Also done: simulator in the workspace, writing registers from the poll table. Next: bus scanner, scripting.
+Done: connection tree + document tabs, inspector cards, toolbar + format buttons, workspace save/load + CSV logging. Also done: simulator in the workspace, writing registers from the poll table. Also done: bus scanner, scripting. Next: release 0.3.0 (needs the GitHub billing lock cleared), polishing from real-device use.

@@ -27,6 +27,8 @@
         <StreamGeometry x:Key="IconSwap">M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3L5 6.99h3V14h2V6.99h3L9 3z</StreamGeometry>
         <StreamGeometry x:Key="IconChart">M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z</StreamGeometry>
         <StreamGeometry x:Key="IconServer">M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z</StreamGeometry>
+        <StreamGeometry x:Key="IconSearch">M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z</StreamGeometry>
+        <StreamGeometry x:Key="IconCode">M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z</StreamGeometry>
         <StreamGeometry x:Key="IconSend">M2.01 21L23 12 2.01 3 2 10l15 2-15 2z</StreamGeometry>
         <StreamGeometry x:Key="IconClose">M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z</StreamGeometry>
     </Window.Resources>
@@ -37,7 +39,7 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="8,4" />
-            <Setter Property="MinWidth" Value="64" />
+            <Setter Property="MinWidth" Value="58" />
         </Style>
         <Style Selector="Button.tool PathIcon">
             <Setter Property="Width" Value="18" />
@@ -114,6 +116,8 @@
             <NativeMenuItem Header="Tools">
                 <NativeMenu>
                     <NativeMenuItem Header="Send Packet…" Command="{Binding SendPacketCommand}" Gesture="Ctrl+P" />
+                    <NativeMenuItem Header="Bus Scanner" Command="{Binding OpenScannerCommand}" Gesture="Ctrl+D5" />
+                    <NativeMenuItem Header="Scripts" Command="{Binding OpenScriptsCommand}" Gesture="Ctrl+D6" />
                     <NativeMenuItemSeparator />
                     <NativeMenuItem Header="MCP Server (AI access)" ToggleType="CheckBox"
                                     IsChecked="{Binding McpRunning, Mode=OneWay}" Command="{Binding ToggleMcpCommand}" />
@@ -128,22 +132,7 @@
         <!-- Toolbar -->
         <Border DockPanel.Dock="Top" Padding="6,2" BorderThickness="0,0,0,1"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
-            <DockPanel>
-                <!-- format buttons (right) -->
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
-                            ToolTip.Tip="Format of the selected registers in the active poll (all registers when none are selected)">
-                    <TextBlock Text="Format" VerticalAlignment="Center" FontSize="12" Opacity="0.7" Margin="0,0,2,0" />
-                    <Button Classes="fmt" Content="Signed" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Int16}" />
-                    <Button Classes="fmt" Content="Unsigned" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.UInt16}" />
-                    <Button Classes="fmt" Content="Hex" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Hex16}" />
-                    <Button Classes="fmt" Content="Binary" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Binary16}" />
-                    <Button Classes="fmt" Content="Long" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Int32}" ToolTip.Tip="Int32 (2 registers)" />
-                    <Button Classes="fmt" Content="Float" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Float32}" ToolTip.Tip="Float32 (2 registers)" />
-                    <Button Classes="fmt" Content="Double" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Float64}" ToolTip.Tip="Float64 (4 registers)" />
-                    <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ToolbarByteOrder}" MinWidth="86" FontSize="12"
-                              ToolTip.Tip="Byte order of the selected 32/64-bit registers" />
-                </StackPanel>
-
+            <WrapPanel>
                 <StackPanel Orientation="Horizontal">
                     <Button Classes="tool" Command="{Binding NewConnectionCommand}" ToolTip.Tip="New connection (Ctrl+N)">
                         <StackPanel><PathIcon Data="{StaticResource IconLink}" /><TextBlock Text="Connection" /></StackPanel>
@@ -174,11 +163,31 @@
                     <Button Classes="tool" Command="{Binding OpenSimulatorCommand}" ToolTip.Tip="Slave simulator (Ctrl+4)">
                         <StackPanel><PathIcon Data="{StaticResource IconServer}" /><TextBlock Text="Simulator" /></StackPanel>
                     </Button>
+                    <Button Classes="tool" Command="{Binding OpenScannerCommand}" ToolTip.Tip="Find the slave IDs that answer on a connection (Ctrl+5)">
+                        <StackPanel><PathIcon Data="{StaticResource IconSearch}" /><TextBlock Text="Scan" /></StackPanel>
+                    </Button>
+                    <Button Classes="tool" Command="{Binding OpenScriptsCommand}" ToolTip.Tip="JavaScript scripts (Ctrl+6)">
+                        <StackPanel><PathIcon Data="{StaticResource IconCode}" /><TextBlock Text="Scripts" /></StackPanel>
+                    </Button>
                     <Button Classes="tool" Command="{Binding SendPacketCommand}" ToolTip.Tip="Send a raw packet (Ctrl+P)">
                         <StackPanel><PathIcon Data="{StaticResource IconSend}" /><TextBlock Text="Send Packet" /></StackPanel>
                     </Button>
                 </StackPanel>
-            </DockPanel>
+                <!-- format buttons: wrap to a second row when the window is narrow -->
+                <StackPanel Margin="8,0,0,0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                            ToolTip.Tip="Format of the selected registers in the active poll (all registers when none are selected)">
+                    <TextBlock Text="Format" VerticalAlignment="Center" FontSize="12" Opacity="0.7" Margin="0,0,2,0" />
+                    <Button Classes="fmt" Content="Signed" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Int16}" />
+                    <Button Classes="fmt" Content="Unsigned" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.UInt16}" />
+                    <Button Classes="fmt" Content="Hex" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Hex16}" />
+                    <Button Classes="fmt" Content="Binary" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Binary16}" />
+                    <Button Classes="fmt" Content="Long" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Int32}" ToolTip.Tip="Int32 (2 registers)" />
+                    <Button Classes="fmt" Content="Float" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Float32}" ToolTip.Tip="Float32 (2 registers)" />
+                    <Button Classes="fmt" Content="Double" Command="{Binding ApplyFormatCommand}" CommandParameter="{x:Static models:DataFormat.Float64}" ToolTip.Tip="Float64 (4 registers)" />
+                    <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ToolbarByteOrder}" MinWidth="86" FontSize="12"
+                              ToolTip.Tip="Byte order of the selected 32/64-bit registers" />
+                </StackPanel>
+            </WrapPanel>
         </Border>
 
         <!-- Status bar -->

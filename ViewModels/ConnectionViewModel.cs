@@ -170,7 +170,17 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Sends the active, valid polls to the polling loop. Called whenever a poll's request changes.</summary>
     public void PushPolls() =>
-        Service.SetPolls(Polls.Where(p => p.IsActive && p.IsValid).Select(p => p.ToRequest()));
+        Service.SetPolls(IsScanning ? [] : Polls.Where(p => p.IsActive && p.IsValid).Select(p => p.ToRequest()));
+
+    /// <summary>True while the bus scanner uses this connection: polls are paused so the bus is quiet.</summary>
+    [ObservableProperty] public partial bool IsScanning { get; set; }
+
+    partial void OnIsScanningChanged(bool value)
+    {
+        PushPolls();
+        if (IsOpen)
+            Status = value ? "Scanning the bus (polls paused)" : $"Connected · {Description}";
+    }
 
     private void OnPollsChanged(object? sender, NotifyCollectionChangedEventArgs e) => PushPolls();
 

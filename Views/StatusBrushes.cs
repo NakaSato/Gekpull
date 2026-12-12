@@ -1,5 +1,6 @@
 using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Gekpull.Models;
 using Gekpull.ViewModels;
 
 namespace Gekpull.Views;
@@ -18,6 +19,14 @@ public static class StatusBrushes
         Health.Ok => Green,
         Health.Warning => Amber,
         Health.Error => Red,
+        _ => Grey,
+    });
+
+    public static readonly IValueConverter OutcomeBrush = new FuncValueConverter<ProbeOutcome, IBrush>(o => o switch
+    {
+        ProbeOutcome.Response => Green,
+        ProbeOutcome.Exception => Amber,
+        ProbeOutcome.Garbled => Red,
         _ => Grey,
     });
 }

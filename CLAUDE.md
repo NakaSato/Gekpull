@@ -1,51 +1,48 @@
-# Gekpull
+# CLAUDE.md
 
-A Modbus master/poll tool for the desktop (in the spirit of Modbus Poll / QModMaster), built with Avalonia 12 + CommunityToolkit.Mvvm on .NET 11.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Gekpull is a desktop Modbus master/poll tool (in the spirit of Modbus Poll / QModMaster): Avalonia 12, CommunityToolkit.Mvvm, NModbus (RTU over `System.IO.Ports`), ScottPlot 5. Target: .NET 11, single project `Gekpull.csproj`.
 
 ## Commands
 
 ```sh
-dotnet build                 # build (keep it at 0 warnings)
-dotnet run                   # launch the app
-dotnet run test.cs           # file-based scratch tests: start the file with `#:project <path>/Gekpull.csproj`
+dotnet build                  # keep it at 0 warnings (Avalonia XAML obsoletes show as AVLN5001)
+dotnet run                    # launch the app
+dotnet run some-test.cs       # file-based script; first line `#:project <path-to>/Gekpull.csproj`
 ```
 
-There's no test project yet. To check logic quickly, use a file-based script in the scratchpad that references the project (see above). That's how `RegisterDecoder` byte orders were verified.
+- There's no test project. Logic is checked with file-based C# scripts that reference the project (that's how `RegisterDecoder` byte orders were verified: 0x4366 0x8000 = 230.5f in ABCD). Put throwaway scripts in the scratchpad. Scripts kept in the repo go in `tools/`, which is excluded from compilation (`<Compile Remove="tools/**" />`). Otherwise `#:` directives break the build.
+- App icon: `cd tools && dotnet run make-icon.cs -- ../Assets/icon && iconutil -c icns ../Assets/icon/AppIcon.iconset -o ../Assets/icon/gekpull.icns`. It's drawn with the SkiaSharp that ships with Avalonia. Only `gekpull.ico` is embedded as an AvaloniaResource; the iconset, `.icns` and PNGs are excluded in the csproj.
 
-## Architecture
+## Architecture: how data flows
 
-```
-Services/ModbusPollingService   one polling loop: Task.Run + PeriodicTimer, NModbus RTU over SerialPort
-Services/TrafficStreamResource  IStreamResource decorator that captures raw Tx/Rx frames
-Models/                         PollSettings, PollResult, DataFormat/ByteOrder + RegisterDecoder, TrafficEntry
-ViewModels/MainViewModel        shell: owns the single ModbusPollingService, page VMs, menu commands
-ViewModels/ModbusPollViewModel  Poll tab: connection/request settings, register rows, decoding
-ViewModels/RegisterItemViewModel one row: raw value + display settings (alias, unit, format, byte order, scale, alarm)
-ViewModels/ChartViewModel       Graph tab: queue of samples, decoded via ModbusPollViewModel.ComputeEngineering
-ViewModels/TrafficViewModel     Traffic tab: hex dump with CRC / exception analysis
-Views/                          MainWindow (NativeMenu + TabControl), ModbusPollView, ChartView (ScottPlot), TrafficView
-docs/ui-ux-entry-redesign.md    accepted direction for the entry screen redesign
-```
+One `ModbusPollingService` (owned by `MainViewModel`) runs the only polling loop: `Task.Run` → open `SerialPort` → NModbus RTU master → `ReadHoldingRegistersAsync` (FC03) on a `PeriodicTimer`. The serial stream is wrapped in `TrafficStreamResource` (an NModbus `IStreamResource` decorator) to capture raw frames. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction.
 
-## Rules that matter
+The service publishes events, and each of the three pages takes them onto the UI thread **in a different way, on purpose**:
 
-- **Threading.** Service events (`DataReceived`, `PollFailed`, `Traffic`, `Stopped`) fire on the **polling thread**. Never touch view-model state or controls there:
-  - for low-rate events, use `Dispatcher.UIThread.Post(...)`;
-  - for high-rate data, enqueue into a `ConcurrentQueue` and drain it on a `DispatcherTimer` (the chart at 50 ms, traffic at 100 ms).
-  - `Started` is the exception: it's raised synchronously by `Start()`, on the UI thread.
-- **No blocking I/O on the UI thread.** All serial/Modbus calls stay inside `ModbusPollingService.RunAsync`. NModbus reads take no CancellationToken, so stopping waits up to one timeout.
-- **Row settings survive range changes.** `ModbusPollViewModel._rowCache` keeps rows by address. Don't recreate `RegisterItemViewModel`s when StartAddress/Count change.
-- **Multi-register values.** A row whose format takes N words "owns" the next N-1 rows (`IsContinuation`). Decoding walks the rows left to right (`Redecode`, `ComputeEngineering`). Keep those two in sync.
-- **Byte order** applies only to 32/64-bit formats. ABCD = big-endian (Modbus default).
-- **ScottPlot**: `AvaPlot` isn't bindable, so `ChartView.axaml.cs` drives it. Axes are controlled centrally (`ManageAxisLimits = false` on each DataLogger).
-- **MVVM**: CommunityToolkit source generators with `[ObservableProperty] public partial ...` (C# 14 partial properties) and `[RelayCommand]`. Compiled bindings (`x:DataType`) are on everywhere.
-- **Menus** use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that work.
-- macOS serial ports: use `/dev/cu.*` (not `/dev/tty.*`).
+| Consumer | Event | How it reaches the UI |
+|----------|-------|-------------|
+| `ModbusPollViewModel` (Poll tab) | `DataReceived`, `PollFailed`, `Stopped` | `Dispatcher.UIThread.Post` per event |
+| `ChartViewModel` + `ChartView` (Graph tab) | `DataReceived` | `ConcurrentQueue`, drained by a 50 ms `DispatcherTimer` in the view |
+| `TrafficViewModel` (Traffic tab) | `Traffic` | `ConcurrentQueue`, drained by a 100 ms `DispatcherTimer`, capped at 2000 lines |
 
-## Roadmap (agreed order)
+All of these events fire on the polling thread, **except `Started`**, which `Start()` raises synchronously on the UI thread. The chart depends on this: on `Started` it rebuilds its series from `ModbusPollViewModel.Registers`.
 
-1. ~~Data formatting: formats, byte order, scaling, alias, alarm~~ (done)
-2. ~~Raw Tx/Rx traffic log with CRC/exception analysis~~ (done)
-3. Modbus TCP, and RTU over TCP/UDP (transport abstraction in the service)
-4. Workspace save/load (.json) + CSV data logging
-5. Write registers (FC05/06/15/16), bus scanner, slave simulator
+**Register decoding.** Display settings live on `RegisterItemViewModel`, one per address: alias, unit, `DataFormat`, `ByteOrder`, scale/offset, decimals, alarm limits. A row whose format takes N words (32-bit = 2, 64-bit = 4) owns the next N-1 rows, which show as `IsContinuation`. Two methods walk the rows left to right with this rule and must stay in sync:
+- `ModbusPollViewModel.Redecode()` for the table;
+- `ModbusPollViewModel.ComputeEngineering()` for the chart, which plots scaled values with the current settings.
+
+`ByteOrder` applies only to multi-word formats; ABCD is big-endian. Rows are cached by address in `_rowCache`, so settings survive range changes. Don't recreate rows.
+
+**Views.** `MainWindow` wires each page explicitly (`<views:ChartView DataContext="{Binding Chart}"/>`). The template's `ViewLocator` is still registered in `App.axaml`, but nothing relies on it. `AvaPlot` can't be bound, so `ChartView.axaml.cs` drives ScottPlot directly: one `DataLogger` per series with `ManageAxisLimits = false`, and the axes are set centrally in `Render()`. Menus use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that actually work.
+
+## Conventions
+
+- CommunityToolkit source generators with C# partial properties: `[ObservableProperty] public partial T Name { get; set; }` and `[RelayCommand]`. Compiled bindings (`x:DataType`) are used in every view.
+- No serial/Modbus I/O outside `ModbusPollingService.RunAsync`. NModbus reads take no `CancellationToken`, so `StopAsync` can wait up to one read timeout (500 ms).
+- macOS serial ports: use `/dev/cu.*`, not `/dev/tty.*`.
+
+## Roadmap
+
+Next, in order: Modbus TCP and RTU over TCP/UDP (needs a transport abstraction in the service) → workspace save/load (.json) + CSV logging → write registers (FC05/06/15/16), bus scanner, slave simulator. The entry-screen redesign direction is in `docs/ui-ux-entry-redesign.md`.

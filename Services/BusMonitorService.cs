@@ -92,6 +92,8 @@ public sealed class BusMonitorService : IAsyncDisposable
 
     /// <summary>Frames completed since the last batch (on the monitor's task).</summary>
     public event Action<IReadOnlyList<BusFrame>>? FramesCaptured;
+    /// <summary>Every chunk as received, with its Stopwatch timestamp (on the monitor's task), for capture files.</summary>
+    public event Action<byte[], long>? ChunkReceived;
     /// <summary>A request that got no response before the next request, by slave (on the monitor's task).</summary>
     public event Action<byte>? NoResponse;
     /// <summary>The port is open and listening.</summary>
@@ -132,6 +134,8 @@ public sealed class BusMonitorService : IAsyncDisposable
             {
                 int n = source.Read(buf);
                 long now = Stopwatch.GetTimestamp();
+                if (n > 0)
+                    ChunkReceived?.Invoke(buf[..n], now);
                 var frames = n > 0 ? splitter.Add(buf.AsSpan(0, n), now) : splitter.Idle(now);
                 if (frames.Count > 0)
                     FramesCaptured?.Invoke(frames);

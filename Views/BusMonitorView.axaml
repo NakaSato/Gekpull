@@ -64,6 +64,9 @@
     </WrapPanel>
 
     <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" FontSize="12" Opacity="0.8" Margin="0,0,0,2" TextWrapping="Wrap" />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,2"
+               Text="{Binding CaptureName, StringFormat='Showing the capture file {0} (not live)'}"
+               IsVisible="{Binding CaptureName, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" Margin="0,0,0,8" TextWrapping="Wrap"
                Text="Wire a spare USB-RS485 adapter in parallel on the bus (A to A, B to B, no extra termination). Frames are split by content; times come from the OS and the adapter's buffering, so they are approximate." />
 
@@ -93,6 +96,20 @@
                 ToolTip.Tip="Bad checksums, exceptions and bytes that are no frame" />
       <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
       <Button Content="Clear" Command="{Binding ClearCommand}" />
+      <Button Content="Open capture…" Click="OnOpenCapture" IsEnabled="{Binding IsStopped}"
+              ToolTip.Tip="Open a saved .gekpull-capture file and decode it again" />
+      <Button Content="Save capture…" Click="OnSaveCapture" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Save the raw bytes with their times, to open and decode again later" />
+      <Button Content="Decode again" Command="{Binding RedecodeCommand}" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Split and decode the captured bytes again with the Framing chosen above (RTU or ASCII)" />
+      <Button Content="Export ▾" IsEnabled="{Binding HasCapture}">
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuItem Header="Frames shown as CSV…" Click="OnExportCsv" />
+            <MenuItem Header="Frames shown as PCAP (Wireshark)…" Click="OnExportPcap" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
       <TextBlock Text="{Binding Frames, StringFormat='Frames: {0}'}" />
       <TextBlock Text="{Binding BadFrames, StringFormat='Bad: {0}'}" />
       <TextBlock Text="{Binding NoResponses, StringFormat='No response: {0}'}" />

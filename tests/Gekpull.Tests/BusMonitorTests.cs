@@ -229,6 +229,93 @@ public sealed class BusMonitorTests : IAsyncDisposable
         Assert.Equal(baud, monitor.BaudRate);
     }
 
+    [AvaloniaFact]
+    public async Task Captures_save_reopen_decode_again_and_export()
+    {
+        static byte[] Rtu(params byte[] body)
+        {
+            ushort c = ModbusFrameDecoder.Crc16(body);
+            return [.. body, (byte)c, (byte)(c >> 8)];
+        }
+        var line = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP", BaudRate = 19200 };
+        monitor.Start();
+        var req = Rtu(0x03, 0x04, 0x00, 0x00, 0x00, 0x01);
+        line.Chunks.Enqueue(req[..3]);
+        line.Chunks.Enqueue(req[3..]);
+        await Task.Delay(40);
+        line.Chunks.Enqueue(Rtu(0x03, 0x04, 0x02, 0x00, 0x2A));
+        line.Chunks.Enqueue([0xEE]);
+        await Until(() => { monitor.Drain(); return monitor.Frames >= 2 && monitor.GarbageBytes >= 1; }, "frames");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+        Assert.True(monitor.HasCapture);
+        var live = monitor.Lines.Select(l => (l.Dir, l.Hex, l.Decoded)).ToList();
+
+        var dir = Path.Combine(Path.GetTempPath(), $"gekpull-capture-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "bus" + BusCaptureFile.Extension);
+            await monitor.SaveCaptureAsync(path);
+            monitor.ClearCommand.Execute(null);
+            Assert.False(monitor.HasCapture);
+            monitor.BaudRate = 9600;
+
+            await monitor.OpenCaptureAsync(path);
+            Assert.Equal("bus" + BusCaptureFile.Extension, monitor.CaptureName);
+            Assert.Equal(19200, monitor.BaudRate);
+            Assert.Equal(live, monitor.Lines.Select(l => (l.Dir, l.Hex, l.Decoded)).ToList());
+            Assert.Equal(1, monitor.SlaveStats.Single().Responses);
+            Assert.NotNull(monitor.Lines.Single(l => l.IsResponse).Frame.ResponseMs); // times survive the file
+
+            // the same bytes read as ASCII are no frames at all
+            monitor.Framing = FrameProtocol.Ascii;
+            monitor.RedecodeCommand.Execute(null);
+            Assert.All(monitor.Lines, l => Assert.Equal("ERR", l.Dir));
+            monitor.Framing = FrameProtocol.Rtu;
+            monitor.RedecodeCommand.Execute(null);
+            Assert.Equal(3, monitor.Lines.Count);
+
+            // CSV: the frames shown, with the filter applied
+            monitor.DirectionFilter = MonitorDirectionFilter.Responses;
+            var csv = Path.Combine(dir, "bus.csv");
+            monitor.ExportCsv(csv);
+            var rows = File.ReadAllLines(csv);
+            Assert.Equal(BusCapture.CsvHeader, rows[0].TrimStart('\uFEFF'));
+            Assert.Equal(2, rows.Length);
+            Assert.Contains(",RSP,3,4,", rows[1]);
+            monitor.DirectionFilter = MonitorDirectionFilter.All;
+
+            // PCAP: header with DLT_USER0, then one record per frame (garbage left out)
+            var pcap = Path.Combine(dir, "bus.pcap");
+            monitor.ExportPcap(pcap);
+            var b = File.ReadAllBytes(pcap);
+            Assert.Equal(0xA1B2C3D4u, BitConverter.ToUInt32(b, 0));
+            Assert.Equal(147u, BitConverter.ToUInt32(b, 20));
+            int pos = 24, records = 0;
+            while (pos < b.Length)
+            {
+                int len = (int)BitConverter.ToUInt32(b, pos + 8);
+                Assert.Equal(len, (int)BitConverter.ToUInt32(b, pos + 12));
+                pos += 16 + len;
+                records++;
+            }
+            Assert.Equal(b.Length, pos);
+            Assert.Equal(2, records);
+            Assert.Equal(req, b[40..(40 + req.Length)]);
+
+            // not a capture
+            var junk = Path.Combine(dir, "junk" + BusCaptureFile.Extension);
+            await File.WriteAllTextAsync(junk, "{\"version\": 1}");
+            await Assert.ThrowsAsync<InvalidDataException>(() => monitor.OpenCaptureAsync(junk));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void Slave_filter_parses_lists_and_ranges()
     {

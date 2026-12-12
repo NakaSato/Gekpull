@@ -78,6 +78,13 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     private readonly BusMonitorService _service;
     private readonly ConcurrentQueue<BusFrame> _incoming = new();
     private readonly ConcurrentQueue<byte> _noResponse = new();
+    private readonly ConcurrentQueue<CaptureChunk> _incomingChunks = new();
+    /// <summary>The raw chunks of this session (or of the opened capture), for saving and decoding again.</summary>
+    private readonly List<CaptureChunk> _chunks = [];
+    private long _chunkChars;
+    private DateTimeOffset _started = DateTimeOffset.Now;
+    /// <summary>Raw bytes kept for the capture file; past this the oldest chunks go (the list keeps its own 20 000 frames).</summary>
+    public const int MaxCaptureBytes = 32 * 1024 * 1024;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly List<MonitorLine> _all = [];
     private readonly Dictionary<byte, ModbusRequestInfo?> _lastRequest = [];
@@ -90,6 +97,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         _service = new BusMonitorService(open);
         _service.FramesCaptured += frames => { foreach (var f in frames) _incoming.Enqueue(f); };
         _service.NoResponse += _noResponse.Enqueue;
+        _service.ChunkReceived += (data, ticks) => _incomingChunks.Enqueue(new CaptureChunk(BusCapture.Microseconds(ticks - _startTicks), BusCapture.Hex(data)));
         _service.Listening += () => Dispatcher.UIThread.Post(() => Status = $"Listening on {_settingsText} · receive-only");
         _service.Stopped += ex => Dispatcher.UIThread.Post(() => OnStopped(ex));
         _timer.Tick += (_, _) => Drain();
@@ -149,7 +157,13 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         var s = Settings;
         _settingsText = s.Describe();
         _framing = s.Framing;
+        if (CaptureName is not null)
+            Clear(); // a new session doesn't continue an opened file
         _startTicks = Stopwatch.GetTimestamp();
+        if (_chunks.Count == 0)
+            _started = DateTimeOffset.Now;
+        else
+            _startTicks -= BusCapture.Ticks(_chunks[^1].Us + 1000); // continue the same timeline
         _lastRequest.Clear();
         Status = $"Opening {s.PortName}…";
         IsRunning = true;
@@ -263,6 +277,21 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 added = true;
             }
         }
+        bool hadCapture = _chunks.Count > 0;
+        while (_incomingChunks.TryDequeue(out var chunk))
+        {
+            _chunks.Add(chunk);
+            _chunkChars += chunk.Hex.Length;
+        }
+        if (!hadCapture && _chunks.Count > 0)
+            OnPropertyChanged(nameof(HasCapture));
+        if (_chunkChars > 2L * MaxCaptureBytes)
+        {
+            int drop = 0;
+            while (_chunkChars > 2L * MaxCaptureBytes && drop < _chunks.Count)
+                _chunkChars -= _chunks[drop++].Hex.Length;
+            _chunks.RemoveRange(0, drop);
+        }
         while (_noResponse.TryDequeue(out byte slave))
         {
             NoResponses++;
@@ -355,10 +384,111 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     [RelayCommand]
     private void Clear()
     {
+        ClearFrames();
+        _chunks.Clear();
+        _chunkChars = 0;
+        CaptureName = null;
+        OnPropertyChanged(nameof(HasCapture));
+    }
+
+    private void ClearFrames()
+    {
+        _lastRequest.Clear();
         _all.Clear();
         Lines.Clear();
         SlaveStats.Clear();
         Frames = BadFrames = GarbageBytes = NoResponses = 0;
+    }
+
+    // ---------- capture files and export (spec 14 SE-1, SE-3, SE-4) ----------
+
+    /// <summary>The opened capture file's name; null for a live session.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCapture))]
+    public partial string? CaptureName { get; set; }
+
+    public bool HasCapture => _chunks.Count > 0 || CaptureName is not null;
+    public int CaptureChunks => _chunks.Count;
+
+    public BusCaptureFile ToCapture() => new(BusCaptureFile.CurrentVersion, _started,
+        new CaptureSettings(PortName ?? "", BaudRate, Parity, DataBits, StopBits, _chunks.Count > 0 ? _framing : Framing),
+        [.. _chunks], "Gekpull " + (typeof(BusMonitorViewModel).Assembly.GetName().Version?.ToString(3) ?? ""));
+
+    public async Task SaveCaptureAsync(string path)
+    {
+        Drain();
+        await ToCapture().SaveAsync(path);
+        Status = $"Saved {_chunks.Count} chunks ({_all.Count} frames) to {System.IO.Path.GetFileName(path)}";
+    }
+
+    /// <summary>Opens a saved capture: its settings, and its frames decoded again (the live session, if any, stops).</summary>
+    public async Task OpenCaptureAsync(string path)
+    {
+        var file = await BusCaptureFile.LoadAsync(path);
+        if (IsRunning)
+            await StopAsync();
+        Clear();
+        var s = file.Settings;
+        BaudRate = s.BaudRate;
+        Parity = s.Parity;
+        DataBits = s.DataBits;
+        StopBits = s.StopBits;
+        Framing = s.Framing == FrameProtocol.Ascii ? FrameProtocol.Ascii : FrameProtocol.Rtu;
+        if (!string.IsNullOrEmpty(s.PortName))
+        {
+            if (!Ports.Contains(s.PortName))
+                Ports.Add(s.PortName);
+            PortName = s.PortName;
+        }
+        _chunks.AddRange(file.Chunks);
+        _chunkChars = file.Chunks.Sum(c => (long)c.Hex.Length);
+        _started = file.Started;
+        CaptureName = System.IO.Path.GetFileName(path);
+        Replay();
+        Status = $"Opened {CaptureName}: recorded {file.Started.ToLocalTime():yyyy-MM-dd HH:mm:ss} on {s.PortName}, {_all.Count} frames.";
+    }
+
+    /// <summary>Splits and decodes the captured chunks again with the current framing (RTU or ASCII) and serial settings.</summary>
+    [RelayCommand]
+    public void Redecode()
+    {
+        if (IsRunning || _chunks.Count == 0)
+            return;
+        Replay();
+        Status = $"Decoded again as {(Framing == FrameProtocol.Ascii ? "ASCII" : "RTU")}: {_all.Count} frames.";
+    }
+
+    private void Replay()
+    {
+        ClearFrames();
+        _framing = Framing;
+        _startTicks = 0;
+        var noResponse = new List<byte>();
+        foreach (var f in BusCapture.Split(_chunks, Framing, BaudRate, Settings.BitsPerChar, noResponse.Add))
+            _incoming.Enqueue(f);
+        foreach (var slave in noResponse)
+            _noResponse.Enqueue(slave);
+        Drain();
+        OnPropertyChanged(nameof(HasCapture));
+    }
+
+    /// <summary>The frames now shown (filters apply) as CSV.</summary>
+    public void ExportCsv(string path)
+    {
+        using var w = new System.IO.StreamWriter(path, false, new System.Text.UTF8Encoding(true));
+        w.WriteLine(BusCapture.CsvHeader);
+        foreach (var l in Lines)
+            w.WriteLine(BusCapture.CsvLine(_started, l.Time, l.Dir, l.Frame, l.IsProblem, l.Hex, l.Decoded));
+        Status = $"Exported {Lines.Count} frames to {System.IO.Path.GetFileName(path)}";
+    }
+
+    /// <summary>The frames now shown (filters apply; garbage left out) as PCAP for Wireshark.</summary>
+    public void ExportPcap(string path)
+    {
+        using var stream = System.IO.File.Create(path);
+        BusCapture.WritePcap(stream, Lines.Select(l => l.Frame), _started, _startTicks);
+        Status = $"Exported {Lines.Count(l => l.Frame.Kind != BusFrameKind.Garbage)} frames to {System.IO.Path.GetFileName(path)} " +
+                 "(Wireshark: map DLT_USER 147 to mbrtu)";
     }
 
     // ---------- filters (spec 14 FL-1, FL-5) ----------

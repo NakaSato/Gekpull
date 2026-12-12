@@ -41,7 +41,7 @@ public sealed record Workspace(int Version, WorkspaceConnection[] Connections, W
 
 public sealed record WorkspaceConnection(
     string Name, ConnectionKind Kind, string? PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits,
-    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls);
+    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false);
 
 public sealed record WorkspacePoll(
     string Name, byte SlaveId, PollFunction Function, ushort StartAddress, ushort Count, int IntervalMs, bool IsActive,

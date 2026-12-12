@@ -126,6 +126,48 @@
           </StackPanel>
         </Border>
 
+        <!-- FC07 + FC24 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Read Exception Status · FC07" />
+            <TextBlock Classes="sub" Text="Eight device-specific status bits (serial-line function)." />
+            <Button Content="Read" Command="{Binding ReadExceptionStatusCommand}" />
+            <SelectableTextBlock Classes="result" Text="{Binding ExceptionStatusText}" />
+            <Separator Margin="0,4" />
+            <TextBlock Classes="h" Text="Read FIFO Queue · FC24" />
+            <TextBlock Classes="sub" Text="The register at the pointer holds the queue length (0-31); the queued values follow." />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="k" Text="Pointer address" VerticalAlignment="Center" />
+              <TextBox Text="{Binding FifoAddress}" Width="100" />
+              <Button Content="Read" Command="{Binding ReadFifoCommand}" />
+            </StackPanel>
+            <SelectableTextBlock Classes="result" Text="{Binding FifoText}" />
+          </StackPanel>
+        </Border>
+
+        <!-- FC20 / FC21 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="File Records · FC20 / FC21" />
+            <TextBlock Classes="sub" Text="Files 1-65535 of records 0-9999 (one register each), reference type 6." />
+            <Grid ColumnDefinitions="*,8,*,8,*" RowDefinitions="Auto,Auto">
+              <TextBlock Classes="k" Text="File" />
+              <TextBlock Classes="k" Grid.Column="2" Text="First record" />
+              <TextBlock Classes="k" Grid.Column="4" Text="Records to read" />
+              <NumericUpDown Grid.Row="1" Value="{Binding FileNumber}" Minimum="1" Maximum="65535" FormatString="0" />
+              <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding FileRecord}" Minimum="0" Maximum="9999" FormatString="0" />
+              <NumericUpDown Grid.Row="1" Grid.Column="4" Value="{Binding FileLength}" Minimum="1" Maximum="124" FormatString="0" />
+            </Grid>
+            <Button Content="Read (FC20)" Command="{Binding ReadFileCommand}" />
+            <StackPanel Spacing="4">
+              <TextBlock Classes="k" Text="Values to write from the first record (decimal or 0x…)" />
+              <TextBox Text="{Binding FileValues}" FontFamily="monospace" PlaceholderText="1 2 3 0x0A" />
+            </StackPanel>
+            <Button Content="Write to device (FC21)" Command="{Binding WriteFileCommand}" Classes="accent" />
+            <SelectableTextBlock Classes="result" Text="{Binding FileResult}" />
+          </StackPanel>
+        </Border>
+
         <!-- FC08 -->
         <Border Classes="card">
           <StackPanel Spacing="8">

@@ -26,7 +26,7 @@ public sealed class DeviceFunctionTests
         Assert.Equal((ushort)42, store.Holding.Snapshot(5, 1)[0]);
         Assert.Equal(new byte[] { 0x83, 2 }, Ask(slaves, [3, 0, 99, 0, 2])); // past the end
         Assert.Equal(new byte[] { 0x83, 3 }, Ask(slaves, [3, 0, 0, 0, 0])); // quantity 0
-        Assert.Equal(new byte[] { 0x87, 1 }, Ask(slaves, [7])); // unsupported function
+        Assert.Equal(new byte[] { 0x8C, 1 }, Ask(slaves, [12])); // unsupported function (FC12)
     }
 
     [Fact]
@@ -149,6 +149,59 @@ public sealed class DeviceFunctionTests
         var (slaves, _) = Bench();
         var rsp = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, 1, Ask(slaves, ModbusFunctions.ReadDeviceId(1)));
         Assert.Contains("VendorName=\"Gekpull\"", ModbusFrameDecoder.Decode(FrameProtocol.Rtu, rsp, isRequest: false).Summary);
+    }
+
+    [Fact]
+    public void Exception_status_and_fifo_queue()
+    {
+        var (slaves, store) = Bench();
+        store.Identity = store.Identity with { ExceptionStatus = 0x6D };
+        Assert.Equal(0x6D, ModbusFunctions.ParseExceptionStatus(Ask(slaves, ModbusFunctions.ReadExceptionStatus())));
+
+        store.Holding.Set(10, [(ushort)3, 100, 200, 300]); // count, then the queue
+        Assert.Equal(new ushort[] { 100, 200, 300 }, ModbusFunctions.ParseReadFifoQueue(Ask(slaves, ModbusFunctions.ReadFifoQueue(10))));
+        store.Holding.Set(10, [(ushort)0]);
+        Assert.Empty(ModbusFunctions.ParseReadFifoQueue(Ask(slaves, ModbusFunctions.ReadFifoQueue(10))));
+        store.Holding.Set(10, [(ushort)32]);
+        Assert.Equal(new byte[] { 0x98, 3 }, Ask(slaves, ModbusFunctions.ReadFifoQueue(10))); // over 31
+    }
+
+    [Fact]
+    public void File_records_write_then_read()
+    {
+        var (slaves, store) = Bench();
+        Assert.Equal(new ushort[] { 0, 0 }, ModbusFunctions.ParseReadFileRecord(Ask(slaves, ModbusFunctions.ReadFileRecord(4, 1, 2)), 2));
+
+        var write = ModbusFunctions.WriteFileRecord(4, 7, [0x06AF, 0x04BE, 0x100D]); // the specification's example
+        ModbusFunctions.ParseWriteFileRecord(Ask(slaves, write), write);
+        Assert.Equal(new ushort[] { 0x06AF, 0x04BE, 0x100D }, store.FileRecords.Read(4, 7, 3));
+        Assert.Equal(new ushort[] { 0x04BE, 0x100D, 0 },
+            ModbusFunctions.ParseReadFileRecord(Ask(slaves, ModbusFunctions.ReadFileRecord(4, 8, 3)), 3));
+
+        Assert.Equal(new byte[] { 0x94, 2 }, Ask(slaves, [20, 7, 6, 0, 4, 0x27, 0x0F, 0, 2])); // records 9999-10000
+        Assert.Equal(new byte[] { 0x94, 2 }, Ask(slaves, [20, 7, 5, 0, 4, 0, 0, 0, 1])); // reference type must be 6
+        Assert.Equal(new byte[] { 0x95, 3 }, Ask(slaves, [21, 9, 6, 0, 4, 0, 0, 0, 2, 0, 1])); // data shorter than the length
+        Assert.Throws<ArgumentOutOfRangeException>(() => ModbusFunctions.ReadFileRecord(0, 0, 1));
+    }
+
+    [Fact]
+    public void Frame_lengths_and_decoding_for_fc07_20_21_24()
+    {
+        var (slaves, store) = Bench();
+        store.Holding.Set(0, [(ushort)2, 5, 6]);
+        foreach (var req in new[] { ModbusFunctions.ReadExceptionStatus(), ModbusFunctions.ReadFifoQueue(0),
+                     ModbusFunctions.ReadFileRecord(1, 0, 3), ModbusFunctions.WriteFileRecord(1, 0, [1, 2]) })
+        {
+            var rq = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, 1, req);
+            Assert.Equal(rq.Length, ModbusFrameDecoder.ExpectedRequestLength(rq));
+            var rs = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, 1, Ask(slaves, req));
+            Assert.Equal(rs.Length, ModbusFrameDecoder.ExpectedResponseLength(FrameProtocol.Rtu, rs));
+            Assert.False(ModbusFrameDecoder.Decode(FrameProtocol.Rtu, rs, isRequest: false).IsProblem);
+        }
+        var fifo = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, 1, Ask(slaves, ModbusFunctions.ReadFifoQueue(0)));
+        Assert.Contains("2 queued · 5 6", ModbusFrameDecoder.Decode(FrameProtocol.Rtu, fifo, isRequest: false).Summary);
+        var file = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, 1, ModbusFunctions.ReadFileRecord(4, 1, 2));
+        Assert.Contains("file 4 rec 1 len 2", ModbusFrameDecoder.Decode(FrameProtocol.Rtu, file, isRequest: true).Summary);
     }
 
     [Fact]

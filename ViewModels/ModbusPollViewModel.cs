@@ -121,7 +121,44 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     /// <summary>Largest Count for the selected function: 2000 bits or 125 registers.</summary>
     public int MaxCount => PollRequest.MaxCount(Function);
 
-    public bool IsValid => Count >= 1 && Count <= MaxCount && StartAddress + Count - 1 <= ushort.MaxValue;
+    public bool IsValid => Count >= 1 && Count <= MaxCount && StartAddress + Count - 1 <= ushort.MaxValue && !IsBroadcastRead;
+
+    /// <summary>Slave 0 on a serial framing: a broadcast, which nobody answers, so the poll isn't sent.</summary>
+    public bool IsBroadcastRead => Connection.CurrentSettings.IsBroadcast(SlaveId);
+
+    /// <summary>
+    /// Warning when the connection's response timeout is shorter than this poll's response can take on a serial
+    /// line (spec 14, MT-1); null when it's fine or the line isn't serial.
+    /// </summary>
+    public string? TimingWarning
+    {
+        get
+        {
+            var c = Connection;
+            if (!c.IsSerial || !IsValid)
+                return null;
+            int bytes = SerialTiming.ReadResponseBytes(Function, Count);
+            int chars = c.ConnectionKind == ConnectionKind.AsciiSerial ? SerialTiming.AsciiChars(bytes) : bytes;
+            double wire = SerialTiming.WireMs(chars, SerialTiming.BitsPerChar(c.DataBits, c.Parity, c.StopBits), c.BaudRate);
+            int min = SerialTiming.MinTimeoutMs(wire);
+            return c.TimeoutMs < min
+                ? $"Timeout {c.TimeoutMs} ms is short: the response takes {wire:0} ms on the wire at {c.BaudRate} baud. Use at least {min} ms."
+                : null;
+        }
+    }
+
+    /// <summary>Called by the connection when its timeout or serial settings change.</summary>
+    public void RefreshTiming()
+    {
+        OnPropertyChanged(nameof(TimingWarning));
+        OnPropertyChanged(nameof(IsBroadcastRead));
+    }
+
+    // ---- response times (successful reads since connecting) ----
+    private double _respMin = double.MaxValue, _respMax, _respSum;
+
+    /// <summary>e.g. "12 ms (min 10 · avg 14 · max 40)", empty before the first response.</summary>
+    [ObservableProperty] public partial string ResponseTimeText { get; set; } = "";
 
     public PollRequest ToRequest() =>
         new(Id, SlaveId, Function, StartAddress, Count, TimeSpan.FromMilliseconds(Math.Clamp(IntervalMs, 50, 60_000)));
@@ -145,8 +182,11 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     {
         if (rebuild)
             RebuildRows();
-        if (!IsValid)
+        if (IsBroadcastRead)
+            Status = "Slave 0 is the broadcast address on a serial line: nobody answers reads. Pick slave 1-247.";
+        else if (!IsValid)
             Status = $"Count must be 1-{MaxCount} and the range must end at 65535 or below";
+        OnPropertyChanged(nameof(TimingWarning));
         Connection.PushPolls();
     }
 
@@ -393,6 +433,8 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     public void ResetCounters()
     {
         OkCount = ErrorCount = 0;
+        (_respMin, _respMax, _respSum) = (double.MaxValue, 0, 0);
+        ResponseTimeText = "";
         Health = IsActive ? Health.Ok : Health.Idle;
         Status = IsActive ? "Waiting for first response" : "Paused";
     }
@@ -404,6 +446,12 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         _lastValues = r.Values;
         Redecode();
         OkCount++;
+        if (r.Elapsed > TimeSpan.Zero)
+        {
+            double ms = r.Elapsed.TotalMilliseconds;
+            (_respMin, _respMax, _respSum) = (Math.Min(_respMin, ms), Math.Max(_respMax, ms), _respSum + ms);
+            ResponseTimeText = $"{ms:0} ms (min {_respMin:0} · avg {_respSum / OkCount:0} · max {_respMax:0})";
+        }
         Health = Health.Ok;
         Status = $"OK  {r.Timestamp:HH:mm:ss.fff}";
         LogSample(r);

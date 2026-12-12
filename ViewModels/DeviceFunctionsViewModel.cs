@@ -59,12 +59,13 @@ public partial class DeviceFunctionsViewModel : ViewModelBase, IDocument
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ReadDeviceIdCommand), nameof(ReadServerIdCommand), nameof(ReadEventCounterCommand),
-        nameof(SendDiagnosticCommand), nameof(MaskWriteCommand), nameof(ReadWriteCommand))]
+        nameof(SendDiagnosticCommand), nameof(MaskWriteCommand), nameof(ReadWriteCommand), nameof(ReadExceptionStatusCommand),
+        nameof(ReadFifoCommand), nameof(ReadFileCommand), nameof(WriteFileCommand))]
     public partial bool IsBusy { get; set; }
 
-    /// <summary>FC08, FC11 and FC17 are defined for serial lines; shown when the connection uses MBAP framing.</summary>
+    /// <summary>FC07, FC08, FC11 and FC17 are defined for serial lines; shown when the connection uses MBAP framing.</summary>
     public string? SerialOnlyNote => Connection?.ConnectionKind is ConnectionKind.Tcp or ConnectionKind.Udp
-        ? "FC08, FC11 and FC17 are serial-line functions: Modbus TCP devices usually answer exception 01 (gateways pass them on)."
+        ? "FC07, FC08, FC11 and FC17 are serial-line functions: Modbus TCP devices usually answer exception 01 (gateways pass them on)."
         : null;
 
     /// <summary>Results, newest first.</summary>
@@ -142,6 +143,104 @@ public partial class DeviceFunctionsViewModel : ViewModelBase, IDocument
             return $"{events} events · status 0x{status:X4}{(status == 0xFFFF ? " (busy)" : " (ready)")}";
         });
         Log($"FC11 slave {SlaveId}: {EventCounterText}");
+    }
+
+    // ---------- FC07 / FC24 ----------
+
+    [ObservableProperty] public partial string? ExceptionStatusText { get; set; }
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task ReadExceptionStatus()
+    {
+        var r = await SendAsync(ModbusFunctions.ReadExceptionStatus(), changes: false);
+        ExceptionStatusText = Parse(r, pdu =>
+        {
+            byte b = ModbusFunctions.ParseExceptionStatus(pdu);
+            var on = Enumerable.Range(0, 8).Where(i => (b >> i & 1) != 0).ToList();
+            return $"0x{b:X2} · bits {Convert.ToString(b, 2).PadLeft(8, '0')} · on: {(on.Count == 0 ? "none" : string.Join(", ", on))}";
+        });
+        Log($"FC07 slave {SlaveId}: {ExceptionStatusText}");
+    }
+
+    [ObservableProperty] public partial string FifoAddress { get; set; } = "0";
+    [ObservableProperty] public partial string? FifoText { get; set; }
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task ReadFifo()
+    {
+        if (!AddressDisplay.TryParse(FifoAddress, 4, out var addr))
+        {
+            FifoText = "Not a register address.";
+            return;
+        }
+        var r = await SendAsync(ModbusFunctions.ReadFifoQueue(addr), changes: false);
+        FifoText = Parse(r, pdu =>
+        {
+            var v = ModbusFunctions.ParseReadFifoQueue(pdu);
+            return v.Length == 0 ? "The queue is empty." : $"{v.Length} queued: " + string.Join(" ", v.Select(x => $"{x} (0x{x:X4})"));
+        });
+        Log($"FC24 slave {SlaveId}: {FifoText}");
+    }
+
+    // ---------- FC20 / FC21 ----------
+
+    [ObservableProperty] public partial int FileNumber { get; set; } = 1;
+    [ObservableProperty] public partial int FileRecord { get; set; }
+    [ObservableProperty] public partial int FileLength { get; set; } = 4;
+    /// <summary>Values for FC21, like FC23's.</summary>
+    [ObservableProperty] public partial string FileValues { get; set; } = "";
+    [ObservableProperty] public partial string? FileResult { get; set; }
+
+    private bool CheckFile(int length)
+    {
+        if (FileNumber is < 1 or > 65535 || FileRecord < 0 || length < 1 || FileRecord + length - 1 > ModbusFunctions.MaxFileRecord)
+        {
+            FileResult = $"Files are 1-65535, records 0-{ModbusFunctions.MaxFileRecord}.";
+            return false;
+        }
+        return true;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task ReadFile()
+    {
+        if (!CheckFile(FileLength))
+            return;
+        if (FileLength > 124)
+        {
+            FileResult = "Read at most 124 records at a time.";
+            return;
+        }
+        ushort len = (ushort)FileLength;
+        var r = await SendAsync(ModbusFunctions.ReadFileRecord((ushort)FileNumber, (ushort)FileRecord, len), changes: false);
+        FileResult = Parse(r, pdu => $"File {FileNumber}, records {FileRecord}-{FileRecord + len - 1}: " +
+            string.Join(" ", ModbusFunctions.ParseReadFileRecord(pdu, len)));
+        Log($"FC20 slave {SlaveId}: {FileResult}");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task WriteFile()
+    {
+        if (!TryParseValues(FileValues, out var values, out var error))
+        {
+            FileResult = error;
+            return;
+        }
+        if (!CheckFile(values.Length))
+            return;
+        if (values.Length > 122)
+        {
+            FileResult = "Write at most 122 records at a time.";
+            return;
+        }
+        var pdu = ModbusFunctions.WriteFileRecord((ushort)FileNumber, (ushort)FileRecord, values);
+        var r = await SendAsync(pdu, changes: true);
+        FileResult = Parse(r, reply =>
+        {
+            ModbusFunctions.ParseWriteFileRecord(reply, pdu);
+            return $"Wrote {values.Length} records to file {FileNumber} from record {FileRecord}.";
+        });
+        Log($"FC21 slave {SlaveId}: {FileResult}");
     }
 
     // ---------- FC08 ----------
@@ -308,6 +407,10 @@ public partial class DeviceFunctionsViewModel : ViewModelBase, IDocument
         SendDiagnosticCommand.NotifyCanExecuteChanged();
         MaskWriteCommand.NotifyCanExecuteChanged();
         ReadWriteCommand.NotifyCanExecuteChanged();
+        ReadExceptionStatusCommand.NotifyCanExecuteChanged();
+        ReadFifoCommand.NotifyCanExecuteChanged();
+        ReadFileCommand.NotifyCanExecuteChanged();
+        WriteFileCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnConnectionChanged(ConnectionViewModel? oldValue, ConnectionViewModel? newValue)

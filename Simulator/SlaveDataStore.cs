@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System;
 using NModbus;
 
@@ -101,6 +104,49 @@ public sealed class SimPointSource<T>(SimTable table, int count) : IPointSource<
     }
 }
 
+/// <summary>
+/// FC20/FC21 file records: files 1-65535, each with records 0-9999 of one 16-bit word, all 0 until written.
+/// A file's storage is allocated on its first write. Thread-safe. Not saved in the workspace.
+/// </summary>
+public sealed class FileRecordStore
+{
+    public const int MaxRecord = 9999;
+    private readonly Dictionary<ushort, ushort[]> _files = [];
+    private readonly Lock _lock = new();
+
+    public ushort[] Read(ushort file, ushort record, int length)
+    {
+        Check(file, record, length);
+        lock (_lock)
+            return _files.TryGetValue(file, out var f) ? f.AsSpan(record, length).ToArray() : new ushort[length];
+    }
+
+    public void Write(ushort file, ushort record, ReadOnlySpan<ushort> data)
+    {
+        Check(file, record, data.Length);
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(file, out var f))
+                _files[file] = f = new ushort[MaxRecord + 1];
+            data.CopyTo(f.AsSpan(record));
+        }
+    }
+
+    /// <summary>Files that have been written, in order.</summary>
+    public ushort[] Files()
+    {
+        lock (_lock)
+            return [.. _files.Keys.Order()];
+    }
+
+    private static void Check(ushort file, ushort record, int length)
+    {
+        if (file == 0 || length < 1 || record + length - 1 > MaxRecord)
+            throw new InvalidModbusRequestException(
+                $"file {file} records {record}..{record + length - 1} are outside 1-65535 / 0..{MaxRecord}", SlaveExceptionCodes.IllegalDataAddress);
+    }
+}
+
 /// <summary>Data of one simulated slave: coils (0x), discrete inputs (1x), input registers (3x), holding registers (4x).</summary>
 public sealed class SlaveDataStore : ISlaveDataStore
 {
@@ -129,6 +175,9 @@ public sealed class SlaveDataStore : ISlaveDataStore
 
     /// <summary>FC08/FC11 counters and listen-only mode.</summary>
     public SlaveCounters Counters { get; } = new();
+
+    /// <summary>FC20/FC21 file records.</summary>
+    public FileRecordStore FileRecords { get; } = new();
 
     public void Resize(int count)
     {

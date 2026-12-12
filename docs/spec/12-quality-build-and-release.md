@@ -20,10 +20,10 @@ run one at a time, because they share the dispatcher and bind ports.
 |-------|--------|
 | Codec / Format tests | every data format and byte order, encode ⇄ decode round trips, BCD, Float16, strings, Unix time |
 | Frame tests | CRC16, LRC, MBAP, framing and unwrapping, the decoder for every function code |
-| Device function tests | the slave engine (reads, writes, exceptions, broadcast, FC08 counters and listen-only, FC11, FC17, FC22, FC23, FC43 pages); request/response builders and parsers; RTU frame lengths |
+| Device function tests | the slave engine (reads, writes, exceptions, broadcast, FC07, FC08 counters and listen-only, FC11, FC17, FC20/21 file records, FC22, FC23, FC24, FC43 pages); request/response builders and parsers; RTU frame lengths and decoding |
 | File tests | workspace round trip, loading older files with defaults, refusing newer versions; CSV |
 | Tool tests | address display/parsing, converter |
-| Integration tests | the app's real view models against the simulator on a free TCP port: polling, two polls on one connection, writes, exceptions, a slave restart, the scanner, scripts, workspaces, UDP, grouped tables, strings and byte formats, graphs across polls, device functions, script device functions |
+| Integration tests | the app's real view models against the simulator on a free TCP port: polling, two polls on one connection, writes, exceptions, a slave restart, the scanner with identification, scripts, workspaces, UDP, grouped tables, strings and byte formats, graphs across polls, device functions, script device functions, read-only connections, frame gap and response times, timeout warnings. Broadcast and RTU framing are tested through an in-test RTU-over-TCP gateway backed by the slave engine. |
 
 Requirements:
 

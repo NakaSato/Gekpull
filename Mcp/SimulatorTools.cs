@@ -220,6 +220,59 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         sim.Slaves.Select(s => new SimSlaveDto(s.UnitId, s.RegisterCount,
             s.HoldingRows.Concat(s.InputRows).Count(r => r.HasGenerator && !r.IsContinuation))).ToArray());
 
+    [McpServerTool(Name = "sim_set_identity")]
+    [Description("Set what a simulated slave reports for FC43/14 Read Device Identification, FC17 Report Server ID and " +
+                 "FC07 Read Exception Status. Omitted arguments keep their current values. Changes only the simulator.")]
+    public Task<SimIdentityDto> SetIdentity(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Object 0, VendorName.")] string? vendorName = null,
+        [Description("Object 1, ProductCode.")] string? productCode = null,
+        [Description("Object 2, MajorMinorRevision.")] string? revision = null,
+        [Description("Object 3, VendorUrl (empty = not reported).")] string? vendorUrl = null,
+        [Description("Object 4, ProductName.")] string? productName = null,
+        [Description("Object 5, ModelName.")] string? modelName = null,
+        [Description("Object 6, UserApplicationName (empty = not reported).")] string? userApplicationName = null,
+        [Description("FC17 server ID 0-255, or -1 to report the unit ID.")] int? serverId = null,
+        [Description("FC17 run indicator: true = ON.")] bool? running = null,
+        [Description("FC07 exception status byte, 0-255.")] int? exceptionStatus = null) => Ui(() =>
+    {
+        var s = Slave(unitId);
+        foreach (var v in new[] { vendorName, productCode, revision, vendorUrl, productName, modelName, userApplicationName })
+            if (v is { Length: > 245 })
+                throw new McpException("Identity texts are at most 245 characters.");
+        if (serverId is < -1 or > 255) throw new McpException("serverId must be -1 or 0-255");
+        if (exceptionStatus is < 0 or > 255) throw new McpException("exceptionStatus must be 0-255");
+        if (vendorName is not null) s.VendorName = vendorName;
+        if (productCode is not null) s.ProductCode = productCode;
+        if (revision is not null) s.Revision = revision;
+        if (vendorUrl is not null) s.VendorUrl = vendorUrl;
+        if (productName is not null) s.ProductName = productName;
+        if (modelName is not null) s.ModelName = modelName;
+        if (userApplicationName is not null) s.UserApplicationName = userApplicationName;
+        if (serverId is { } id) s.ServerId = id < 0 ? null : (byte)id;
+        if (running is { } r) s.RunIndicator = r;
+        if (exceptionStatus is { } es) s.ExceptionStatus = (byte)es;
+        sim.SelectedSlave = s;
+        sim.Status = $"[MCP] identity of unit {unitId} set";
+        return Identity(s);
+    });
+
+    [McpServerTool(Name = "sim_get_counters", ReadOnly = true)]
+    [Description("A simulated slave's identity and its FC08/FC11 counters: bus messages, comm errors (bad CRC), exceptions, " +
+                 "slave messages, no-response count, comm events, and whether it is in listen-only mode (after FC08/04).")]
+    public Task<SimIdentityDto> GetCounters([Description("Unit ID of the simulated slave.")] int unitId) =>
+        Ui(() => Identity(Slave(unitId)));
+
+    private static SimIdentityDto Identity(SimSlaveViewModel s)
+    {
+        var c = s.Store.Counters;
+        var id = s.Store.Identity;
+        return new SimIdentityDto(s.UnitId, id.VendorName, id.ProductCode, id.Revision, id.VendorUrl, id.ProductName, id.ModelName,
+            id.UserApplicationName, id.ServerId ?? s.UnitId, id.RunIndicator, id.ExceptionStatus,
+            new SimCountersDto(c.BusMessages, c.CommErrors, c.Exceptions, c.SlaveMessages, c.NoResponse, c.Events, c.ListenOnly),
+            [.. s.Store.FileRecords.Files().Select(f => (int)f)]);
+    }
+
     private SimSlaveViewModel Slave(int unitId) => sim.FindSlave(unitId)
         ?? throw new McpException($"No simulated slave with unit ID {unitId}. Slaves: {string.Join(", ", sim.Slaves.Select(s => s.UnitId))}");
 
@@ -251,6 +304,13 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
 }
 
 public sealed record SimSlaveDto(int UnitId, int RegisterCount, int ActiveGenerators);
+
+public sealed record SimCountersDto(long BusMessages, long CommErrors, long Exceptions, long SlaveMessages, long NoResponse,
+    long CommEvents, bool ListenOnly);
+
+public sealed record SimIdentityDto(int UnitId, string VendorName, string ProductCode, string Revision, string VendorUrl,
+    string ProductName, string ModelName, string UserApplicationName, int ServerId, bool Running, int ExceptionStatus,
+    SimCountersDto Counters, int[] FilesWritten);
 
 public sealed record SimStatusDto(bool Running, bool Listening, string State, string Status, string Transport, string Endpoint, SimSlaveDto[] Slaves);
 

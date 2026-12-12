@@ -58,6 +58,29 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Description))] public partial int TcpPort { get; set; } = 502;
     [ObservableProperty] public partial int TimeoutMs { get; set; } = 500;
 
+    /// <summary>Minimum gap (ms) after a transaction before the next request, 0-1000: for slow devices and RS-485 turnaround.</summary>
+    [ObservableProperty] public partial int InterFrameDelayMs { get; set; }
+
+    /// <summary>Blocks every device write on this connection (UI, scripts, Send Packet). Can change while connected.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Description))]
+    public partial bool IsReadOnly { get; set; }
+
+    partial void OnIsReadOnlyChanged(bool value) => Service.IsReadOnly = value;
+
+    partial void OnTimeoutMsChanged(int value) => TimingChanged();
+    partial void OnBaudRateChanged(int value) => TimingChanged();
+    partial void OnParityChanged(Parity value) => TimingChanged();
+    partial void OnDataBitsChanged(int value) => TimingChanged();
+    partial void OnStopBitsChanged(StopBits value) => TimingChanged();
+
+    /// <summary>Settings that change how long frames take (or the broadcast rule): the polls re-check theirs.</summary>
+    private void TimingChanged()
+    {
+        foreach (var p in Polls)
+            p.RefreshTiming();
+    }
+
     // ---- state ----
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(DisconnectCommand))]
@@ -73,13 +96,15 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
     public bool IsNetwork => !IsSerial;
 
     /// <summary>The connection described by the current fields.</summary>
-    public ConnectionSettings CurrentSettings => new(ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits, Host.Trim(), TcpPort);
+    public ConnectionSettings CurrentSettings => new(ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits, Host.Trim(), TcpPort,
+        Math.Clamp(InterFrameDelayMs, 0, 1000));
 
-    /// <summary>e.g. "RTU /dev/cu.usbserial 9600 8N1".</summary>
-    public string Description => CurrentSettings.Describe();
+    /// <summary>e.g. "RTU /dev/cu.usbserial 9600 8N1", with " · read-only" when writes are blocked.</summary>
+    public string Description => CurrentSettings.Describe() + (IsReadOnly ? " · read-only" : "");
 
     partial void OnConnectionKindChanged(ConnectionKind value)
     {
+        TimingChanged();
         // ASCII is usually 7 data bits, RTU always 8.
         if (value == ConnectionKind.AsciiSerial && DataBits == 8 && Parity == Parity.None)
             (DataBits, Parity) = (7, Parity.Even);
@@ -121,7 +146,7 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
         Service.Start(settings, Math.Clamp(TimeoutMs, 50, 30_000));
         IsOpen = true;
         Health = Health.Ok;
-        Status = $"Connected · {settings.Describe()}";
+        Status = $"Connected · {Description}";
         PushPolls();
     }
 
@@ -129,7 +154,7 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
     private Task DisconnectAsync() => Service.StopAsync();
 
     public WorkspaceConnection ToModel() => new(Name, ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits,
-        Host, TcpPort, TimeoutMs, [.. Polls.Select(p => p.ToModel())]);
+        Host, TcpPort, TimeoutMs, [.. Polls.Select(p => p.ToModel())], InterFrameDelayMs, IsReadOnly);
 
     /// <summary>Applies saved settings (the connection must be closed) and creates its polls.</summary>
     public void Apply(WorkspaceConnection m)
@@ -143,6 +168,8 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
         Host = m.Host;
         TcpPort = m.TcpPort;
         TimeoutMs = m.TimeoutMs;
+        InterFrameDelayMs = m.InterFrameDelayMs;
+        IsReadOnly = m.ReadOnly;
         if (m.PortName is { } port)
         {
             if (!Ports.Contains(port))

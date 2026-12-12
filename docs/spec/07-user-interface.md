@@ -54,6 +54,8 @@ Also in the header:
 - **Group rows:** show rows under their group headers.
 - **Log to CSV… / Stop logging.**
 - A summary: the request, OK and error counts, the last error.
+- A line under the header with the response time (last, min/avg/max) and, on serial lines, a warning when the timeout
+  is too short.
 
 ### 3.2 Register table
 

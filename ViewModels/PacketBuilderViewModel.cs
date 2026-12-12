@@ -41,13 +41,15 @@ public partial class PacketBuilderViewModel : ViewModelBase
     public FrameProtocol[] Protocols { get; } = Enum.GetValues<FrameProtocol>();
 
     public FunctionOption[] Functions { get; } =
-        new byte[] { 1, 2, 3, 4, 5, 6, 15, 16 }.Select(c => new FunctionOption(c, $"{c:D2} {ModbusFrameDecoder.FunctionName(c)}")).ToArray();
+        new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 11, 15, 16, 17, 20, 21, 22, 23, 24, 43 }
+            .Select(c => new FunctionOption(c, $"{c:D2} {ModbusFrameDecoder.FunctionName(c)}")).ToArray();
 
     [ObservableProperty] public partial FrameProtocol Protocol { get; set; }
     [ObservableProperty] public partial byte SlaveId { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(UsesQuantity), nameof(UsesValues), nameof(ValuesHint))]
+    [NotifyPropertyChangedFor(nameof(UsesQuantity), nameof(UsesValues), nameof(ValuesHint), nameof(UsesAddress), nameof(AddressLabel),
+        nameof(QuantityLabel))]
     public partial FunctionOption SelectedFunction { get; set; }
 
     [ObservableProperty] public partial ushort Address { get; set; }
@@ -74,8 +76,28 @@ public partial class PacketBuilderViewModel : ViewModelBase
     [ObservableProperty] public partial string ResponseDecoded { get; set; } = "";
     [ObservableProperty] public partial bool ResponseProblem { get; set; }
 
-    public bool UsesQuantity => SelectedFunction.Code <= 4;
-    public bool UsesValues => !UsesQuantity;
+    public bool UsesQuantity => SelectedFunction.Code is <= 4 or 20 or 23 or 43;
+    public bool UsesValues => SelectedFunction.Code is 5 or 6 or 8 or 15 or 16 or 20 or 21 or 22 or 23;
+    public bool UsesAddress => SelectedFunction.Code is not (7 or 11 or 17);
+
+    /// <summary>What the Address field means for the selected function.</summary>
+    public string AddressLabel => SelectedFunction.Code switch
+    {
+        8 => "Sub-function",
+        20 or 21 => "First record",
+        23 => "Read address",
+        24 => "FIFO pointer",
+        43 => "Object ID",
+        _ => "Address",
+    };
+
+    public string QuantityLabel => SelectedFunction.Code switch
+    {
+        20 => "Records",
+        23 => "Read count",
+        43 => "Read code (1-4)",
+        _ => "Quantity",
+    };
     public bool IsTcp => Protocol == FrameProtocol.Tcp;
     public bool IsAscii => Protocol == FrameProtocol.Ascii;
 
@@ -85,6 +107,11 @@ public partial class PacketBuilderViewModel : ViewModelBase
         6 => "one value, e.g. 1234 or 0x04D2",
         15 => "bits, e.g. 1 0 1 1",
         16 => "values, e.g. 100, 0x00FF, 65535",
+        8 => "one data word, e.g. 0xA537",
+        20 => "file number, e.g. 4",
+        21 => "file number, then the values: 4 100 200",
+        22 => "AND mask, OR mask: 0x00F2 0x0025",
+        23 => "write address, then the values: 10 100 200",
         _ => "",
     };
 
@@ -99,7 +126,12 @@ public partial class PacketBuilderViewModel : ViewModelBase
     }
 
     partial void OnSlaveIdChanged(byte value) => Rebuild();
-    partial void OnSelectedFunctionChanged(FunctionOption value) => Rebuild();
+    partial void OnSelectedFunctionChanged(FunctionOption value)
+    {
+        if (value.Code == 43 && Quantity is < 1 or > 4)
+            Quantity = 1; // read code: basic identification
+        Rebuild();
+    }
     partial void OnAddressChanged(ushort value) => Rebuild();
     partial void OnQuantityChanged(ushort value) => Rebuild();
     partial void OnValuesTextChanged(string value) => Rebuild();
@@ -129,7 +161,16 @@ public partial class PacketBuilderViewModel : ViewModelBase
             SetPreview("", "FC16 takes at most 123 registers", true);
             return;
         }
-        byte[] pdu = ModbusFrameBuilder.BuildPdu(SelectedFunction.Code, Address, Quantity, values);
+        byte[] pdu;
+        try
+        {
+            pdu = BuildPdu(SelectedFunction.Code, Address, Quantity, values);
+        }
+        catch (ArgumentException ex)
+        {
+            SetPreview("", ex.Message.Split(" (Parameter")[0], true);
+            return;
+        }
         byte[] frame = ModbusFrameBuilder.Frame(Protocol, SlaveId, pdu, TransactionId);
         if (CorruptChecksum)
             frame = ModbusFrameBuilder.CorruptChecksum(Protocol, frame);
@@ -138,6 +179,27 @@ public partial class PacketBuilderViewModel : ViewModelBase
         _rebuilding = false;
         UpdatePreview();
     }
+
+    /// <summary>The request PDU from the fields; throws ArgumentException when they don't fit the function.</summary>
+    private static byte[] BuildPdu(byte fc, ushort address, ushort quantity, List<ushort> v) => fc switch
+    {
+        7 => ModbusFunctions.ReadExceptionStatus(),
+        11 => ModbusFunctions.GetCommEventCounter(),
+        17 => ModbusFunctions.ReportServerId(),
+        8 => ModbusFunctions.Diagnostics(address, v.Count > 0 ? v[0] : (ushort)0),
+        20 when v.Count == 1 => ModbusFunctions.ReadFileRecord(v[0], address, quantity),
+        21 when v.Count >= 2 => ModbusFunctions.WriteFileRecord(v[0], address, v[1..]),
+        22 when v.Count == 2 => ModbusFunctions.MaskWrite(address, v[0], v[1]),
+        23 when v.Count >= 2 => ModbusFunctions.ReadWriteMultiple(address, quantity, v[0], v[1..]),
+        24 => ModbusFunctions.ReadFifoQueue(address),
+        43 when quantity is >= 1 and <= 4 && address <= 255 => ModbusFunctions.ReadDeviceId((byte)quantity, (byte)address),
+        20 => throw new ArgumentException("FC20 needs the file number in Values"),
+        21 => throw new ArgumentException("FC21 needs the file number and at least one value"),
+        22 => throw new ArgumentException("FC22 needs two values: AND mask, OR mask"),
+        23 => throw new ArgumentException("FC23 needs the write address and at least one value"),
+        43 => throw new ArgumentException("FC43/14 needs a read code 1-4 and an object ID 0-255"),
+        _ => ModbusFrameBuilder.BuildPdu(fc, address, quantity, v),
+    };
 
     /// <summary>Recomputes CRC / LRC / MBAP length over the bytes as edited.</summary>
     [RelayCommand]

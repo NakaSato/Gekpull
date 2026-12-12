@@ -83,12 +83,15 @@ connection and slave.
 | Diagnostics | FC08, any sub-function from [01 §3.1](01-standards-and-conformance.md#31-fc08-diagnostics-sub-functions), data word in hex | read; **device write** for 01/03/04/0A/14 |
 | Mask Write Register | FC22: address, AND mask, OR mask, with a preview of which bits are kept, set and cleared | **device write** |
 | Read/Write Multiple Registers | FC23: write address + values, read address + count | **device write** |
+| Read Exception Status | FC07: the status byte and which bits are on | read |
+| Read FIFO Queue | FC24: pointer address; the queued values | read |
+| File Records | FC20 read (file, first record, count) / FC21 write (file, first record, values) | read / **device write** |
 
 - Device writes use their own **Write to device** buttons.
 - State-changing FC08 sub-functions also need the confirm box ticked. The box resets after each send and when the
   sub-function changes.
 - 08/04 (Force Listen Only) expects no response. Silence means success.
-- On Modbus TCP/UDP connections, a note warns that FC08/11/17 are serial-line functions. Direct TCP devices
+- On Modbus TCP/UDP connections, a note warns that FC07/08/11/17 are serial-line functions. Direct TCP devices
   usually answer exception 01; gateways pass them on.
 - A history of the last 100 results is shown at the bottom.
 
@@ -116,7 +119,8 @@ Probes a range of slave IDs with a one-value read.
 
 - Outcome per ID: **Response** or **Exception** (both mean a device is there), **Garbled** (bad frame), **Timeout**.
 - Polls are paused while scanning, and resume afterwards.
-- Planned (phase 3b): scan by FC43/14 or FC17 too, and show each device's identity next to its ID.
+- **Identify devices found** (on by default): each device that answers is asked for FC43/14 basic identification,
+  or else FC17. The answer is shown in an Identity column and returned by MCP `scan_bus`.
 
 ## 6. Error handling
 
@@ -128,12 +132,23 @@ Probes a range of slave IDs with a one-value read.
 | TCP connection lost | the next request reconnects |
 | Serial port lost (unplugged) | each request fails with the I/O error until the port comes back or the user disconnects |
 
-## 7. Timing (planned, phase 3b)
+## 7. Timing, read-only mode and broadcast
 
-Specified in [14 §8](14-serial-monitoring.md#8-master-timing-checks-related-for-polling):
-- MT-1: warn when the response timeout is shorter than the wire time of the longest expected response;
-- MT-2: inter-frame delay per serial connection;
-- MT-5: response-time statistics per poll.
+- **Frame gap** (Connection dialog, 0–1000 ms, default 0): after each transaction (poll, write, probe, device function,
+  Send Packet), the loop waits at least this long before the next request. For slow devices and RS-485 turnaround
+  (MT-2).
+- **Timeout warning:** on serial connections, a poll whose response takes longer on the wire than the timeout allows
+  shows a warning in its header with the minimum to use: `2 × wire time + 20 ms` (MT-1).
+- **Response times:** each poll header shows the last response time, with min/avg/max since connecting (MT-5).
+- **Read-only** (Connection dialog, can be changed while connected): blocks every write path on the connection,
+  before anything is queued:
+  - the Write dialog;
+  - Device Functions writes;
+  - scripts;
+  - Send Packet.
+
+  Reads and polls go on. The connection's description shows "· read-only". The setting is saved in the workspace.
+- **Broadcast:** see [01 §6](01-standards-and-conformance.md#6-broadcast).
 
 ## 8. CSV logging
 
@@ -146,4 +161,6 @@ A tool window to send any frame:
   and the decoded preview is shown.
 - **Manual mode:** edit every byte and send it as typed, including a wrong checksum (error injection).
 - The response is shown raw and decoded. Tx and Rx also appear in Traffic.
-- Planned: field builders for FC08/11/17/22/23/43 (today they are sent in manual mode or from Device Functions).
+- Field builders cover FC01–08, 11, 15–17, 20–24 and 43/14. The Address, Quantity and Values fields are relabelled
+  for each function (for example, Sub-function for FC08; Read address, Read count and "write address, then values"
+  for FC23).

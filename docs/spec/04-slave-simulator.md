@@ -45,7 +45,9 @@ It serves the codes marked ✔ in the S column of [01 §3](01-standards-and-conf
 | Unit ID | 1–247, unique |
 | Register count | 1–10000 per table (addresses 0 to count-1); coils and discrete inputs have the same count |
 | Tables | holding (4x), input (3x), coils (0x), discrete inputs (1x) |
-| Identity | FC43/14 objects 0–6, FC17 server ID (empty = unit ID) and run indicator; edited under **Identity…** |
+| Identity | FC43/14 objects 0–6, FC17 server ID (empty = unit ID) and run indicator, FC07 exception status byte; edited under **Identity…** or MCP `sim_set_identity` |
+| File records | FC20/21: files 1–65535 × records 0–9999, all 0 until written; storage is allocated per file on its first write. Not saved in the workspace. |
+| FIFO queues | FC24 reads holding registers: the count at the pointer, the values after it |
 | Counters | bus messages, comm errors, exceptions, slave messages, no response, events; listen-only flag |
 
 ### 3.1 Register rows
@@ -95,7 +97,9 @@ The workspace saves:
 - each slave's register count;
 - registers that aren't all defaults (raw word, name, format, byte order, generator, string length);
 - the addresses of coils and discrete inputs that are on;
-- the identity, when it differs from the default.
+- the identity, when it differs from the default (including the FC07 status byte).
+
+File records are not saved.
 
 The counters are not saved.
 

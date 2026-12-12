@@ -136,7 +136,7 @@
                     ToolTip.Tip="What this slave reports for FC43/14 Read Device Identification and FC17 Report Server ID">
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight">
-                  <Grid ColumnDefinitions="150,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
+                  <Grid ColumnDefinitions="150,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
                     <TextBlock Text="VendorName (0)" VerticalAlignment="Center" />
                     <TextBox Grid.Column="1" Text="{Binding VendorName}" />
                     <TextBlock Grid.Row="1" Text="ProductCode (1)" VerticalAlignment="Center" />
@@ -155,6 +155,9 @@
                     <NumericUpDown Grid.Row="7" Grid.Column="1" Value="{Binding ServerId}" Minimum="0" Maximum="255" FormatString="0"
                                    PlaceholderText="unit ID" />
                     <CheckBox Grid.Row="8" Grid.Column="1" Content="Run indicator ON" IsChecked="{Binding RunIndicator}" />
+                    <TextBlock Grid.Row="9" Text="Exception status (FC07)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="9" Grid.Column="1" Value="{Binding ExceptionStatus}" Minimum="0" Maximum="255" FormatString="0"
+                                   ToolTip.Tip="Eight device-specific bits, 0-255" />
                   </Grid>
                 </Flyout>
               </Button.Flyout>

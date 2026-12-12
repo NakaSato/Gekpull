@@ -50,6 +50,9 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         modbus.readWrite(slave, readAddr, readCount, writeAddr, [words]) FC23 → [words read]
         modbus.deviceInfo(slave, { code: 2 })   → { VendorName, ProductCode, … }   FC43/14
         modbus.serverId(slave) → [bytes] (FC17) · modbus.eventCounter(slave) → count (FC11)
+        modbus.exceptionStatus(slave) → byte (FC07) · modbus.readFifo(slave, pointer) → [words] (FC24)
+        modbus.readFile(slave, file, record, length) → [words] (FC20) · modbus.writeFile(slave, file, record, [words]) FC21
+        modbus.diagnostics(slave, sub, data = 0) → word (FC08; restart/listen-only/clear are writes)
         value('Poll 1', address) / raw('Poll 1', address)                a poll's last value (null before the first read)
         sim.get(unit, address, count = 1, 'holding' | 'input')         → [words]
         sim.set(unit, address, value)                                    in the simulator row's format

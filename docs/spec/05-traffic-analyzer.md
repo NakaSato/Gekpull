@@ -51,6 +51,10 @@ counted as errors.
 | 22 | address, AND mask, OR mask | echo |
 | 23 | read address/quantity, write address/quantity, values (counts checked) | registers, from the read address |
 | 43/14 | read code, first object | object names and values, "more follows" and the next object |
+| 07 | — | status byte, in hex and bits |
+| 20 | each sub-request: file, record, length | the records of each sub-response |
+| 21 | each sub-request with its values | echo |
+| 24 | FIFO pointer | count and queued values |
 | exception | — | exception code and name |
 | other | function name if known, byte count | byte count |
 
@@ -68,4 +72,3 @@ as unexpected.
 | Direction, slave, function and "problems only" filters that hide lines, as well as highlight ([14 §5](14-serial-monitoring.md#5-filters-and-search)) | 5 |
 | Save, export (CSV/TXT/HTML/PCAP) and reopen the log; compare two logs ([14 §6](14-serial-monitoring.md#6-sessions-logging-and-export)) | 5 |
 | Response time per transaction, with min/avg/max per slave | 5 |
-| Decoding for FC07, FC20/21, FC24 | 3b |

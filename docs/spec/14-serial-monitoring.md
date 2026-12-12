@@ -111,8 +111,8 @@ These apply to Gekpull's own master connections and use the same calculations.
 
 | # | Requirement | Status |
 |---|-------------|--------|
-| MT-1 | **Minimum wire time** for the longest expected response is `bytes × bits per character × 1000 / baud` ms (11 bits per character for 8E1/8N2/7E2 etc., 10 for 8N1). The connection dialog shall warn when the response timeout is less than twice that plus 20 ms. Example: a 255-byte FC03 response at 9600 8N1 takes 266 ms on the wire. | Planned (phase 3b) |
-| MT-2 | **Inter-frame delay** per serial connection (0–1000 ms, default 0): a minimum gap after a response or timeout before the next request, for slow devices and RS-485 turnaround. | Planned (phase 3b) |
+| MT-1 | **Minimum wire time** for the longest expected response is `bytes × bits per character × 1000 / baud` ms (11 bits per character for 8E1/8N2/7E2 etc., 10 for 8N1). The poll header warns when the response timeout is less than twice that plus 20 ms. Example: a 255-byte FC03 response at 9600 8N1 takes 266 ms on the wire. | Implemented (serial connections, per poll) |
+| MT-2 | **Inter-frame delay** per connection (0–1000 ms, default 0): a minimum gap after a response or timeout before the next request, for slow devices and RS-485 turnaround. | Implemented ("Frame gap") |
 | MT-3 | The silence used to end frames of unknown length shall be at least the RTU 3.5-character time, and should follow the adapter latency when known. | Partly implemented (fixed 50 ms on serial) |
 | MT-4 | **RS-485 direction control** (RTS high while sending) as an option for adapters without automatic direction control. | Planned (phase 4) |
-| MT-5 | Poll statistics: response time min/avg/max per poll, shown in the poll header. | Planned (phase 3b) |
+| MT-5 | Poll statistics: response time min/avg/max per poll, shown in the poll header. | Implemented |

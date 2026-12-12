@@ -44,6 +44,12 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
           deviceInfo(slave, opts = {}) { return JSON.parse(__pdu(opts.connection ?? null, slave, 43, [opts.code ?? 2], false)); },
           serverId(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 17, [], false); },
           eventCounter(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 11, [], false)[1]; },
+          exceptionStatus(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 7, [], false); },
+          readFifo(slave, pointer, opts = {}) { return __pdu(opts.connection ?? null, slave, 24, [pointer], false); },
+          readFile(slave, file, record, length, opts = {}) { return __pdu(opts.connection ?? null, slave, 20, [file, record, length], false); },
+          writeFile(slave, file, record, values, opts = {}) {
+            __pdu(opts.connection ?? null, slave, 21, [file, record, ...(Array.isArray(values) ? values : [values])], true); },
+          diagnostics(slave, sub, data = 0, opts = {}) { return __pdu(opts.connection ?? null, slave, 8, [sub, data], false); },
         };
         const sim = {
           get(unit, address, count = 1, table = 'holding') { return __simGet(unit, address, count, table); },
@@ -96,21 +102,42 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         // FC11/17/22/23/43 through the connection loop. FC22 and FC23 write, so they need Allow device writes.
         engine.SetValue("__pdu", new Func<string?, double, double, JsValue, bool, JsValue>((conn, slave, fc, args, writes) =>
         {
+            var a = Words(args);
+            if ((int)fc == 8 && a.Length >= 1)
+                writes = ModbusFunctions.ChangesDevice(a[0]); // restart, listen-only, clear counters... are writes
             if (writes && !allowWrites)
                 throw new ScriptError("Device writes are off. Tick 'Allow device writes' to let scripts write.");
             var c = Connection(conn);
-            var a = Words(args);
-            byte[] pdu = (int)fc switch
+            bool silent = false;
+            byte[] pdu;
+            try
             {
-                22 when a.Length == 3 => ModbusFunctions.MaskWrite(a[0], a[1], a[2]),
-                22 => throw new ScriptError("maskWrite(slave, address, andMask, orMask)"),
-                23 when a.Length >= 4 => ModbusFunctions.ReadWriteMultiple(a[0], a[1], a[2], a[3..]),
-                23 => throw new ScriptError("readWrite needs at least one value to write"),
-                43 => ModbusFunctions.ReadDeviceId((byte)Math.Clamp((int)a[0], 1, 3)),
-                17 => ModbusFunctions.ReportServerId(),
-                _ => ModbusFunctions.GetCommEventCounter(),
-            };
-            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes), ct);
+                pdu = (int)fc switch
+                {
+                    7 => ModbusFunctions.ReadExceptionStatus(),
+                    24 when a.Length == 1 => ModbusFunctions.ReadFifoQueue(a[0]),
+                    20 when a.Length == 3 => ModbusFunctions.ReadFileRecord(a[0], a[1], a[2]),
+                    21 when a.Length >= 3 => ModbusFunctions.WriteFileRecord(a[0], a[1], a[2..]),
+                    8 when a.Length is 1 or 2 => ModbusFunctions.Diagnostics(a[0], a.Length > 1 ? a[1] : (ushort)0),
+                    24 or 20 or 21 or 8 => throw new ScriptError($"wrong arguments for FC{(int)fc:D2}"),
+                    22 when a.Length == 3 => ModbusFunctions.MaskWrite(a[0], a[1], a[2]),
+                    22 => throw new ScriptError("maskWrite(slave, address, andMask, orMask)"),
+                    23 when a.Length >= 4 => ModbusFunctions.ReadWriteMultiple(a[0], a[1], a[2], a[3..]),
+                    23 => throw new ScriptError("readWrite needs at least one value to write"),
+                    43 => ModbusFunctions.ReadDeviceId((byte)Math.Clamp((int)a[0], 1, 3)),
+                    17 => ModbusFunctions.ReportServerId(),
+                    _ => ModbusFunctions.GetCommEventCounter(),
+                };
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new ScriptError(ex.Message.Split(" (Parameter")[0]);
+            }
+            if ((int)fc == 8)
+                silent = ModbusFunctions.ExpectsNoResponse(a[0]);
+            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes, silent), ct);
+            if (silent && r.Ok)
+                return JsValue.Undefined;
             if (r.Response is not { } reply)
                 throw new ScriptError($"FC{(int)fc:D2} failed: {r.Error}");
             try
@@ -120,6 +147,17 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
                     case 22:
                         ModbusFunctions.ParseMaskWrite(reply, pdu);
                         return JsValue.Undefined;
+                    case 21:
+                        ModbusFunctions.ParseWriteFileRecord(reply, pdu);
+                        return JsValue.Undefined;
+                    case 7:
+                        return (int)ModbusFunctions.ParseExceptionStatus(reply);
+                    case 24:
+                        return Arr(ModbusFunctions.ParseReadFifoQueue(reply));
+                    case 20:
+                        return Arr(ModbusFunctions.ParseReadFileRecord(reply, a[2]));
+                    case 8:
+                        return (int)ModbusFunctions.ParseDiagnostics(reply, a[0]);
                     case 23:
                         return Arr(ModbusFunctions.ParseReadWriteMultiple(reply, a[1]));
                     case 43:

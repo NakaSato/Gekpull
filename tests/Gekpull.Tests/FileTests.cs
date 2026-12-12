@@ -21,7 +21,7 @@ public class FileTests : IDisposable
                 new WorkspacePoll("Meter", 3, PollFunction.InputRegisters, 100, 20, 250, true,
                     [new WorkspaceRegister(100, "Voltage", "V", DataFormat.Float32, ByteOrder.CDAB, 0.1, 2, 1, 200, 250,
                         "Phase 1", "#E5484D", "#5516A34A", "Energy")], GroupRows: true),
-            ]),
+            ], InterFrameDelayMs: 40, ReadOnly: true),
         ], Scripts: [new WorkspaceScript("s", "log(1)")], AddressMode: AddressMode.Plc);
         var path = Path.Combine(_dir, "a" + Workspace.Extension);
         await ws.SaveAsync(path);
@@ -30,6 +30,8 @@ public class FileTests : IDisposable
         Assert.Equal(ws.Connections[0].Polls[0].Registers[0], back.Connections[0].Polls[0].Registers[0]);
         Assert.Equal("Bench", back.Connections[0].Name);
         Assert.True(back.Connections[0].Polls[0].GroupRows);
+        Assert.Equal(40, back.Connections[0].InterFrameDelayMs);
+        Assert.True(back.Connections[0].ReadOnly);
         Assert.Equal(AddressMode.Plc, back.AddressMode);
         Assert.Equal("log(1)", back.Scripts![0].Code);
         Assert.Contains("\"Float32\"", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)); // enums as text
@@ -49,6 +51,8 @@ public class FileTests : IDisposable
         Assert.Equal(AddressMode.Protocol, ws.AddressMode);
         Assert.False(ws.Connections[0].Polls[0].GroupRows);
         Assert.Null(ws.Connections[0].Polls[0].Registers[0].Group);
+        Assert.Equal(0, ws.Connections[0].InterFrameDelayMs);
+        Assert.False(ws.Connections[0].ReadOnly);
     }
 
     [Fact]

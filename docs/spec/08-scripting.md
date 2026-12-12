@@ -36,6 +36,11 @@ The Scripts document (Ctrl+6) runs JavaScript to automate tests, read and comput
 | `modbus.deviceInfo(slave, { code: 2 })` | `{ VendorName, ProductCode, … }` | FC43/14, first page |
 | `modbus.serverId(slave)` | `[bytes]` | FC17 |
 | `modbus.eventCounter(slave)` | number | FC11 |
+| `modbus.exceptionStatus(slave)` | number | FC07 |
+| `modbus.readFifo(slave, pointer)` | `[words]` | FC24 |
+| `modbus.readFile(slave, file, record, length)` | `[words]` | FC20 |
+| `modbus.writeFile(slave, file, record, [words])` | — | FC21 · **write** |
+| `modbus.diagnostics(slave, sub, data = 0)` | number | FC08; sub-functions 01/03/04/0A/14 are **writes** |
 | `value(poll, address)` / `raw(poll, address)` | number or null | a poll's last engineering / raw value |
 | `sim.get(unit, address, count = 1, 'holding' \| 'input')` | `[words]` | simulator store |
 | `sim.set(unit, address, value, table)` | — | in the row's format |
@@ -48,6 +53,7 @@ Without `{ connection: 'name' }`, Modbus calls use the active poll's connection,
 ## 4. Device-write guard
 
 - Every call marked **write** throws `Device writes are off` unless **Allow device writes** is ticked.
+- A connection set to read-only refuses writes even when the box is ticked.
 - The box is **never saved**: it starts unticked every session and after loading a workspace.
 - Simulator calls (`sim.*`) change only the simulator's memory and need no permission.
 - There is deliberately **no MCP tool that runs scripts**, because it would give an AI client a way to write to devices.
@@ -59,4 +65,3 @@ Without `{ connection: 'name' }`, Modbus calls use the active poll's connection,
 | **Script-driven simulator values**: a register's generator can be a JS function `(t, unit, address) => value`, evaluated each tick in a sandboxed engine with no `modbus.*` access | 4 |
 | Run a script on a timer, or when a poll updates (`on('poll', name, fn)`) | 4 |
 | Write a CSV file from a script, limited to a folder the user picks | 4 |
-| `modbus.diagnostics(slave, sub, data)` for FC08 (state-changing subs are writes) | 3b |

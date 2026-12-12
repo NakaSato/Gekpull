@@ -39,18 +39,18 @@ the request and the response.
 | 04 | Read Input Registers | ✔ poll | ✔ | ✔ | quantity 1–125 |
 | 05 | Write Single Coil | ✔ write | ✔ | ✔ | value 0xFF00 or 0x0000; anything else → exception 03 |
 | 06 | Write Single Register | ✔ write | ✔ | ✔ | |
-| 07 | Read Exception Status | Send Packet | ✘ (exception 01) | raw | Planned (phase 3b) |
+| 07 | Read Exception Status | ✔ Device Functions | ✔ | ✔ | serial-line function; the simulator's byte is set under **Identity…** |
 | 08 | Diagnostics | ✔ Device Functions | ✔ | ✔ | Sub-functions in §3.1 |
 | 11 | Get Comm Event Counter | ✔ Device Functions | ✔ | ✔ | serial-line function |
 | 12 | Get Comm Event Log | Send Packet | ✘ | raw | Not planned (rarely implemented) |
 | 15 | Write Multiple Coils | ✔ write | ✔ | ✔ | quantity 1–1968; byte count checked |
 | 16 | Write Multiple Registers | ✔ write | ✔ | ✔ | quantity 1–123 |
 | 17 | Report Server ID | ✔ Device Functions | ✔ | ✔ | serial-line function |
-| 20 | Read File Record | Send Packet | ✘ | raw | Planned (phase 3b) |
-| 21 | Write File Record | Send Packet | ✘ | raw | Planned (phase 3b) |
+| 20 | Read File Record | ✔ Device Functions | ✔ | ✔ | reference type 6; files 1–65535, records 0–9999; the master sends one sub-request of up to 124 records, the simulator serves several |
+| 21 | Write File Record | ✔ Device Functions | ✔ | ✔ | up to 122 records per request; the simulator checks every sub-request before writing any |
 | 22 | Mask Write Register | ✔ Device Functions | ✔ | ✔ | result = (current AND and) OR (or AND NOT and) |
 | 23 | Read/Write Multiple Registers | ✔ Device Functions | ✔ | ✔ | read 1–125, write 1–121; the write happens before the read |
-| 24 | Read FIFO Queue | Send Packet | ✘ | raw | Planned (phase 3b) |
+| 24 | Read FIFO Queue | ✔ Device Functions | ✔ | ✔ | the register at the pointer holds the count (0–31), the queued values follow; more than 31 → exception 03 |
 | 43/13 | CANopen General Reference | Send Packet | ✘ | raw | Not planned |
 | 43/14 | Read Device Identification | ✔ Device Functions | ✔ | ✔ | codes 1–4, see §3.2 |
 | any other | user-defined (65–72, 100–110) or reserved | Send Packet | exception 01 | raw | |
@@ -128,8 +128,10 @@ simulator answer 04/06/0A/0B, or delay its responses) is planned (phase 4).
 ## 6. Broadcast
 
 - **Simulator:** unit 0 is a broadcast. Every simulated slave runs the request, and none answers.
-- **Master (today):** slave IDs 0–255 can be entered. A request to slave 0 waits for a response like any other and
-  ends in a timeout, which is the expected outcome for a broadcast.
-- **Master (planned, phase 3b):** writes to slave 0 shall be sent without waiting for a response. The master shall
-  then wait a configurable turnaround delay (default 100 ms on serial) before the next request. Reads to slave 0
-  shall be refused before sending.
+- **Master, serial framing** (RTU, ASCII, RTU over TCP/UDP):
+  - Writes to slave 0 (FC05/06/15/16, FC21/22/23, FC08 sub-functions that change the device) are sent without waiting
+    for a response.
+  - The master then waits the turnaround: 100 ms, or the connection's frame gap if that is longer.
+  - If any device answers during the turnaround, that is reported as an error, because some device misread the broadcast.
+  - Reads to slave 0 are refused before sending. A poll with slave 0 isn't sent, and its status says why.
+- **Master, Modbus TCP/UDP:** unit 0 is an ordinary address that many devices answer, so it is treated like any other.

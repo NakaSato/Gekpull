@@ -119,4 +119,41 @@ public class ToolTests
         Assert.Equal("0x83", c.Sum8Text); // 0x41 + 0x42
         Assert.Null(c.FrameCheck);
     }
+
+    [Fact]
+    public void Serial_timing_of_a_full_read()
+    {
+        // 125 registers: 255 bytes; at 9600 8N1 that is 255 × 10 / 9600 s = 265.6 ms
+        int bytes = SerialTiming.ReadResponseBytes(PollFunction.HoldingRegisters, 125);
+        Assert.Equal(255, bytes);
+        double wire = SerialTiming.WireMs(bytes, SerialTiming.BitsPerChar(8, System.IO.Ports.Parity.None, System.IO.Ports.StopBits.One), 9600);
+        Assert.Equal(265.6, wire, 1);
+        Assert.Equal(11, SerialTiming.BitsPerChar(8, System.IO.Ports.Parity.Even, System.IO.Ports.StopBits.One));
+        Assert.Equal(552, SerialTiming.MinTimeoutMs(wire));
+        Assert.Equal(6, SerialTiming.ReadResponseBytes(PollFunction.Coils, 8));
+        Assert.Equal(511, SerialTiming.AsciiChars(255));
+    }
+
+    [Fact]
+    public void Send_packet_builds_the_newer_function_codes()
+    {
+        var conn = new Gekpull.ViewModels.ConnectionViewModel("C") { ConnectionKind = ConnectionKind.RtuSerial };
+        var pb = new Gekpull.ViewModels.PacketBuilderViewModel(conn);
+        pb.Protocol = FrameProtocol.Rtu;
+        pb.SlaveId = 1;
+        pb.SelectedFunction = pb.Functions.First(f => f.Code == 22);
+        pb.Address = 4;
+        pb.ValuesText = "0x00F2 0x0025";
+        Assert.StartsWith("01 16 00 04 00 F2 00 25", pb.HexText);
+        Assert.False(pb.PreviewProblem, pb.PreviewDecoded);
+
+        pb.SelectedFunction = pb.Functions.First(f => f.Code == 43);
+        Assert.Equal(1, pb.Quantity); // read code defaults to basic
+        Assert.StartsWith("01 2B 0E 01", pb.HexText);
+
+        pb.SelectedFunction = pb.Functions.First(f => f.Code == 20);
+        pb.ValuesText = "";
+        Assert.True(pb.PreviewProblem);
+        Assert.Contains("value", pb.PreviewDecoded);
+    }
 }

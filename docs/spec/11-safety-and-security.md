@@ -7,14 +7,14 @@ with the request in front of them, writes to a device.**
 
 | # | Rule | Status |
 |---|------|--------|
-| W-1 | A device write is: FC05, FC06, FC15, FC16, FC22, FC23; FC08 sub-functions 0x01, 0x03, 0x04, 0x0A, 0x14; any raw frame sent with Send Packet; and (planned) replaying a capture to a device. | Implemented (replay planned) |
+| W-1 | A device write is: FC05, FC06, FC15, FC16, FC21, FC22, FC23; FC08 sub-functions 0x01, 0x03, 0x04, 0x0A, 0x14; any raw frame sent with Send Packet; and (planned) replaying a capture to a device. | Implemented (replay planned) |
 | W-2 | Writes from the UI show the target (connection, slave), the exact request and the expected result before sending, and run only on an explicit **Write to device** button. | Implemented |
 | W-3 | FC08 sub-functions that change the device also need a confirmation box. The box resets after each send. | Implemented |
 | W-4 | Scripts write only while **Allow device writes** is ticked. It is never saved, and starts unticked each session. | Implemented |
 | W-5 | **No MCP tool writes to a device**, or runs a script, or sends a raw frame. | Implemented, permanent |
 | W-6 | Input registers and discrete inputs can't be written from the UI (the Write dialog refuses). | Implemented |
 | W-7 | Loading a workspace never connects and never writes. Connections start disconnected; the simulator may restart, but it only serves. | Implemented |
-| W-8 | Planned: an optional per-connection **read-only mode** that blocks every write path (UI, scripts, Send Packet) for that connection, for commissioning on live plants. | Planned (phase 3b) |
+| W-8 | A per-connection **read-only mode** blocks every write path for that connection (Write dialog, Device Functions, scripts, Send Packet) before anything is queued. For commissioning on live plants. Saved in the workspace; can be switched on while connected. | Implemented |
 | W-9 | Planned: a write audit log (time, connection, slave, request, result) appended to a local file when enabled. | Planned (phase 4) |
 | W-10 | Monitor ports are receive-only: Gekpull never transmits on a port opened for monitoring ([14](14-serial-monitoring.md) MON-2). | Planned (phase 5) |
 

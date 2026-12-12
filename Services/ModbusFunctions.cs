@@ -133,6 +133,92 @@ public static class ModbusFunctions
         return regs;
     }
 
+    // ---------- FC07 / FC24 ----------
+
+    public static byte[] ReadExceptionStatus() => [7];
+
+    /// <summary>The eight exception status outputs (device-specific meaning), bit 0 first.</summary>
+    public static byte ParseExceptionStatus(byte[] pdu)
+    {
+        Expect(pdu, 7, 2);
+        return pdu[1];
+    }
+
+    public static byte[] ReadFifoQueue(ushort pointerAddress) => [24, Hi(pointerAddress), Lo(pointerAddress)];
+
+    /// <summary>The queued values (0-31 of them), oldest first.</summary>
+    public static ushort[] ParseReadFifoQueue(byte[] pdu)
+    {
+        if (pdu.Length < 5 || pdu[0] != 24)
+            throw new FormatException("Expected an FC24 response.");
+        int bc = U16(pdu, 1), count = U16(pdu, 3);
+        if (bc != 2 + 2 * count || pdu.Length != 3 + bc)
+            throw new FormatException($"FC24 byte count {bc} doesn't match FIFO count {count}.");
+        if (count > 31)
+            throw new FormatException($"FC24 FIFO count {count} is over the limit of 31.");
+        var values = new ushort[count];
+        for (int i = 0; i < count; i++)
+            values[i] = U16(pdu, 5 + 2 * i);
+        return values;
+    }
+
+    // ---------- FC20 / FC21 ----------
+
+    /// <summary>Highest record number in a file (records are 0-9999).</summary>
+    public const int MaxFileRecord = 9999;
+
+    /// <summary>FC20 for one group of records: file 1-65535, records <paramref name="record"/> on.</summary>
+    public static byte[] ReadFileRecord(ushort file, ushort record, ushort length)
+    {
+        CheckFile(file, record, length);
+        if (length > 124)
+            throw new ArgumentOutOfRangeException(nameof(length), "Read at most 124 records at a time.");
+        return [20, 7, 6, Hi(file), Lo(file), Hi(record), Lo(record), Hi(length), Lo(length)];
+    }
+
+    /// <summary>The records of an FC20 response with one sub-request.</summary>
+    public static ushort[] ParseReadFileRecord(byte[] pdu, ushort length)
+    {
+        if (pdu.Length < 4 || pdu[0] != 20 || pdu[1] != pdu.Length - 2)
+            throw new FormatException("FC20 response: data length doesn't match.");
+        if (pdu[2] != 1 + 2 * length || pdu[3] != 6 || pdu.Length != 4 + 2 * length)
+            throw new FormatException($"FC20 response doesn't hold {length} records of reference type 6.");
+        var regs = new ushort[length];
+        for (int i = 0; i < length; i++)
+            regs[i] = U16(pdu, 4 + 2 * i);
+        return regs;
+    }
+
+    /// <summary>FC21 writing <paramref name="values"/> to one file from <paramref name="record"/> on.</summary>
+    public static byte[] WriteFileRecord(ushort file, ushort record, IReadOnlyList<ushort> values)
+    {
+        CheckFile(file, record, values.Count);
+        if (values.Count > 122)
+            throw new ArgumentOutOfRangeException(nameof(values), "Write at most 122 records at a time.");
+        var pdu = new List<byte> { 21, (byte)(7 + 2 * values.Count), 6, Hi(file), Lo(file), Hi(record), Lo(record),
+            Hi((ushort)values.Count), Lo((ushort)values.Count) };
+        foreach (var v in values)
+        {
+            pdu.Add(Hi(v));
+            pdu.Add(Lo(v));
+        }
+        return [.. pdu];
+    }
+
+    public static void ParseWriteFileRecord(byte[] pdu, byte[] request)
+    {
+        if (!pdu.AsSpan().SequenceEqual(request))
+            throw new FormatException("FC21 response is not an echo of the request.");
+    }
+
+    private static void CheckFile(ushort file, ushort record, int length)
+    {
+        if (file == 0)
+            throw new ArgumentOutOfRangeException(nameof(file), "Files are numbered 1-65535.");
+        if (length < 1 || record + length - 1 > MaxFileRecord)
+            throw new ArgumentOutOfRangeException(nameof(record), $"Records are 0-{MaxFileRecord}.");
+    }
+
     // ---------- FC43/14 ----------
 
     /// <summary>Read device ID codes: 1 basic, 2 regular, 3 extended (streams), 4 one object.</summary>

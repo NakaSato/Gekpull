@@ -45,6 +45,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     /// <summary>FC17 server ID; empty = the unit ID.</summary>
     [ObservableProperty] public partial byte? ServerId { get; set; }
     [ObservableProperty] public partial bool RunIndicator { get; set; } = true;
+    /// <summary>FC07 exception status byte (eight device-specific bits).</summary>
+    [ObservableProperty] public partial byte ExceptionStatus { get; set; }
 
     partial void OnVendorNameChanged(string value) => PushIdentity();
     partial void OnProductCodeChanged(string value) => PushIdentity();
@@ -55,10 +57,11 @@ public partial class SimSlaveViewModel : ViewModelBase
     partial void OnUserApplicationNameChanged(string value) => PushIdentity();
     partial void OnServerIdChanged(byte? value) => PushIdentity();
     partial void OnRunIndicatorChanged(bool value) => PushIdentity();
+    partial void OnExceptionStatusChanged(byte value) => PushIdentity();
 
     /// <summary>The identity as the store serves it (the store is read by the network threads).</summary>
     private SlaveIdentity CurrentIdentity => new(VendorName ?? "", ProductCode ?? "", Revision ?? "", VendorUrl ?? "",
-        ProductName ?? "", ModelName ?? "", UserApplicationName ?? "", ServerId, RunIndicator);
+        ProductName ?? "", ModelName ?? "", UserApplicationName ?? "", ServerId, RunIndicator, ExceptionStatus);
 
     private void PushIdentity()
     {
@@ -77,6 +80,7 @@ public partial class SimSlaveViewModel : ViewModelBase
         UserApplicationName = id.UserApplicationName;
         ServerId = id.ServerId;
         RunIndicator = id.RunIndicator;
+        ExceptionStatus = id.ExceptionStatus;
     }
 
     public ObservableCollection<SimRegisterViewModel> HoldingRows { get; } = [];

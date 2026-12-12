@@ -42,8 +42,15 @@ public sealed record ConnectionSettings(
     int DataBits = 8,
     StopBits StopBits = StopBits.One,
     string? Host = null,
-    int TcpPort = 502)
+    int TcpPort = 502,
+    int InterFrameDelayMs = 0)
 {
+    /// <summary>
+    /// Slave 0 is a broadcast on serial lines (RTU/ASCII, also tunnelled over TCP/UDP): nobody answers.
+    /// Over Modbus TCP/UDP unit 0 is an ordinary address that many devices answer.
+    /// </summary>
+    public bool IsBroadcast(byte slave) => slave == 0 && Framing != FrameProtocol.Tcp;
+
     public static ConnectionSettings Serial(string portName, int baudRate, Parity parity = Parity.None, int dataBits = 8,
         StopBits stopBits = StopBits.One, bool ascii = false) =>
         new(ascii ? ConnectionKind.AsciiSerial : ConnectionKind.RtuSerial, portName, baudRate, parity, dataBits, stopBits);

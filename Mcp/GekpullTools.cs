@@ -332,7 +332,7 @@ public sealed class GekpullTools(MainViewModel main)
         {
             throw new McpException(ex.Message);
         }
-        return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds))]);
+        return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds, r.Identity))]);
     });
 
     [McpServerTool(Name = "read_device_info", ReadOnly = true, Idempotent = true)]
@@ -495,6 +495,6 @@ public sealed record ScanDto(string Summary, ProbeDto[] Answered);
 
 public sealed record DeviceInfoDto(System.Collections.Generic.Dictionary<string, string> Identification, string? IdentificationStatus, string? ServerId, string? EventCounter);
 
-public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms);
+public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms, string? Identity = null);
 
 public sealed record TrafficDto(string Time, string Kind, string Text, string? Note, bool Problem);

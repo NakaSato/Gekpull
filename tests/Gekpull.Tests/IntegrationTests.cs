@@ -158,6 +158,7 @@ public sealed class IntegrationTests : IAsyncDisposable
         var found = await sc.ScanAsync();
         Assert.Equal([1, 5], found.Where(r => r.Found).Select(r => (int)r.SlaveId));
         Assert.Equal(ProbeOutcome.Exception, found.Single(r => r.SlaveId == 5).Outcome);
+        Assert.StartsWith("Gekpull · GKP-SIM · 1.0", found.Single(r => r.SlaveId == 1).Identity); // FC43/14 basic
         Assert.False(Conn.IsScanning); // polls resumed
     }
 
@@ -437,6 +438,24 @@ public sealed class IntegrationTests : IAsyncDisposable
 
         long ok = Poll.OkCount; // polls timed out while the slave was listen-only; they work again
         await Until(() => Poll.OkCount > ok + 1, "polls reading again");
+
+        Unit1.ExceptionStatus = 0x81;
+        await df.ReadExceptionStatusCommand.ExecuteAsync(null);
+        Assert.StartsWith("0x81", df.ExceptionStatusText);
+
+        Unit1.Store.Holding.Set(40, [(ushort)2, 11, 22]);
+        df.FifoAddress = "40";
+        await df.ReadFifoCommand.ExecuteAsync(null);
+        Assert.StartsWith("2 queued: 11", df.FifoText);
+
+        df.FileNumber = 3;
+        df.FileRecord = 5;
+        df.FileValues = "7 8 9";
+        await df.WriteFileCommand.ExecuteAsync(null);
+        Assert.Equal(new ushort[] { 7, 8, 9 }, Unit1.Store.FileRecords.Read(3, 5, 3));
+        df.FileLength = 2;
+        await df.ReadFileCommand.ExecuteAsync(null);
+        Assert.EndsWith(": 7 8", df.FileResult);
     }
 
     [AvaloniaFact]
@@ -453,5 +472,164 @@ public sealed class IntegrationTests : IAsyncDisposable
         s.AllowWrites = true;
         await s.RunAsync(new ScriptItem("rw", "modbus.maskWrite(1, 3, 0, 9); log(modbus.readWrite(1, 3, 2, 4, [7]))"));
         Assert.Equal("[9,7]", s.Output.Last());
+
+        await s.RunAsync(new ScriptItem("files", "modbus.writeFile(1, 2, 0, [4, 5]); log(modbus.readFile(1, 2, 0, 3), modbus.diagnostics(1, 0, 0x1234), modbus.exceptionStatus(1))"));
+        Assert.Equal("[4,5,0] 4660 0", s.Output.Last());
+
+        s.AllowWrites = false;
+        await s.RunAsync(new ScriptItem("restart", "modbus.diagnostics(1, 1)"));
+        Assert.Contains("Device writes are off", s.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task Read_only_connection_blocks_every_write_path()
+    {
+        await StartBenchAsync();
+        Conn.IsReadOnly = true;
+        Assert.Contains("read-only", Conn.Description);
+
+        Assert.Equal(Gekpull.Services.ModbusPollingService.ReadOnlyError,
+            await Conn.Service.WriteAsync(new WriteRequest(1, false, 10, [42])));
+        var raw = await Conn.Service.SendRawAsync(Gekpull.Services.ModbusFrameBuilder.Frame(FrameProtocol.Tcp, 1, [6, 0, 10, 0, 42]));
+        Assert.Equal(Gekpull.Services.ModbusPollingService.ReadOnlyError, raw.Error);
+
+        var df = _vm.DeviceFunctions;
+        df.Connection = Conn;
+        df.MaskAddress = "10";
+        df.OrMask = "0001";
+        await df.MaskWriteCommand.ExecuteAsync(null);
+        Assert.Contains("read-only", df.MaskResultText);
+        await df.ReadServerIdCommand.ExecuteAsync(null); // reads still work
+        Assert.StartsWith("Server ID", df.ServerIdText);
+
+        _vm.Scripts.AllowWrites = true;
+        await _vm.Scripts.RunAsync(new ScriptItem("w", "modbus.write(1, 10, 42)"));
+        Assert.Contains("read-only", _vm.Scripts.Status);
+        Assert.Equal((ushort)0, Unit1.Store.Holding.Snapshot(10, 1)[0]);
+
+        long ok = Poll.OkCount;
+        await Until(() => Poll.OkCount > ok, "polls go on");
+        Conn.IsReadOnly = false;
+        Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, false, 10, [42])));
+        Assert.Equal((ushort)42, Unit1.Store.Holding.Snapshot(10, 1)[0]);
+    }
+
+    [AvaloniaFact]
+    public async Task Broadcast_writes_reach_every_slave_on_an_rtu_line()
+    {
+        var a = new SlaveDataStore(20);
+        var b = new SlaveDataStore(20);
+        await using var gateway = RtuGateway.Start(new() { [1] = a, [2] = b });
+        Conn.ConnectionKind = ConnectionKind.RtuOverTcp;
+        Conn.Host = "127.0.0.1";
+        Conn.TcpPort = gateway.Port;
+        Poll.SlaveId = 0;
+        Assert.True(Poll.IsBroadcastRead);
+        Assert.False(Poll.IsValid); // not sent: nobody answers a broadcast read
+        Assert.Contains("broadcast", Poll.Status);
+        Conn.ConnectCommand.Execute(null);
+
+        Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(0, false, 3, [77])));
+        Assert.Equal((ushort)77, a.Holding.Snapshot(3, 1)[0]);
+        Assert.Equal((ushort)77, b.Holding.Snapshot(3, 1)[0]);
+        Assert.Equal(0, gateway.Responses); // no slave answered
+
+        await Assert.ThrowsAsync<IOException>(() => Conn.Service.ReadOnceAsync(0, PollFunction.HoldingRegisters, 0, 1));
+
+        // FC22 to all, then unicast reads over RTU framing
+        var r = await Conn.Service.ExchangePduAsync(0, Gekpull.Services.ModbusFunctions.MaskWrite(3, 0xFF00, 0x0001), changesDevice: true);
+        Assert.True(r.Ok, r.Error);
+        Assert.Equal(new ushort[] { 1 }, await Conn.Service.ReadOnceAsync(2, PollFunction.HoldingRegisters, 3, 1));
+        var id = await Conn.Service.ExchangePduAsync(1, Gekpull.Services.ModbusFunctions.ReportServerId(), changesDevice: false);
+        Assert.True(id.Ok, id.Error);
+    }
+
+    [AvaloniaFact]
+    public async Task Frame_gap_spaces_requests_and_response_times_are_shown()
+    {
+        await StartBenchAsync();
+        await Until(() => Poll.ResponseTimeText.Length > 0, "response time shown");
+        Assert.Matches(@"^\d+ ms \(min \d+ · avg \d+ · max \d+\)$", Poll.ResponseTimeText);
+
+        await Conn.DisconnectCommand.ExecuteAsync(null);
+        await Until(() => !Conn.IsOpen, "disconnected");
+        Conn.InterFrameDelayMs = 200;
+        Poll.IntervalMs = 50;
+        Conn.ConnectCommand.Execute(null);
+        await Task.Delay(1100);
+        Assert.InRange(Poll.OkCount, 2, 7); // about 5 a second instead of 20
+    }
+
+    [AvaloniaFact]
+    public void Short_timeouts_on_slow_serial_lines_are_flagged()
+    {
+        Conn.ConnectionKind = ConnectionKind.RtuSerial;
+        Conn.BaudRate = 9600;
+        Conn.TimeoutMs = 100;
+        Poll.Count = 125;
+        Assert.Contains("Use at least 552 ms", Poll.TimingWarning);
+        Conn.TimeoutMs = 600;
+        Assert.Null(Poll.TimingWarning);
+        Conn.ConnectionKind = ConnectionKind.Tcp;
+        Conn.TimeoutMs = 100;
+        Assert.Null(Poll.TimingWarning); // no wire time to check on TCP
+    }
+
+    /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
+    private sealed class RtuGateway : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private Task _task = Task.CompletedTask;
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public int Responses;
+
+        public static RtuGateway Start(Dictionary<byte, SlaveDataStore> slaves)
+        {
+            var g = new RtuGateway();
+            g._listener.Start();
+            g._task = g.RunAsync(slaves);
+            return g;
+        }
+
+        private async Task RunAsync(Dictionary<byte, SlaveDataStore> slaves)
+        {
+            try
+            {
+                using var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                var stream = client.GetStream();
+                var rx = new List<byte>();
+                var buf = new byte[512];
+                while (true)
+                {
+                    int n = await stream.ReadAsync(buf, _cts.Token);
+                    if (n == 0) return;
+                    rx.AddRange(buf[..n]);
+                    while (Gekpull.Services.ModbusFrameDecoder.ExpectedRequestLength(rx.ToArray()) is { } len && rx.Count >= len)
+                    {
+                        var frame = rx.GetRange(0, len).ToArray();
+                        rx.RemoveRange(0, len);
+                        var reply = ModbusSlaveEngine.Dispatch(slaves, frame[0], frame[1..^2]);
+                        if (reply is null) continue;
+                        var wire = Gekpull.Services.ModbusFrameBuilder.Frame(FrameProtocol.Rtu, frame[0], reply);
+                        await stream.WriteAsync(wire, _cts.Token);
+                        Interlocked.Increment(ref Responses);
+                    }
+                }
+            }
+            catch (Exception) when (_cts.IsCancellationRequested)
+            {
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            await _task;
+        }
     }
 }

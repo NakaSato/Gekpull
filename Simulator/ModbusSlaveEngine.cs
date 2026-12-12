@@ -21,7 +21,8 @@ public sealed record SlaveIdentity(
     string ModelName = "Simulated slave",
     string UserApplicationName = "",
     byte? ServerId = null,
-    bool RunIndicator = true)
+    bool RunIndicator = true,
+    byte ExceptionStatus = 0)
 {
     /// <summary>Device ID objects 0-6 (basic 0-2, regular 3-6), as FC43/14 returns them.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -66,7 +67,7 @@ public sealed class SlaveCounters
 
 /// <summary>
 /// The simulator's Modbus slave logic, independent of the transport: a request PDU in, a response PDU out
-/// (or null for no response). Function codes 01-06, 08, 11, 15, 16, 17, 22, 23 and 43/14.
+/// (or null for no response). Function codes 01-08, 11, 15, 16, 17, 20-24 and 43/14.
 /// Tables are read and written through <see cref="SimPointSource{T}"/>, so master writes raise
 /// <see cref="SlaveDataStore.MasterWrote"/> and out-of-range addresses answer exception 02.
 /// </summary>
@@ -237,11 +238,69 @@ public static class ModbusSlaveEngine
                 var regs = store.Holding.ReadPoints(rAddr, rQty);
                 return [23, (byte)(rQty * 2), .. Words(regs)];
             }
+            case 7:
+                Need(n == 0);
+                return [7, store.Identity.ExceptionStatus];
+            case 20:
+                return ReadFileRecord(store, pdu);
+            case 21:
+                return WriteFileRecord(store, pdu);
+            case 24:
+            {
+                // the register at the pointer holds the queue length; the queued values follow it
+                Need(n == 2);
+                ushort ptr = U16(pdu, 1);
+                ushort count = store.Holding.ReadPoints(ptr, 1)[0];
+                if (count > 31) throw Bad();
+                var values = count == 0 ? [] : store.Holding.ReadPoints((ushort)(ptr + 1), count);
+                int bc = 2 + count * 2;
+                return [24, (byte)(bc >> 8), (byte)bc, (byte)(count >> 8), (byte)count, .. Words(values)];
+            }
             case 43:
                 return DeviceIdentification(store, pdu);
             default:
                 throw Bad(IllegalFunction);
         }
+    }
+
+    /// <summary>FC20: sub-requests of 7 bytes (reference type 6, file, record, length); each answer is length, type 6, data.</summary>
+    private static byte[] ReadFileRecord(SlaveDataStore store, byte[] pdu)
+    {
+        if (pdu.Length < 2 || pdu[1] is < 7 or > 0xF5 || pdu[1] % 7 != 0 || pdu.Length != 2 + pdu[1]) throw Bad();
+        var body = new List<byte>();
+        for (int i = 2; i < pdu.Length; i += 7)
+        {
+            if (pdu[i] != 6) throw Bad(IllegalDataAddress);
+            ushort file = U16(pdu, i + 1), record = U16(pdu, i + 3), length = U16(pdu, i + 5);
+            if (length == 0) throw Bad();
+            var data = store.FileRecords.Read(file, record, length);
+            body.Add((byte)(1 + 2 * length));
+            body.Add(6);
+            body.AddRange(Words(data));
+        }
+        if (body.Count + 2 > MaxPdu) throw Bad(); // the answer must fit one PDU
+        return [20, (byte)body.Count, .. body];
+    }
+
+    /// <summary>FC21: sub-requests of type 6, file, record, length and the data; the response echoes the request.</summary>
+    private static byte[] WriteFileRecord(SlaveDataStore store, byte[] pdu)
+    {
+        if (pdu.Length < 2 || pdu[1] is < 9 or > 0xFB || pdu.Length != 2 + pdu[1]) throw Bad();
+        // check every sub-request before writing any, so a bad one changes nothing
+        var writes = new List<(ushort File, ushort Record, ushort[] Data)>();
+        for (int i = 2; i < pdu.Length;)
+        {
+            if (i + 7 > pdu.Length) throw Bad();
+            if (pdu[i] != 6) throw Bad(IllegalDataAddress);
+            ushort file = U16(pdu, i + 1), record = U16(pdu, i + 3), length = U16(pdu, i + 5);
+            if (length == 0 || i + 7 + 2 * length > pdu.Length) throw Bad();
+            if (file == 0 || record + length - 1 > FileRecordStore.MaxRecord) throw Bad(IllegalDataAddress);
+            writes.Add((file, record, ReadWords(pdu, i + 7, length)));
+            i += 7 + 2 * length;
+        }
+        foreach (var (file, record, data) in writes)
+            store.FileRecords.Write(file, record, data);
+        return pdu;
     }
 
     /// <summary>FC08 sub-functions: echo, restart, listen-only, clear counters and the counters 0x0B-0x12.</summary>

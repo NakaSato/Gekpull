@@ -7,19 +7,10 @@
 | — | 0.1–0.3 | Connections tree and document tabs; polls; RTU/ASCII/TCP/RTU over TCP/UDP; register inspector; toolbar and format bar; workspace and CSV; simulator in the workspace; writes from the poll table; bus scanner; JavaScript scripts; MCP server; in-app updates |
 | 1 | next (branch `spec-features`) | Modbus UDP; Converter (value ⇄ registers, CRC/LRC/sum/XOR); PLC address mode; register groups, comments and colours |
 | 2 | next | 19 data formats (8-bit, BCD, Float16, Unix time, strings, 64-bit); charts across polls and connections |
-| 3 | next (uncommitted) | FC08, 11, 17, 22, 23, 43/14 in the master (Device Functions), the simulator (its own slave engine) and the analyzer; simulator identity; MCP `read_device_info`; script device functions |
+| 3 | next | FC08, 11, 17, 22, 23, 43/14 in the master (Device Functions), the simulator (its own slave engine) and the analyzer; simulator identity; MCP `read_device_info`; script device functions |
+| 3b | next | FC07, FC20/21, FC24 everywhere; broadcast writes on serial lines; read-only connections; frame gap, timeout warning, response times; scanner identification; Send Packet builders for every supported code; MCP `sim_set_identity`, `sim_get_counters` |
 
 ## 2. Planned
-
-### Phase 3b: protocol completion (small)
-
-- FC07 Read Exception Status, FC24 Read FIFO Queue, FC20/21 File Record: master, simulator, decoder.
-- Master broadcast: writes to slave 0 without waiting, with a turnaround delay; reads to 0 refused.
-- Scanner probing by FC43/14 or FC17, showing each device's identity.
-- Per-connection read-only mode (W-8).
-- Field builders in Send Packet for the phase-3 codes; `modbus.diagnostics()` in scripts.
-- MCP `sim_set_identity`, `sim_get_counters`.
-- Master timing: minimum wire-time warning (MT-1), inter-frame delay (MT-2), response-time statistics (MT-5).
 
 ### Phase 4: simulator and data
 

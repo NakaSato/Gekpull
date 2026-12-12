@@ -45,7 +45,7 @@ Workspace
 WorkspaceConnection
   name, kind (RtuSerial|AsciiSerial|Tcp|Udp|RtuOverTcp|RtuOverUdp),
   portName?, baudRate, parity, dataBits, stopBits, host, tcpPort, timeoutMs,
-  polls: WorkspacePoll[]
+  polls: WorkspacePoll[], interFrameDelayMs (default 0), readOnly (default false)
 
 WorkspacePoll
   name, slaveId, function (Coils|DiscreteInputs|HoldingRegisters|InputRegisters),
@@ -65,7 +65,7 @@ WorkspaceSimSlave
 
 SlaveIdentity
   vendorName, productCode, revision, vendorUrl, productName, modelName, userApplicationName,
-  serverId? (null = unit ID), runIndicator
+  serverId? (null = unit ID), runIndicator, exceptionStatus (default 0)
 
 WorkspaceSimRegister
   address, raw, name?, format, byteOrder, generator?: GeneratorSettings, length?

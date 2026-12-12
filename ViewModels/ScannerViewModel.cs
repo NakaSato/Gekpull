@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gekpull.Models;
+using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
 
@@ -43,6 +44,9 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
     [ObservableProperty] public partial int FromId { get; set; } = 1;
     [ObservableProperty] public partial int ToId { get; set; } = 247;
     [ObservableProperty] public partial int TimeoutMs { get; set; } = 150;
+
+    /// <summary>After a device answers, ask who it is: FC43/14 basic identification, else FC17 Report Server ID.</summary>
+    [ObservableProperty] public partial bool Identify { get; set; } = true;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand))]
@@ -113,6 +117,11 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
                     Status = $"Stopped at ID {id}: {conn.Name} is not connected.";
                     break;
                 }
+                if (r.Found && Identify && !ct.IsCancellationRequested)
+                {
+                    Status = $"Identifying ID {id}…";
+                    r = r with { Identity = await IdentifyAsync(conn, (byte)id) };
+                }
                 if (r.Outcome != ProbeOutcome.Timeout)
                     Found.Add(r);
                 if (r.Outcome == ProbeOutcome.Garbled)
@@ -134,6 +143,37 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
             _cts.Dispose();
             _cts = null;
         }
+    }
+
+    /// <summary>"Acme · PX-200 · 1.0" from FC43/14, or the FC17 answer, or why neither worked.</summary>
+    private static async Task<string> IdentifyAsync(ConnectionViewModel conn, byte id)
+    {
+        var r = await conn.Service.ExchangePduAsync(id, ModbusFunctions.ReadDeviceId(1), changesDevice: false);
+        if (r.Response is { } pdu)
+        {
+            try
+            {
+                var objs = ModbusFunctions.ParseReadDeviceId(pdu).Objects;
+                if (objs.Length > 0)
+                    return string.Join(" · ", objs.Select(o => o.Value).Where(v => v.Length > 0));
+            }
+            catch (FormatException)
+            {
+            }
+        }
+        var s = await conn.Service.ExchangePduAsync(id, ModbusFunctions.ReportServerId(), changesDevice: false);
+        if (s.Response is { } spdu)
+        {
+            try
+            {
+                var sid = ModbusFunctions.ParseReportServerId(spdu);
+                return $"Server ID 0x{sid.ServerId:X2}" + (sid.Additional.Length > 0 ? $" · {sid.Additional}" : "");
+            }
+            catch (FormatException)
+            {
+            }
+        }
+        return "no identification (FC43/14 and FC17 not answered)";
     }
 
     [RelayCommand(CanExecute = nameof(IsScanning))]

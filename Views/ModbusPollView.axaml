@@ -84,6 +84,18 @@
           </StackPanel>
       </WrapPanel>
 
+      <!-- Response times and timing warnings -->
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+          <TextBlock FontSize="12" Opacity="0.7" VerticalAlignment="Center"
+                     IsVisible="{Binding ResponseTimeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Text="{Binding ResponseTimeText, StringFormat='Response {0}'}"
+                     ToolTip.Tip="Time from sending the request to the complete response, for successful reads since connecting" />
+          <Border Background="#33F59E0B" CornerRadius="4" Padding="8,2"
+                  IsVisible="{Binding TimingWarning, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <TextBlock Text="{Binding TimingWarning}" FontSize="12" TextWrapping="Wrap" />
+          </Border>
+      </StackPanel>
+
       <!-- Inspector cards: every selected register as Signed / Unsigned / Hex / Binary -->
       <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding SelectedRows.Count}">
           <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">

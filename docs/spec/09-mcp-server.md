@@ -35,7 +35,7 @@ always shows what the AI did**.
 | `list_serial_ports` | read | the OS serial ports |
 | `read_registers` | read | a poll's rows: name, format, value, raw, alarms, group, comment; filter by name |
 | `get_traffic` | read | newest Traffic lines (1–2000), optionally errors only |
-| `scan_bus` | read | run the bus scanner, return the IDs that answered |
+| `scan_bus` | read | run the bus scanner, return the IDs that answered, with their identity (FC43/14 or FC17) |
 | `read_device_info` | read | FC43/14 identification, plus FC17 and FC11 if wanted; shown in Device Functions |
 | `start_polling` | control | create or update a connection and poll (any transport/FC01–04), and connect |
 | `add_poll` | control | add a poll to a connection |
@@ -54,12 +54,13 @@ always shows what the AI did**.
 | `sim_read_registers` | rows of the simulator table |
 | `sim_set_register` | set a value, optionally with format, string length, byte order, name |
 | `sim_set_generator` | attach a ramp, sine, random or easing generator |
+| `sim_set_identity` | FC43/14 objects, FC17 server ID and run indicator, FC07 status byte |
+| `sim_get_counters` | identity, FC08/FC11 counters, listen-only flag, files written (read-only) |
 
 ## 5. Planned
 
 | Tool | Phase |
 |------|-------|
-| `sim_set_identity` (FC43/FC17 objects), `sim_get_counters` | 3b |
 | `sim_import_excel` / `sim_export_excel` (local files) | 4 |
 | `get_monitor` (read passively captured frames) | 5 |
 | Optional bearer-token authentication for the MCP endpoint | 6 |

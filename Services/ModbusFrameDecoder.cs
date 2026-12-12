@@ -72,8 +72,13 @@ public static class ModbusFrameDecoder
         6 => "Write Single Register",
         15 => "Write Multiple Coils",
         16 => "Write Multiple Registers",
+        7 => "Read Exception Status",
         8 => "Diagnostics",
         11 => "Get Comm Event Counter",
+        12 => "Get Comm Event Log",
+        20 => "Read File Record",
+        21 => "Write File Record",
+        24 => "Read FIFO Queue",
         17 => "Report Server ID",
         22 => "Mask Write Register",
         23 => "Read/Write Multiple Registers",
@@ -135,7 +140,9 @@ public static class ModbusFrameDecoder
                     return 5;
                 return fc switch
                 {
-                    1 or 2 or 3 or 4 or 17 or 23 => rx.Length >= 3 ? 3 + rx[2] + 2 : null,
+                    1 or 2 or 3 or 4 or 17 or 20 or 21 or 23 => rx.Length >= 3 ? 3 + rx[2] + 2 : null,
+                    7 => 5,
+                    24 => rx.Length >= 4 ? 6 + (rx[2] << 8 | rx[3]) : null,
                     5 or 6 or 11 or 15 or 16 => 8,
                     8 => rx.Length >= 4 ? (rx[2] << 8 | rx[3]) == 0 ? null : 8 : null, // sub 0 echoes any length: wait for silence
                     22 => 10,
@@ -171,7 +178,9 @@ public static class ModbusFrameDecoder
         return rx[1] switch
         {
             1 or 2 or 3 or 4 or 5 or 6 or 8 => 8,
-            11 or 17 => 4,
+            7 or 11 or 17 => 4,
+            24 => 6,
+            20 or 21 => rx.Length >= 3 ? 5 + rx[2] : null,
             15 or 16 => rx.Length >= 7 ? 9 + rx[6] : null,
             22 => 10,
             23 => rx.Length >= 11 ? 13 + rx[10] : null,
@@ -386,6 +395,40 @@ public static class ModbusFrameDecoder
                 return ($"{head} · read {ra} qty {rq} · write {wa} qty {wq} · {Registers(data)}{(bad ? " · BAD COUNTS" : "")}", bad,
                     new ModbusRequestInfo(slave, fc, ra, rq, tid), false);
             }
+            case 7:
+                return n == 0
+                    ? (head, false, new ModbusRequestInfo(slave, fc, 0, 0, tid), false)
+                    : ($"{head} · bad length ({n} data bytes, expected 0)", true, null, false);
+            case 24:
+                return n == 2
+                    ? ($"{head} · FIFO pointer {U16(pdu, 1)}", false, new ModbusRequestInfo(slave, fc, U16(pdu, 1), 0, tid), false)
+                    : ($"{head} · bad length ({n} data bytes, expected 2)", true, null, false);
+            case 20 or 21:
+            {
+                if (n < 1 || pdu[1] != n - 1)
+                    return ($"{head} · BYTE COUNT doesn't match", true, null, false);
+                var parts = new List<string>();
+                bool bad = false;
+                int first = 0;
+                for (int i = 2; i < pdu.Length;)
+                {
+                    if (i + 7 > pdu.Length) { bad = true; break; }
+                    ushort file = U16(pdu, i + 1), rec = U16(pdu, i + 3), len = U16(pdu, i + 5);
+                    if (pdu[i] != 6) bad = true;
+                    if (parts.Count == 0) first = rec;
+                    string part = $"file {file} rec {rec} len {len}";
+                    i += 7;
+                    if (fc == 21)
+                    {
+                        if (i + 2 * len > pdu.Length) { bad = true; break; }
+                        part += " · " + Registers(pdu.AsSpan(i, 2 * len));
+                        i += 2 * len;
+                    }
+                    parts.Add(part);
+                }
+                return ($"{head} · {string.Join(" | ", parts)}{(bad ? " · BAD SUB-REQUEST" : "")}", bad,
+                    new ModbusRequestInfo(slave, fc, (ushort)first, 0, tid), false);
+            }
             case 43:
             {
                 if (n != 3 || pdu[1] != 0x0E)
@@ -488,6 +531,39 @@ public static class ModbusFrameDecoder
                 string from = req is { Function: 23 } rq ? $" · from addr {rq.Address}" : "";
                 return ($"{head} · {pdu[1]} bytes{from} · {Registers(data)}{(bad ? " · BYTE COUNT MISMATCH" : "")}{unexpected}", problem || bad, null, false);
             }
+            case 7:
+                return n == 1
+                    ? ($"{head} · status 0x{pdu[1]:X2} ({Convert.ToString(pdu[1], 2).PadLeft(8, '0')}){unexpected}", problem, null, false)
+                    : ($"{head} · bad length ({n} data bytes, expected 1){unexpected}", true, null, false);
+            case 24:
+            {
+                try
+                {
+                    var values = ModbusFunctions.ParseReadFifoQueue(pdu);
+                    return ($"{head} · {values.Length} queued · {string.Join(" ", values)}{unexpected}", problem, null, false);
+                }
+                catch (FormatException ex)
+                {
+                    return ($"{head} · {ex.Message}{unexpected}", true, null, false);
+                }
+            }
+            case 20:
+            {
+                if (n < 1 || pdu[1] != n - 1)
+                    return ($"{head} · BYTE COUNT doesn't match{unexpected}", true, null, false);
+                var parts = new List<string>();
+                bool bad = false;
+                for (int i = 2; i < pdu.Length;)
+                {
+                    int len = pdu[i];
+                    if (len < 1 || i + 1 + len > pdu.Length || pdu[i + 1] != 6 || len % 2 == 0) { bad = true; break; }
+                    parts.Add(Registers(pdu.AsSpan(i + 2, len - 1)));
+                    i += 1 + len;
+                }
+                return ($"{head} · {string.Join(" | ", parts)}{(bad ? " · BAD SUB-RESPONSE" : "")}{unexpected}", problem || bad, null, false);
+            }
+            case 21:
+                return ($"{head} · {n} data bytes (echo){unexpected}", problem, null, false);
             case 43:
             {
                 try

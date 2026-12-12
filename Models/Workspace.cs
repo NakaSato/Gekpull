@@ -1,0 +1,56 @@
+using System.IO;
+using System.IO.Ports;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+
+namespace Gekpull.Models;
+
+/// <summary>
+/// A saved workspace (*.gekpull.json): connections, their polls and every register's display settings.
+/// Live state (values, counters, open/closed) is not saved; a loaded workspace starts disconnected.
+/// Bump <see cref="CurrentVersion"/> when the format changes incompatibly.
+/// </summary>
+public sealed record Workspace(int Version, WorkspaceConnection[] Connections)
+{
+    public const int CurrentVersion = 1;
+    public const string Extension = ".gekpull.json";
+
+    public static async Task<Workspace> LoadAsync(string path)
+    {
+        await using var s = File.OpenRead(path);
+        var ws = await JsonSerializer.DeserializeAsync(s, WorkspaceJson.Default.Workspace)
+                 ?? throw new InvalidDataException("The file is empty.");
+        if (ws.Version > CurrentVersion)
+            throw new InvalidDataException($"Saved by a newer Gekpull (workspace version {ws.Version}).");
+        return ws;
+    }
+
+    public async Task SaveAsync(string path)
+    {
+        // write to a temp file first so a failed save never truncates the old workspace
+        var tmp = path + ".tmp";
+        await using (var s = File.Create(tmp))
+            await JsonSerializer.SerializeAsync(s, this, WorkspaceJson.Default.Workspace);
+        File.Move(tmp, path, overwrite: true);
+    }
+}
+
+public sealed record WorkspaceConnection(
+    string Name, ConnectionKind Kind, string? PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits,
+    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls);
+
+public sealed record WorkspacePoll(
+    string Name, byte SlaveId, PollFunction Function, ushort StartAddress, ushort Count, int IntervalMs, bool IsActive,
+    WorkspaceRegister[] Registers);
+
+/// <summary>Display settings of one register; only registers that differ from the defaults are saved.</summary>
+public sealed record WorkspaceRegister(
+    ushort Address, string? Alias = null, string? Unit = null, DataFormat Format = DataFormat.UInt16,
+    ByteOrder ByteOrder = ByteOrder.ABCD, double Scale = 1, double Offset = 0, int? Decimals = null,
+    double? AlarmLow = null, double? AlarmHigh = null);
+
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Workspace))]
+internal partial class WorkspaceJson : JsonSerializerContext;

@@ -23,15 +23,17 @@ public sealed record FunctionOption(byte Code, string Label)
 /// </summary>
 public partial class PacketBuilderViewModel : ViewModelBase
 {
-    private readonly ModbusPollViewModel _poll;
+    private readonly ConnectionViewModel _conn;
     private bool _rebuilding;
 
-    public PacketBuilderViewModel(ModbusPollViewModel poll)
+    /// <param name="conn">The connection packets are sent on.</param>
+    /// <param name="defaults">Optional poll whose slave ID and start address prefill the form.</param>
+    public PacketBuilderViewModel(ConnectionViewModel conn, ModbusPollViewModel? defaults = null)
     {
-        _poll = poll;
-        Protocol = poll.Service.ActiveSettings?.Connection.Framing ?? poll.CurrentConnection.Framing;
-        SlaveId = poll.SlaveId;
-        Address = poll.StartAddress;
+        _conn = conn;
+        Protocol = conn.Service.ActiveConnection?.Framing ?? conn.CurrentSettings.Framing;
+        SlaveId = defaults?.SlaveId ?? 1;
+        Address = defaults?.StartAddress ?? 0;
         SelectedFunction = Functions[2];
         Rebuild();
     }
@@ -178,10 +180,10 @@ public partial class PacketBuilderViewModel : ViewModelBase
             Status = $"Nothing to send: {error ?? "empty frame"}";
             return;
         }
-        var active = _poll.Service.ActiveSettings;
+        var active = _conn.Service.ActiveConnection;
         if (active is null)
         {
-            Status = "Not connected: start polling first (Send Packet uses the running connection).";
+            Status = $"Not connected: connect '{_conn.Name}' first (Send Packet uses the open connection).";
             return;
         }
 
@@ -192,14 +194,14 @@ public partial class PacketBuilderViewModel : ViewModelBase
         ResponseHex = ResponseDecoded = "";
         try
         {
-            var result = await _poll.Service.SendRawAsync(wire, TimeoutMs);
-            string mismatch = active.Connection.Framing != Protocol
-                ? $" (note: the connection uses {active.Connection.Framing} framing)"
+            var result = await _conn.Service.SendRawAsync(wire, TimeoutMs);
+            string mismatch = active.Framing != Protocol
+                ? $" (note: the connection uses {active.Framing} framing)"
                 : "";
             if (result.Response is { } resp)
             {
-                ResponseHex = ModbusFrameDecoder.FormatBytes(resp, active.Connection.Framing);
-                var decoded = ModbusFrameDecoder.Decode(active.Connection.Framing, resp, isRequest: false, request);
+                ResponseHex = ModbusFrameDecoder.FormatBytes(resp, active.Framing);
+                var decoded = ModbusFrameDecoder.Decode(active.Framing, resp, isRequest: false, request);
                 ResponseDecoded = decoded.Text;
                 ResponseProblem = decoded.IsProblem;
             }

@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO.Ports;
-using System.Threading.Tasks;
-using Avalonia.Threading;
+using System.IO;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gekpull.Models;
@@ -11,157 +10,224 @@ using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
 
-public partial class ModbusPollViewModel : ViewModelBase
+/// <summary>
+/// One poll: a read request (slave, function, range, interval) on its parent <see cref="ConnectionViewModel"/>,
+/// shown as a document tab with its register table. The request can change while the connection is open;
+/// the new request applies at the next cycle. All members run on the UI thread.
+/// </summary>
+public partial class ModbusPollViewModel : ViewModelBase, IDocument
 {
-    private readonly ModbusPollingService _poller;
     /// <summary>Every row ever created, by address, so names/formats survive changing the range.</summary>
     private readonly Dictionary<ushort, RegisterItemViewModel> _rowCache = [];
     private ushort[]? _lastValues;
 
-    public ModbusPollViewModel(ModbusPollingService poller)
+    public ModbusPollViewModel(ConnectionViewModel connection, string name)
     {
-        _poller = poller;
-        // These handlers run on the polling thread: hand the work to the UI thread with Post.
-        _poller.DataReceived += (_, r) => Dispatcher.UIThread.Post(() => OnData(r));
-        _poller.PollFailed += (_, ex) => Dispatcher.UIThread.Post(() => OnError(ex));
-        _poller.Stopped += (_, ex) => Dispatcher.UIThread.Post(() => OnStopped(ex));
-        RefreshPorts();
+        Connection = connection;
+        Name = name;
         RebuildRows();
     }
 
-    /// <summary>The service this page drives (also used by the packet builder window).</summary>
-    public ModbusPollingService Service => _poller;
+    public Guid Id { get; } = Guid.NewGuid();
+    public ConnectionViewModel Connection { get; }
 
-    public ObservableCollection<string> Ports { get; } = [];
-    public int[] BaudRates { get; } = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
-    public ConnectionKind[] ConnectionKinds { get; } = Enum.GetValues<ConnectionKind>();
-    public Parity[] Parities { get; } = [Parity.None, Parity.Even, Parity.Odd, Parity.Mark, Parity.Space];
-    public int[] DataBitsOptions { get; } = [7, 8];
-    public StopBits[] StopBitsOptions { get; } = [StopBits.One, StopBits.OnePointFive, StopBits.Two];
     public PollFunction[] Functions { get; } = Enum.GetValues<PollFunction>();
     public ObservableCollection<RegisterItemViewModel> Registers { get; } = [];
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSerial), nameof(IsNetwork))]
-    public partial ConnectionKind ConnectionKind { get; set; } = ConnectionKind.RtuSerial;
+    /// <summary>All selected rows (the table allows multi-select). Format toolbar buttons and inspector cards use these.</summary>
+    public ObservableCollection<RegisterItemViewModel> SelectedRows { get; } = [];
 
-    [ObservableProperty] public partial string? PortName { get; set; }
-    [ObservableProperty] public partial int BaudRate { get; set; } = 9600;
-    [ObservableProperty] public partial Parity Parity { get; set; } = Parity.None;
-    [ObservableProperty] public partial int DataBits { get; set; } = 8;
-    [ObservableProperty] public partial StopBits StopBits { get; set; } = StopBits.One;
-    [ObservableProperty] public partial string Host { get; set; } = "127.0.0.1";
-    [ObservableProperty] public partial int TcpPort { get; set; } = 502;
-    [ObservableProperty] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
-    [ObservableProperty] public partial int TimeoutMs { get; set; } = 500;
-    [ObservableProperty] public partial byte SlaveId { get; set; } = 1;
-    [ObservableProperty] public partial ushort StartAddress { get; set; } = 0;
-    [ObservableProperty] public partial ushort Count { get; set; } = 10;
+    /// <summary>Raised on the UI thread after each successful read (the chart listens).</summary>
+    public event EventHandler<PollResult>? Sampled;
+
+    /// <summary>Raised when the rows were rebuilt (range or function changed).</summary>
+    public event EventHandler? RowsRebuilt;
+
+    // ---- request ----
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(DocTitle))] public partial string Name { get; set; }
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial byte SlaveId { get; set; } = 1;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(MaxCount))] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial ushort StartAddress { get; set; }
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial ushort Count { get; set; } = 10;
     [ObservableProperty] public partial int IntervalMs { get; set; } = 500;
+    /// <summary>When off, the connection skips this poll.</summary>
+    [ObservableProperty] public partial bool IsActive { get; set; } = true;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplyFormatToAllCommand))]
     public partial RegisterItemViewModel? SelectedRow { get; set; }
 
-    [ObservableProperty] public partial string Status { get; set; } = "Idle";
+    // ---- state ----
+    [ObservableProperty] public partial string Status { get; set; } = "Not connected";
     [ObservableProperty] public partial long OkCount { get; set; }
     [ObservableProperty] public partial long ErrorCount { get; set; }
+    [ObservableProperty] public partial Health Health { get; set; } = Health.Idle;
 
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand))]
-    public partial bool IsPolling { get; set; }
+    public string DocTitle => Name;
 
-    public bool IsSerial => ConnectionKind is ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial;
-    public bool IsNetwork => !IsSerial;
+    /// <summary>e.g. "ID 1 · FC03 · 0-9", shown in the tree.</summary>
+    public string Summary => $"ID {SlaveId} · FC{(byte)Function:D2} · {StartAddress}-{StartAddress + Math.Max(1, (int)Count) - 1}";
 
     /// <summary>Largest Count for the selected function: 2000 bits or 125 registers.</summary>
-    public int MaxCount => PollSettings.MaxCount(Function);
+    public int MaxCount => PollRequest.MaxCount(Function);
 
-    /// <summary>The connection described by the current fields.</summary>
-    public ConnectionSettings CurrentConnection => new(ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits, Host.Trim(), TcpPort);
+    public bool IsValid => Count >= 1 && Count <= MaxCount && StartAddress + Count - 1 <= ushort.MaxValue;
 
-    partial void OnStartAddressChanged(ushort value) => RebuildRows();
-    partial void OnCountChanged(ushort value) => RebuildRows();
-    partial void OnFunctionChanged(PollFunction value) => RebuildRows();
+    public PollRequest ToRequest() =>
+        new(Id, SlaveId, Function, StartAddress, Count, TimeSpan.FromMilliseconds(Math.Clamp(IntervalMs, 50, 60_000)));
 
-    partial void OnConnectionKindChanged(ConnectionKind value)
+    partial void OnStartAddressChanged(ushort value) => RequestChanged(rebuild: true);
+    partial void OnCountChanged(ushort value) => RequestChanged(rebuild: true);
+    partial void OnFunctionChanged(PollFunction value) => RequestChanged(rebuild: true);
+    partial void OnSlaveIdChanged(byte value) => RequestChanged(rebuild: false);
+    partial void OnIntervalMsChanged(int value) => RequestChanged(rebuild: false);
+    partial void OnIsActiveChanged(bool value)
     {
-        // ASCII is usually 7 data bits, RTU always 8.
-        if (value == ConnectionKind.AsciiSerial && DataBits == 8 && Parity == Parity.None)
-            (DataBits, Parity) = (7, Parity.Even);
-        else if (value == ConnectionKind.RtuSerial && DataBits == 7)
-            DataBits = 8;
+        RequestChanged(rebuild: false);
+        if (!value)
+        {
+            Health = Health.Idle;
+            Status = "Paused";
+        }
+    }
+
+    private void RequestChanged(bool rebuild)
+    {
+        if (rebuild)
+            RebuildRows();
+        if (!IsValid)
+            Status = $"Count must be 1-{MaxCount} and the range must end at 65535 or below";
+        Connection.PushPolls();
     }
 
     private void RebuildRows()
     {
         var selected = SelectedRow;
+        SelectedRows.Clear();
         Registers.Clear();
         int n = Math.Min((int)Count, MaxCount);
         for (int i = 0; i < n && StartAddress + i <= ushort.MaxValue; i++)
         {
             ushort addr = (ushort)(StartAddress + i);
-            if (!_rowCache.TryGetValue(addr, out var row))
-            {
-                row = new RegisterItemViewModel(addr);
-                row.SettingsChanged += (_, _) => Redecode();
-                _rowCache[addr] = row;
-            }
+            var row = GetOrCreateRow(addr);
             row.Display = "";
             row.IsAlarm = row.IsContinuation = false;
             Registers.Add(row);
         }
         _lastValues = null;
         SelectedRow = selected is not null && Registers.Contains(selected) ? selected : null;
+        RowsRebuilt?.Invoke(this, EventArgs.Empty);
+    }
+
+    private RegisterItemViewModel GetOrCreateRow(ushort addr)
+    {
+        if (!_rowCache.TryGetValue(addr, out var row))
+        {
+            row = new RegisterItemViewModel(addr);
+            row.SettingsChanged += (_, _) => Redecode();
+            _rowCache[addr] = row;
+        }
+        return row;
+    }
+
+    // ---- workspace ----
+
+    /// <summary>The saved form of this poll, including settings of registers outside the current range.</summary>
+    public WorkspacePoll ToModel() => new(Name, SlaveId, Function, StartAddress, Count, IntervalMs, IsActive,
+        [.. _rowCache.Values.OrderBy(r => r.Address).Select(r => r.ToModel()).OfType<WorkspaceRegister>()]);
+
+    public void Apply(WorkspacePoll m)
+    {
+        foreach (var r in m.Registers)
+            GetOrCreateRow(r.Address).Apply(r);
+        Name = m.Name;
+        SlaveId = m.SlaveId;
+        Function = m.Function;
+        StartAddress = m.StartAddress;
+        Count = m.Count;
+        IntervalMs = m.IntervalMs;
+        IsActive = m.IsActive;
+    }
+
+    // ---- CSV logging ----
+
+    private CsvLogger? _csv;
+
+    [ObservableProperty] public partial bool IsLogging { get; set; }
+    [ObservableProperty] public partial string? LogStatus { get; set; }
+
+    /// <summary>Starts appending every successful read to <paramref name="path"/> (one column per value).</summary>
+    public void StartCsvLog(string path)
+    {
+        StopCsvLog();
+        try
+        {
+            _csv = new CsvLogger(path);
+        }
+        catch (Exception ex)
+        {
+            LogStatus = $"Can't log: {ex.Message}";
+            return;
+        }
+        IsLogging = true;
+        LogStatus = $"Logging to {Path.GetFileName(path)}";
     }
 
     [RelayCommand]
-    private void RefreshPorts()
+    public void StopCsvLog()
     {
-        Ports.Clear();
-        foreach (var p in SerialPort.GetPortNames())
-            Ports.Add(p);
-        PortName ??= Ports.Count > 0 ? Ports[0] : null;
+        if (_csv is null)
+            return;
+        var rows = _csv.Rows;
+        var file = Path.GetFileName(_csv.Path);
+        _csv.Dispose();
+        _csv = null;
+        IsLogging = false;
+        LogStatus = $"Saved {rows} rows to {file}";
     }
 
-    [RelayCommand(CanExecute = nameof(CanStart))]
-    private void Start()
+    private void LogSample(PollResult r)
     {
-        if (IsSerial && string.IsNullOrWhiteSpace(PortName))
-        {
-            Status = "Select a serial port first";
+        if (_csv is null)
             return;
-        }
-        if (IsNetwork && string.IsNullOrWhiteSpace(Host))
+        var rows = Registers.Where(x => !x.IsContinuation).ToList();
+        try
         {
-            Status = "Enter a host name or IP address";
-            return;
+            _csv.Write(r.Timestamp, [.. rows.Select(x => x.CsvColumn)], [.. rows.Select(x => x.CsvValue)]);
+            LogStatus = $"Logging to {Path.GetFileName(_csv.Path)} · {_csv.Rows} rows";
         }
-        if (IsNetwork && TcpPort is < 1 or > 65535)
+        catch (Exception ex)
         {
-            Status = "Port must be between 1 and 65535";
-            return;
+            _csv.Dispose();
+            _csv = null;
+            IsLogging = false;
+            LogStatus = $"Logging stopped: {ex.Message}";
         }
-        if (Count == 0 || Count > MaxCount)
-        {
-            Status = $"Count must be between 1 and {MaxCount}";
-            return;
-        }
-
-        OkCount = ErrorCount = 0;
-        var interval = TimeSpan.FromMilliseconds(Math.Clamp(IntervalMs, 100, 60_000));
-        var connection = CurrentConnection;
-        _poller.Start(new PollSettings(connection, SlaveId, StartAddress, Count, interval,
-            Math.Clamp(TimeoutMs, 50, 30_000), Function));
-
-        IsPolling = true;
-        Status = $"Polling {connection.Describe()} every {interval.TotalMilliseconds} ms";
     }
 
-    private bool CanStart() => !IsPolling;
+    /// <summary>Called by the view when the table selection changes.</summary>
+    public void SetSelection(IEnumerable<RegisterItemViewModel> rows)
+    {
+        SelectedRows.Clear();
+        foreach (var r in rows.OrderBy(r => r.Address))
+            SelectedRows.Add(r);
+    }
 
-    [RelayCommand(CanExecute = nameof(IsPolling))]
-    private Task StopAsync() => _poller.StopAsync();
+    /// <summary>Rows the format toolbar acts on: the selection, or all rows when nothing is selected.</summary>
+    private IEnumerable<RegisterItemViewModel> Targets => SelectedRows.Count > 0 ? SelectedRows.ToList() : Registers.ToList();
+
+    /// <summary>Format toolbar: set the format of the selected rows (continuation rows are skipped automatically).</summary>
+    public void ApplyFormat(DataFormat format)
+    {
+        foreach (var row in Targets)
+            row.Format = format;
+    }
+
+    public void ApplyByteOrder(ByteOrder order)
+    {
+        foreach (var row in Targets)
+            row.ByteOrder = order;
+    }
 
     /// <summary>Copy the selected row's format, byte order, scale, offset and decimals to every row.</summary>
     [RelayCommand(CanExecute = nameof(HasSelection))]
@@ -199,14 +265,38 @@ public partial class ModbusPollViewModel : ViewModelBase
         return result;
     }
 
-    private void OnData(PollResult r)
+    public void ResetCounters()
     {
-        if (r.StartAddress != StartAddress)
+        OkCount = ErrorCount = 0;
+        Health = IsActive ? Health.Ok : Health.Idle;
+        Status = IsActive ? "Waiting for first response" : "Paused";
+    }
+
+    public void OnData(PollResult r)
+    {
+        if (r.StartAddress != StartAddress || r.Values.Length != Registers.Count)
             return; // stale sample from before a range change
         _lastValues = r.Values;
         Redecode();
         OkCount++;
+        Health = Health.Ok;
         Status = $"OK  {r.Timestamp:HH:mm:ss.fff}";
+        LogSample(r);
+        Sampled?.Invoke(this, r);
+    }
+
+    public void OnError(Exception ex)
+    {
+        ErrorCount++;
+        // one failure after successes is a warning; repeated failures with no success are an error
+        Health = OkCount > 0 && Health == Health.Ok ? Health.Warning : Health.Error;
+        Status = $"Error: {ex.Message}";
+    }
+
+    public void OnConnectionClosed()
+    {
+        Health = Health.Idle;
+        Status = Connection.Status;
     }
 
     /// <summary>Re-run decoding for the last values (after new data or a settings change).</summary>
@@ -229,17 +319,5 @@ public partial class ModbusPollViewModel : ViewModelBase
                 Registers[i + k].ShowContinuation(row);
             i += w;
         }
-    }
-
-    private void OnError(Exception ex)
-    {
-        ErrorCount++;
-        Status = $"Error: {ex.Message}";
-    }
-
-    private void OnStopped(Exception? fatal)
-    {
-        IsPolling = false;
-        Status = fatal is null ? "Stopped" : $"Stopped: {fatal.Message}";
     }
 }

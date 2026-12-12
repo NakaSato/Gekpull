@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.IO.Ports;
 using System.Linq;
 using System.Threading.Tasks;
@@ -12,37 +13,57 @@ using ModelContextProtocol.Server;
 namespace Gekpull.Mcp;
 
 /// <summary>
-/// MCP tools. Every call runs on the UI thread (Dispatcher.UIThread.InvokeAsync) and goes
-/// through the same view models as the user, so the screen always shows what the AI did.
-/// Control actions are also written to the Traffic log as "[MCP] ..." lines.
-/// No tool writes to device registers. Errors meant for the client are thrown as McpException
-/// (the SDK hides the message of any other exception type).
+/// MCP tools for the master side: connections (serial port or TCP/UDP endpoint), each with one or more polls.
+/// Every call runs on the UI thread (Dispatcher.UIThread.InvokeAsync) and goes through the same view models as
+/// the user, so the screen always shows what the AI did. Control actions are also written to the Traffic log
+/// as "[MCP] ..." lines. No tool writes to device registers. Errors meant for the client are thrown as
+/// McpException (the SDK hides the message of any other exception type).
+/// Tools that take `connection` / `poll` names default to the active poll and its connection.
 /// </summary>
 [McpServerToolType]
 public sealed class GekpullTools(MainViewModel main)
 {
-    private ModbusPollViewModel Poll => main.Poll;
-
     private static Task<T> Ui<T>(Func<T> f) => Dispatcher.UIThread.InvokeAsync(f).GetTask();
     private static Task<T> Ui<T>(Func<Task<T>> f) => Dispatcher.UIThread.InvokeAsync(f);
+
+    // ---------- lookup ----------
+
+    private ConnectionViewModel FindConnection(string? name)
+    {
+        if (name is not null)
+            return main.Connections.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException($"No connection named '{name}'. Connections: {string.Join(", ", main.Connections.Select(c => c.Name))}");
+        return main.ActivePoll?.Connection ?? main.SelectedConnection ?? main.Connections.FirstOrDefault()
+            ?? throw new McpException("There are no connections. Call start_polling to create one.");
+    }
+
+    private ModbusPollViewModel FindPoll(string? poll, string? connection)
+    {
+        var polls = connection is null ? main.AllPolls.ToList() : FindConnection(connection).Polls.ToList();
+        if (poll is not null)
+            return polls.FirstOrDefault(p => string.Equals(p.Name, poll, StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException($"No poll named '{poll}'. Polls: {string.Join(", ", polls.Select(p => $"{p.Connection.Name}/{p.Name}"))}");
+        if (main.ActivePoll is { } active && polls.Contains(active))
+            return active;
+        return polls.FirstOrDefault() ?? throw new McpException("There are no polls. Call add_poll or start_polling.");
+    }
 
     // ---------- read ----------
 
     [McpServerTool(Name = "get_status", ReadOnly = true, Idempotent = true)]
-    [Description("Polling state and settings: protocol (rtu, ascii, tcp, rtu-over-tcp, rtu-over-udp), serial port/baud/data bits/parity/stop bits " +
-                 "or host/TCP port, function (1-4), slave ID, start address, count, interval, OK/error counters and the last status message.")]
+    [Description("All master connections and their polls: protocol, serial port/baud/parity or host/port, open or closed, health, " +
+                 "and per poll the slave ID, function (1-4), start address, count, interval, OK/error counters and last status. " +
+                 "The active poll (open tab) is marked active=true.")]
     public Task<StatusDto> GetStatus() => Ui(StatusNow);
 
-    private StatusDto StatusNow()
-    {
-        var c = Poll.CurrentConnection;
-        return new StatusDto(
-            Poll.IsPolling, Poll.PortName, Poll.BaudRate, Poll.SlaveId, Poll.StartAddress, Poll.Count,
-            Poll.IntervalMs, Poll.OkCount, Poll.ErrorCount, Poll.Status,
-            $"{FunctionText(Poll.Function)}, {c.Describe()}",
-            ProtocolName(Poll.ConnectionKind), Poll.Host, Poll.TcpPort, Poll.Parity.ToString().ToLowerInvariant(),
-            Poll.DataBits, ConnectionSettings.StopBitsText(Poll.StopBits), (int)Poll.Function, Poll.TimeoutMs);
-    }
+    private StatusDto StatusNow() => new(
+        main.Connections.Select(c => new ConnectionDto(
+            c.Name, c.IsOpen, c.Health.ToString().ToLowerInvariant(), c.Status, c.Description,
+            ProtocolName(c.ConnectionKind), c.PortName, c.BaudRate, c.Parity.ToString().ToLowerInvariant(), c.DataBits,
+            ConnectionSettings.StopBitsText(c.StopBits), c.Host, c.TcpPort, c.TimeoutMs,
+            c.Polls.Select(p => new PollDto(p.Name, p == main.ActivePoll, p.IsActive, p.SlaveId, (int)p.Function,
+                FunctionText(p.Function), p.StartAddress, p.Count, p.IntervalMs, p.OkCount, p.ErrorCount,
+                p.Health.ToString().ToLowerInvariant(), p.Status)).ToArray())).ToArray());
 
     private static string FunctionText(PollFunction f) => f switch
     {
@@ -103,21 +124,26 @@ public sealed class GekpullTools(MainViewModel main)
     public string[] ListSerialPorts() => SerialPort.GetPortNames();
 
     [McpServerTool(Name = "read_registers", ReadOnly = true, Idempotent = true)]
-    [Description("The live register table from the last successful poll. Each row: address, name, unit, format, byte order, raw 16-bit value, " +
+    [Description("The live register table of a poll from its last successful read. Each row: address, name, unit, format, byte order, raw 16-bit value, " +
                  "decoded+scaled value, display text and alarm flag. Rows that are the 2nd-4th word of a 32/64-bit value have continuation=true.")]
     public Task<RegisterDto[]> ReadRegisters(
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null,
         [Description("Optional: only return rows whose name contains this text (case-insensitive).")] string? nameFilter = null,
         [Description("Include continuation rows (default false).")] bool includeContinuation = false) =>
-        Ui(() => Poll.Registers
+        Ui(() => FindPoll(poll, connection).Registers
             .Where(r => includeContinuation || !r.IsContinuation)
             .Where(r => string.IsNullOrEmpty(nameFilter) || r.DisplayName.Contains(nameFilter, StringComparison.OrdinalIgnoreCase))
-            .Select(r => new RegisterDto(r.Address, r.DisplayName, r.Unit, r.Format.ToString(), r.ByteOrder.ToString(),
-                r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation))
+            .Select(ToDto)
             .ToArray());
 
+    private static RegisterDto ToDto(RegisterItemViewModel r) => new(r.Address, r.DisplayName, r.Unit, r.Format.ToString(),
+        r.ByteOrder.ToString(), r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation);
+
     [McpServerTool(Name = "get_traffic", ReadOnly = true)]
-    [Description("Recent raw Modbus frames (hex; ASCII frames as text) from the Traffic log. Note holds the checksum/header check (CRC, LRC or MBAP) " +
-                 "and the decoded request/response (function, slave, address, quantity, values, exception), plus timeouts and connection messages.")]
+    [Description("Recent raw Modbus frames (hex; ASCII frames as text) from the Traffic log of all connections and the simulator. Kind is prefixed " +
+                 "with the connection name (or SIM). Note holds the checksum/header check (CRC, LRC or MBAP) and the decoded request/response " +
+                 "(function, slave, address, quantity, values, exception), plus timeouts and connection messages.")]
     public Task<TrafficDto[]> GetTraffic(
         [Description("How many of the newest lines to return (1-2000, default 50).")] int last = 50,
         [Description("Only lines that are errors, CRC failures or exception responses.")] bool problemsOnly = false) =>
@@ -128,16 +154,19 @@ public sealed class GekpullTools(MainViewModel main)
     // ---------- control ----------
 
     [McpServerTool(Name = "start_polling", Destructive = false)]
-    [Description("Start polling (read only: FC01 coils, FC02 discrete inputs, FC03 holding registers or FC04 input registers) over " +
-                 "Modbus RTU or ASCII on a serial port, Modbus TCP, or RTU over TCP/UDP. Omitted arguments keep their current values. " +
-                 "If already polling, polling is restarted with the new settings.")]
+    [Description("Configure a connection and one of its polls, then connect (read only: FC01 coils, FC02 discrete inputs, FC03 holding registers " +
+                 "or FC04 input registers) over Modbus RTU or ASCII on a serial port, Modbus TCP, or RTU over TCP/UDP. Omitted arguments keep " +
+                 "their current values. Targets the named connection/poll (created if the name is new), else the active poll and its connection. " +
+                 "If the connection is open and its settings change, it is reconnected; poll changes apply at the next cycle.")]
     public Task<StatusDto> StartPolling(
+        [Description("Connection name (created if new). Default: the active poll's connection.")] string? connection = null,
+        [Description("Poll name within the connection (created if new). Default: the active poll, else the connection's first poll.")] string? poll = null,
         [Description("Serial port, e.g. /dev/cu.usbserial-110 or COM3. See list_serial_ports. Serial protocols only.")] string? port = null,
         [Description("Baud rate, e.g. 9600, 19200, 38400, 57600, 115200.")] int? baudRate = null,
         [Description("Slave ID 1-247 (0 = broadcast; Modbus TCP unit ID 0-255).")] int? slaveId = null,
         [Description("First address (0-based protocol address).")] int? startAddress = null,
         [Description("Number of registers (1-125) or of coils/inputs (1-2000).")] int? count = null,
-        [Description("Poll interval in ms, 100-60000.")] int? intervalMs = null,
+        [Description("Poll interval in ms, 50-60000.")] int? intervalMs = null,
         [Description("rtu (serial), ascii (serial), tcp (Modbus TCP), rtu-over-tcp (serial-to-Ethernet gateway) or rtu-over-udp.")] string? protocol = null,
         [Description("Host name or IP address, for tcp / rtu-over-tcp / rtu-over-udp.")] string? host = null,
         [Description("TCP/UDP port (default 502).")] int? tcpPort = null,
@@ -152,63 +181,191 @@ public sealed class GekpullTools(MainViewModel main)
             if (tcpPort is < 1 or > 65535) throw new McpException("tcpPort must be 1-65535");
             if (dataBits is not (null or 7 or 8)) throw new McpException("dataBits must be 7 or 8");
             if (timeoutMs is < 50 or > 30000) throw new McpException("timeoutMs must be 50-30000");
+            if (intervalMs is < 50 or > 60000) throw new McpException("intervalMs must be 50-60000");
+
+            // connection: named (create if new) or the default one (create if there are none)
+            ConnectionViewModel conn = connection is not null
+                ? main.Connections.FirstOrDefault(c => string.Equals(c.Name, connection, StringComparison.OrdinalIgnoreCase)) ?? main.AddConnection(connection)
+                : main.ActivePoll?.Connection ?? main.SelectedConnection ?? main.Connections.FirstOrDefault() ?? main.AddConnection();
+
             ConnectionKind? kind = protocol is null ? null : ParseProtocol(protocol);
-            int maxSlave = (kind ?? Poll.ConnectionKind) == ConnectionKind.Tcp ? 255 : 247; // TCP unit IDs may be 255
+            int maxSlave = (kind ?? conn.ConnectionKind) == ConnectionKind.Tcp ? 255 : 247; // TCP unit IDs may be 255
             if (slaveId is { } sid && (sid < 0 || sid > maxSlave)) throw new McpException($"slaveId must be 0-{maxSlave}");
             Parity? par = parity is null ? null : ParseParity(parity);
             StopBits? sb = stopBits is { } sbv ? ParseStopBits(sbv) : null;
-            PollFunction fn = function is null ? Poll.Function : ParseFunction(function);
-            int max = PollSettings.MaxCount(fn);
+
+            // poll: named (create if new), else the active poll if it belongs here, else the first, else a new one
+            ModbusPollViewModel target = poll is not null
+                ? conn.Polls.FirstOrDefault(p => string.Equals(p.Name, poll, StringComparison.OrdinalIgnoreCase)) ?? conn.AddPoll(poll)
+                : main.ActivePoll is { } ap && ap.Connection == conn ? ap : conn.Polls.FirstOrDefault() ?? conn.AddPoll();
+
+            PollFunction fn = function is null ? target.Function : ParseFunction(function);
+            int max = PollRequest.MaxCount(fn);
             if (count is { } cnt && (cnt < 1 || cnt > max)) throw new McpException($"count must be 1-{max} for {FunctionText(fn)}");
 
-            if (Poll.IsPolling)
-                await Poll.StopCommand.ExecuteAsync(null);
-
-            // protocol first: switching to ASCII may preset 7E1, explicit serial options below override it
-            if (kind is { } k) Poll.ConnectionKind = k;
-            if (par is { } pv) Poll.Parity = pv;
-            if (dataBits is { } db) Poll.DataBits = db;
-            if (sb is { } sbs) Poll.StopBits = sbs;
-            if (host is not null) Poll.Host = host;
-            if (tcpPort is { } tp) Poll.TcpPort = tp;
-            if (timeoutMs is { } to) Poll.TimeoutMs = to;
-            Poll.Function = fn;
-
-            if (port is not null && Poll.IsSerial)
+            if (port is not null && (kind ?? conn.ConnectionKind) is ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial)
             {
-                Poll.RefreshPortsCommand.Execute(null);
-                if (!Poll.Ports.Contains(port))
-                    throw new McpException($"Serial port '{port}' not found. Available: {string.Join(", ", Poll.Ports)}");
-                Poll.PortName = port;
+                conn.RefreshPortsCommand.Execute(null);
+                if (!conn.Ports.Contains(port))
+                    throw new McpException($"Serial port '{port}' not found. Available: {string.Join(", ", conn.Ports)}");
             }
-            if (baudRate is { } b) Poll.BaudRate = b;
-            if (slaveId is { } s) Poll.SlaveId = (byte)s;
-            if (startAddress is { } a) Poll.StartAddress = (ushort)a;
-            if (count is { } c) Poll.Count = (ushort)c;
-            if (intervalMs is { } i) Poll.IntervalMs = i;
 
-            main.Traffic.Note($"[MCP] start_polling {Poll.CurrentConnection.Describe()} slave {Poll.SlaveId} FC{(int)Poll.Function:D2} @{Poll.StartAddress} x{Poll.Count} / {Poll.IntervalMs} ms");
-            Poll.StartCommand.Execute(null);
-            if (!Poll.IsPolling)
-                throw new McpException($"Polling did not start: {Poll.Status}");
+            // connection settings: reconnect only if they actually change
+            var before = conn.CurrentSettings with { };
+            int beforeTimeout = conn.TimeoutMs;
+            // protocol first: switching to ASCII may preset 7E1, explicit serial options below override it
+            if (kind is { } k) conn.ConnectionKind = k;
+            if (par is { } pv) conn.Parity = pv;
+            if (dataBits is { } db) conn.DataBits = db;
+            if (sb is { } sbs) conn.StopBits = sbs;
+            if (host is not null) conn.Host = host;
+            if (tcpPort is { } tp) conn.TcpPort = tp;
+            if (timeoutMs is { } to) conn.TimeoutMs = to;
+            if (port is not null) conn.PortName = port;
+            if (baudRate is { } b) conn.BaudRate = b;
+            bool connectionChanged = conn.CurrentSettings != before || conn.TimeoutMs != beforeTimeout;
+
+            target.Function = fn;
+            if (slaveId is { } s) target.SlaveId = (byte)s;
+            if (startAddress is { } a) target.StartAddress = (ushort)a;
+            if (count is { } c) target.Count = (ushort)c;
+            if (intervalMs is { } i) target.IntervalMs = i;
+            target.IsActive = true;
+
+            main.Open(target);
+            main.Traffic.Note($"[MCP] start_polling {conn.Name}/{target.Name}: {conn.Description} slave {target.SlaveId} " +
+                              $"FC{(int)target.Function:D2} @{target.StartAddress} x{target.Count} / {target.IntervalMs} ms");
+
+            if (conn.IsOpen && connectionChanged)
+                await conn.DisconnectCommand.ExecuteAsync(null);
+            if (!conn.IsOpen)
+            {
+                conn.ConnectCommand.Execute(null);
+                if (!conn.IsOpen)
+                    throw new McpException($"Could not connect '{conn.Name}': {conn.Status}");
+            }
             return StatusNow();
         });
 
+    [McpServerTool(Name = "add_poll")]
+    [Description("Add another poll (another slave or address range) to an existing connection. It starts polling at once if the connection is open; " +
+                 "polls on one connection take turns.")]
+    public Task<PollDto> AddPoll(
+        [Description("Connection name (default: the active poll's connection).")] string? connection = null,
+        [Description("Name for the new poll (default 'Poll N').")] string? name = null,
+        [Description("Slave ID (default 1).")] int slaveId = 1,
+        [Description("Read function: 1/coils, 2/discrete, 3/holding (default), 4/input.")] string function = "3",
+        [Description("First address (0-based).")] int startAddress = 0,
+        [Description("Number of registers (1-125) or coils/inputs (1-2000).")] int count = 10,
+        [Description("Poll interval in ms, 50-60000.")] int intervalMs = 1000) =>
+        Ui(() =>
+        {
+            var conn = FindConnection(connection);
+            var fn = ParseFunction(function);
+            int max = PollRequest.MaxCount(fn);
+            if (slaveId is < 0 or > 255) throw new McpException("slaveId must be 0-255");
+            if (startAddress is < 0 or > 65535) throw new McpException("startAddress must be 0-65535");
+            if (count < 1 || count > max) throw new McpException($"count must be 1-{max} for {FunctionText(fn)}");
+            if (intervalMs is < 50 or > 60000) throw new McpException("intervalMs must be 50-60000");
+            if (name is not null && conn.Polls.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+                throw new McpException($"'{conn.Name}' already has a poll named '{name}'.");
+
+            var p = conn.AddPoll(name);
+            p.Function = fn;
+            p.SlaveId = (byte)slaveId;
+            p.StartAddress = (ushort)startAddress;
+            p.Count = (ushort)count;
+            p.IntervalMs = intervalMs;
+            main.Open(p);
+            main.Traffic.Note($"[MCP] add_poll {conn.Name}/{p.Name}: {p.Summary}");
+            return StatusNow().Connections.First(c => c.Name == conn.Name).Polls.First(x => x.Name == p.Name);
+        });
+
     [McpServerTool(Name = "stop_polling", Idempotent = true)]
-    [Description("Stop polling and close the serial port.")]
-    public Task<StatusDto> StopPolling() => Ui(async () =>
+    [Description("Disconnect a connection (closes the serial port or socket; all its polls stop). Without a name, disconnects every connection.")]
+    public Task<StatusDto> StopPolling(
+        [Description("Connection name (default: all connections).")] string? connection = null) => Ui(async () =>
     {
-        main.Traffic.Note("[MCP] stop_polling");
-        if (Poll.IsPolling)
-            await Poll.StopCommand.ExecuteAsync(null);
+        var targets = connection is null ? main.Connections.ToList() : [FindConnection(connection)];
+        main.Traffic.Note($"[MCP] stop_polling {(connection ?? "all")}");
+        foreach (var c in targets.Where(c => c.IsOpen))
+            await c.DisconnectCommand.ExecuteAsync(null);
         return StatusNow();
     });
 
+    // ---------- workspace & logging (local files only) ----------
+
+    [McpServerTool(Name = "save_workspace")]
+    [Description("Save all connections, polls and register display settings to a workspace file (*.gekpull.json). " +
+                 "Without a path, saves to the file the workspace came from.")]
+    public Task<string> SaveWorkspace(
+        [Description("Absolute path of the file to write. Default: the current workspace file.")] string? path = null) => Ui(async () =>
+    {
+        path ??= main.WorkspacePath ?? throw new McpException("This workspace has never been saved; pass a path.");
+        path = FullPath(path);
+        if (!await main.SaveWorkspaceAsync(path))
+            throw new McpException(main.Notice ?? "Save failed");
+        main.Traffic.Note($"[MCP] save_workspace {path}");
+        return path;
+    });
+
+    [McpServerTool(Name = "open_workspace")]
+    [Description("Replace all connections and polls with the ones in a workspace file. Every current connection is closed first; " +
+                 "the loaded connections start disconnected (use start_polling to connect).")]
+    public Task<StatusDto> OpenWorkspace(
+        [Description("Absolute path of a *.gekpull.json file.")] string path) => Ui(async () =>
+    {
+        path = FullPath(path);
+        main.Traffic.Note($"[MCP] open_workspace {path}");
+        if (!await main.LoadWorkspaceAsync(path))
+            throw new McpException(main.Notice ?? "Open failed");
+        return StatusNow();
+    });
+
+    [McpServerTool(Name = "start_csv_log")]
+    [Description("Append every successful read of a poll to a CSV file: a Time column, then one column per value (continuation rows skipped), " +
+                 "engineering values with the current display settings. An existing file is appended to.")]
+    public Task<string> StartCsvLog(
+        [Description("Absolute path of the .csv file.")] string path,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var p = FindPoll(poll, connection);
+        path = FullPath(path);
+        p.StartCsvLog(path);
+        if (!p.IsLogging)
+            throw new McpException(p.LogStatus ?? "Could not start logging");
+        main.Traffic.Note($"[MCP] start_csv_log {p.Name} → {path}");
+        return p.LogStatus!;
+    });
+
+    [McpServerTool(Name = "stop_csv_log", Idempotent = true)]
+    [Description("Stop CSV logging of a poll (default: every poll that is logging) and close the file.")]
+    public Task<string[]> StopCsvLog(
+        [Description("Poll name (default: all polls).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var polls = poll is null ? main.AllPolls.Where(x => x.IsLogging).ToList() : [FindPoll(poll, connection)];
+        foreach (var p in polls)
+            p.StopCsvLog();
+        main.Traffic.Note($"[MCP] stop_csv_log {poll ?? "all"}");
+        return polls.Select(p => $"{p.Name}: {p.LogStatus}").ToArray();
+    });
+
+    private static string FullPath(string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            throw new McpException($"Use an absolute path, not '{path}'.");
+        return Path.GetFullPath(path);
+    }
+
     [McpServerTool(Name = "configure_register", Idempotent = true)]
-    [Description("Set how a register in the current range is shown: name, unit, data format, byte order, scaling, decimals and alarm limits. " +
+    [Description("Set how a register in a poll's range is shown: name, unit, data format, byte order, scaling, decimals and alarm limits. " +
                  "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three.")]
     public Task<RegisterDto> ConfigureRegister(
-        [Description("Register address (must be inside the current polled range).")] int address,
+        [Description("Register address (must be inside the poll's range).")] int address,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null,
         [Description("Display name, e.g. 'Voltage L1'.")] string? name = null,
         [Description("Unit, e.g. V, A, kWh.")] string? unit = null,
         [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64.")] string? format = null,
@@ -220,8 +377,9 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("Alarm when the value is above this. Use NaN to clear.")] double? alarmHigh = null) =>
         Ui(() =>
         {
-            var row = Poll.Registers.FirstOrDefault(r => r.Address == address)
-                ?? throw new McpException($"Address {address} is not in the polled range {Poll.StartAddress}-{Poll.StartAddress + Poll.Count - 1}.");
+            var p = FindPoll(poll, connection);
+            var row = p.Registers.FirstOrDefault(r => r.Address == address)
+                ?? throw new McpException($"Address {address} is not in {p.Name}'s range {p.StartAddress}-{p.StartAddress + p.Count - 1}.");
 
             if (format is not null)
                 row.Format = Enum.TryParse<DataFormat>(format, true, out var f) ? f : throw new McpException($"Unknown format '{format}'.");
@@ -235,15 +393,19 @@ public sealed class GekpullTools(MainViewModel main)
             if (alarmLow is { } lo) row.AlarmLow = double.IsNaN(lo) ? null : lo;
             if (alarmHigh is { } hi) row.AlarmHigh = double.IsNaN(hi) ? null : hi;
 
-            main.Traffic.Note($"[MCP] configure_register {address}: {row.DisplayName} {row.Format} {row.ByteOrder} ×{row.Scale}+{row.Offset}");
-            return new RegisterDto(row.Address, row.DisplayName, row.Unit, row.Format.ToString(), row.ByteOrder.ToString(),
-                row.Raw, row.Value, row.Display, row.IsAlarm, row.IsContinuation);
+            main.Traffic.Note($"[MCP] configure_register {p.Name} {address}: {row.DisplayName} {row.Format} {row.ByteOrder} ×{row.Scale}+{row.Offset}");
+            return ToDto(row);
         });
 }
 
-public sealed record StatusDto(bool Polling, string? Port, int BaudRate, int SlaveId, int StartAddress, int Count,
-    int IntervalMs, long OkCount, long ErrorCount, string Status, string Mode,
-    string Protocol, string Host, int TcpPort, string Parity, int DataBits, string StopBits, int Function, int TimeoutMs);
+public sealed record StatusDto(ConnectionDto[] Connections);
+
+public sealed record ConnectionDto(string Name, bool Open, string Health, string Status, string Description,
+    string Protocol, string? Port, int BaudRate, string Parity, int DataBits, string StopBits, string Host, int TcpPort, int TimeoutMs,
+    PollDto[] Polls);
+
+public sealed record PollDto(string Name, bool Active, bool Enabled, int SlaveId, int Function, string FunctionName,
+    int StartAddress, int Count, int IntervalMs, long OkCount, long ErrorCount, string Health, string Status);
 
 public sealed record RegisterDto(int Address, string Name, string? Unit, string Format, string ByteOrder,
     int Raw, double? Value, string Display, bool Alarm, bool Continuation);

@@ -1,110 +1,110 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Gekpull.ViewModels"
-             x:Class="Gekpull.Views.ModbusPollView"
              xmlns:views="using:Gekpull.Views"
+             x:Class="Gekpull.Views.ModbusPollView"
              x:DataType="vm:ModbusPollViewModel">
   <UserControl.Resources>
       <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
           <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
       </DataTemplate>
   </UserControl.Resources>
-  <DockPanel Margin="12">
-      <!-- Connection settings -->
+  <DockPanel Margin="12,10,12,10">
+      <!-- Request bar: what this poll reads. Changes apply at the next cycle, even while connected. -->
       <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
           <WrapPanel.Styles>
               <Style Selector="StackPanel.field">
                   <Setter Property="Margin" Value="0,0,12,8" />
                   <Setter Property="Spacing" Value="4" />
               </Style>
+              <Style Selector="StackPanel.field > TextBlock">
+                  <Setter Property="FontSize" Value="12" />
+                  <Setter Property="Opacity" Value="0.75" />
+              </Style>
           </WrapPanel.Styles>
-
           <StackPanel Classes="field">
-              <TextBlock Text="Protocol" />
-              <ComboBox ItemsSource="{Binding ConnectionKinds}" SelectedItem="{Binding ConnectionKind}" MinWidth="170"
-                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
-          </StackPanel>
-          <!-- serial -->
-          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
-              <TextBlock Text="Port" />
-              <StackPanel Orientation="Horizontal" Spacing="4">
-                  <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
-                            IsEnabled="{Binding !IsPolling}" />
-                  <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsPolling}" />
-              </StackPanel>
-          </StackPanel>
-          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
-              <TextBlock Text="Baud" />
-              <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
-                        IsEnabled="{Binding !IsPolling}" />
-          </StackPanel>
-          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
-              <TextBlock Text="Data" />
-              <ComboBox ItemsSource="{Binding DataBitsOptions}" SelectedItem="{Binding DataBits}" MinWidth="60"
-                        IsEnabled="{Binding !IsPolling}" />
-          </StackPanel>
-          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
-              <TextBlock Text="Parity" />
-              <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="90"
-                        IsEnabled="{Binding !IsPolling}" />
-          </StackPanel>
-          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
-              <TextBlock Text="Stop" />
-              <ComboBox ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}" MinWidth="60"
-                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
-          </StackPanel>
-          <!-- TCP / UDP -->
-          <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
-              <TextBlock Text="Host" />
-              <TextBox Text="{Binding Host}" Width="160" PlaceholderText="192.168.1.10" IsEnabled="{Binding !IsPolling}" />
-          </StackPanel>
-          <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
-              <TextBlock Text="Port" />
-              <TextBox Text="{Binding TcpPort}" Width="70" IsEnabled="{Binding !IsPolling}" />
-          </StackPanel>
-          <StackPanel Classes="field">
-              <TextBlock Text="Function" />
-              <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" MinWidth="170"
-                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
+              <TextBlock Text="Name" />
+              <TextBox Text="{Binding Name}" Width="150" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Slave ID" />
-              <TextBox Text="{Binding SlaveId}" Width="70" IsEnabled="{Binding !IsPolling}" />
+              <NumericUpDown Value="{Binding SlaveId}" Minimum="0" Maximum="255" Increment="1" FormatString="0" Width="110" />
           </StackPanel>
           <StackPanel Classes="field">
-              <TextBlock Text="Start addr" />
-              <TextBox Text="{Binding StartAddress}" Width="80" IsEnabled="{Binding !IsPolling}" />
+              <TextBlock Text="Function" />
+              <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" MinWidth="190"
+                        ItemTemplate="{StaticResource EnumLabel}" />
           </StackPanel>
           <StackPanel Classes="field">
-              <TextBlock Text="Count" />
-              <TextBox Text="{Binding Count}" Width="70" IsEnabled="{Binding !IsPolling}" />
+              <TextBlock Text="Start address" />
+              <NumericUpDown Value="{Binding StartAddress}" Minimum="0" Maximum="65535" Increment="1" FormatString="0" Width="120" />
+          </StackPanel>
+          <StackPanel Classes="field">
+              <TextBlock Text="Quantity" />
+              <NumericUpDown Value="{Binding Count}" Minimum="1" Maximum="{Binding MaxCount}" Increment="1" FormatString="0" Width="110" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Interval (ms)" />
-              <TextBox Text="{Binding IntervalMs}" Width="90" IsEnabled="{Binding !IsPolling}" />
+              <NumericUpDown Value="{Binding IntervalMs}" Minimum="50" Maximum="60000" Increment="100" FormatString="0" Width="120" />
           </StackPanel>
-          <StackPanel Classes="field">
-              <TextBlock Text="Timeout (ms)" />
-              <TextBox Text="{Binding TimeoutMs}" Width="90" IsEnabled="{Binding !IsPolling}" />
+          <StackPanel Classes="field" VerticalAlignment="Bottom">
+              <ToggleSwitch IsChecked="{Binding IsActive}" OnContent="Active" OffContent="Paused"
+                            ToolTip.Tip="Paused polls are skipped by the connection" />
           </StackPanel>
-          <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
-              <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" />
-              <Button Content="Stop" Command="{Binding StopCommand}" />
+          <StackPanel Classes="field" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="8">
+              <Button Content="Log to CSV…" Click="OnStartLog" IsVisible="{Binding !IsLogging}"
+                      ToolTip.Tip="Append every successful read to a CSV file (one column per value)" />
+              <Button Content="Stop logging" Command="{Binding StopCsvLogCommand}" IsVisible="{Binding IsLogging}" Classes="accent" />
+              <TextBlock Text="{Binding LogStatus}" VerticalAlignment="Center" FontSize="12" Opacity="0.75" />
           </StackPanel>
       </WrapPanel>
 
-      <!-- Status bar -->
-      <Border DockPanel.Dock="Bottom" Padding="0,8,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="16">
-              <TextBlock Text="{Binding Status}" />
-              <TextBlock Text="{Binding OkCount, StringFormat='OK: {0}'}" />
-              <TextBlock Text="{Binding ErrorCount, StringFormat='Err: {0}'}" />
-          </StackPanel>
+      <!-- Inspector cards: every selected register as Signed / Unsigned / Hex / Binary -->
+      <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding SelectedRows.Count}">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding SelectedRows}">
+                  <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:RegisterItemViewModel">
+                          <Border Width="230" Padding="10,8" CornerRadius="6" BorderThickness="1"
+                                  BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                  Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                              <StackPanel Spacing="3">
+                                  <DockPanel>
+                                      <Border DockPanel.Dock="Left" Padding="6,1" CornerRadius="3" Background="{DynamicResource AccentFillColorDefaultBrush}">
+                                          <TextBlock Text="{Binding Address}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                                      </Border>
+                                      <TextBlock Text="{Binding DisplayName}" Margin="8,0,0,0" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                  </DockPanel>
+                                  <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
+                                      <Grid.Styles>
+                                          <Style Selector="TextBlock.k"><Setter Property="Opacity" Value="0.6" /><Setter Property="FontSize" Value="12" /></Style>
+                                          <Style Selector="SelectableTextBlock"><Setter Property="FontFamily" Value="monospace" /><Setter Property="FontSize" Value="12" /></Style>
+                                      </Grid.Styles>
+                                      <TextBlock Classes="k" Text="Signed" />
+                                      <SelectableTextBlock Grid.Column="1" Text="{Binding RawSigned}" />
+                                      <TextBlock Classes="k" Grid.Row="1" Text="Unsigned" />
+                                      <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Raw}" />
+                                      <TextBlock Classes="k" Grid.Row="2" Text="Hex" />
+                                      <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding RawHex}" />
+                                      <TextBlock Classes="k" Grid.Row="3" Text="Binary" />
+                                      <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding RawBinary}" />
+                                      <TextBlock Classes="k" Grid.Row="4" Text="Value" />
+                                      <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                  </Grid>
+                              </StackPanel>
+                          </Border>
+                      </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+              </ItemsControl>
+          </ScrollViewer>
       </Border>
 
-      <!-- Row editor: display settings for the selected register -->
+  <!-- Row editor: display settings for the selected register -->
   <Border DockPanel.Dock="Right" Width="270" Margin="8,0,0,0" Padding="10"
-          BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+          BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
     <Panel>
       <TextBlock Text="Select a register to set its name, format, byte order, scaling and alarm limits."
                  TextWrapping="Wrap" Opacity="0.6" IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
@@ -145,8 +145,8 @@
     </Panel>
   </Border>
 
-  <!-- Register table (FC01-04; coils and inputs show as 0/1) -->
-  <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+  <!-- Register table (FC01-04; coils and inputs show as 0/1). Shift/Ctrl-click to select several rows. -->
+  <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
     <DockPanel>
       <Grid DockPanel.Dock="Top" ColumnDefinitions="70,170,80,*,90" Margin="12,6">
         <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
@@ -155,10 +155,13 @@
         <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
         <TextBlock Grid.Column="4" Text="Format" FontWeight="SemiBold" />
       </Grid>
-      <ListBox ItemsSource="{Binding Registers}" SelectedItem="{Binding SelectedRow}">
+      <ListBox x:Name="Table" ItemsSource="{Binding Registers}" SelectedItem="{Binding SelectedRow}"
+               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged">
         <ListBox.Styles>
           <Style Selector="ListBoxItem">
             <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
           </Style>
           <Style Selector="Border.row.alarm">
             <Setter Property="Background" Value="#66E5484D" />

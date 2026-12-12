@@ -13,21 +13,44 @@ namespace Gekpull.ViewModels;
 /// Real-time chart page. Samples are queued from the polling thread without touching the UI;
 /// ChartView takes them off the queue on its own render timer (about 20 fps), so the
 /// redraw rate doesn't depend on the poll rate.
-/// Values are plotted after decoding and scaling, using the Poll page's row settings.
+/// Plots one poll at a time (<see cref="Source"/>, chosen from <see cref="AllPolls"/>); values are plotted
+/// after decoding and scaling, using that poll's row settings.
 /// </summary>
-public partial class ChartViewModel : ViewModelBase
+public partial class ChartViewModel : ViewModelBase, IDocument
 {
     private readonly ConcurrentQueue<PollResult> _pending = new();
-    private readonly ModbusPollViewModel _poll;
 
-    public ChartViewModel(ModbusPollingService poller, ModbusPollViewModel poll)
+    public ChartViewModel(ObservableCollection<ModbusPollViewModel> allPolls)
     {
-        _poll = poll;
-        // Background thread: enqueue only.
-        poller.DataReceived += (_, r) => _pending.Enqueue(r);
-        // UI thread (raised by Start()).
-        poller.Started += (_, _) => ResetSeries();
+        AllPolls = allPolls;
     }
+
+    public string DocTitle => "Graph";
+
+    /// <summary>Every poll of every connection (maintained by MainViewModel).</summary>
+    public ObservableCollection<ModbusPollViewModel> AllPolls { get; }
+
+    /// <summary>The poll being plotted.</summary>
+    [ObservableProperty] public partial ModbusPollViewModel? Source { get; set; }
+
+    partial void OnSourceChanged(ModbusPollViewModel? oldValue, ModbusPollViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.Sampled -= OnSampled;
+            oldValue.RowsRebuilt -= OnRowsRebuilt;
+        }
+        if (newValue is not null)
+        {
+            newValue.Sampled += OnSampled;
+            newValue.RowsRebuilt += OnRowsRebuilt;
+        }
+        ResetSeries();
+    }
+
+    // UI thread (raised by the poll after each read); the view drains the queue on its render timer.
+    private void OnSampled(object? sender, PollResult r) => _pending.Enqueue(r);
+    private void OnRowsRebuilt(object? sender, EventArgs e) => ResetSeries();
 
     /// <summary>Raised on the UI thread when the series list was rebuilt; the view recreates its plottables.</summary>
     public event EventHandler? SeriesReset;
@@ -47,7 +70,7 @@ public partial class ChartViewModel : ViewModelBase
         if (_pending.TryDequeue(out var r))
         {
             timestamp = r.Timestamp;
-            values = _poll.ComputeEngineering(r);
+            values = Source?.ComputeEngineering(r) ?? [];
             return true;
         }
         timestamp = default;
@@ -62,8 +85,9 @@ public partial class ChartViewModel : ViewModelBase
     {
         _pending.Clear();
         Series.Clear();
-        foreach (var row in _poll.Registers)
-            Series.Add(new SeriesItemViewModel(row));
+        if (Source is not null)
+            foreach (var row in Source.Registers)
+                Series.Add(new SeriesItemViewModel(row));
         SeriesReset?.Invoke(this, EventArgs.Empty);
     }
 }

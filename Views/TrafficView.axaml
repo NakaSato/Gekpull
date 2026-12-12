@@ -36,7 +36,7 @@
             <TextBlock Text="{Binding ErrorCount, StringFormat='Err: {0}'}" />
         </WrapPanel>
 
-        <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+        <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12"
                      Classes.hideHex="{Binding !ShowHex}" Classes.hideDecoded="{Binding !ShowDecoded}">
                 <ListBox.Styles>

@@ -1,0 +1,79 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gekpull.ViewModels"
+        xmlns:views="using:Gekpull.Views"
+        x:Class="Gekpull.Views.ConnectionDialog"
+        x:DataType="vm:ConnectionViewModel"
+        Title="Connection Settings"
+        Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+            <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+        </DataTemplate>
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector="TextBlock.label">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+        </Style>
+        <Style Selector="Grid.form > :is(Control)">
+            <Setter Property="Margin" Value="0,4" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Margin="20" Spacing="10">
+        <Border Padding="10" CornerRadius="4" Background="#22D97706" IsVisible="{Binding IsOpen}">
+            <TextBlock Text="Disconnect to change these settings." TextWrapping="Wrap" />
+        </Border>
+
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding IsClosed}">
+            <TextBlock Classes="label" Text="Name" />
+            <TextBox Grid.Column="1" Text="{Binding Name}" />
+            <TextBlock Grid.Row="1" Classes="label" Text="Protocol" />
+            <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding ConnectionKinds}"
+                      SelectedItem="{Binding ConnectionKind}" ItemTemplate="{StaticResource EnumLabel}" />
+        </Grid>
+
+        <!-- serial -->
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+              IsVisible="{Binding IsSerial}" IsEnabled="{Binding IsClosed}">
+            <TextBlock Classes="label" Text="Serial port" />
+            <DockPanel Grid.Column="1">
+                <Button DockPanel.Dock="Right" Content="↻" Margin="6,0,0,0" Command="{Binding RefreshPortsCommand}" ToolTip.Tip="Refresh port list" />
+                <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}"
+                          PlaceholderText="No serial ports found" />
+            </DockPanel>
+            <TextBlock Grid.Row="1" Classes="label" Text="Baud rate" />
+            <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" />
+            <TextBlock Grid.Row="2" Classes="label" Text="Data bits" />
+            <ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding DataBitsOptions}" SelectedItem="{Binding DataBits}" />
+            <TextBlock Grid.Row="3" Classes="label" Text="Parity" />
+            <ComboBox Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" />
+            <TextBlock Grid.Row="4" Classes="label" Text="Stop bits" />
+            <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}"
+                      ItemTemplate="{StaticResource EnumLabel}" />
+        </Grid>
+
+        <!-- network -->
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto"
+              IsVisible="{Binding IsNetwork}" IsEnabled="{Binding IsClosed}">
+            <TextBlock Classes="label" Text="Host" />
+            <TextBox Grid.Column="1" Text="{Binding Host}" PlaceholderText="192.168.1.10" />
+            <TextBlock Grid.Row="1" Classes="label" Text="Port" />
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TcpPort}" />
+        </Grid>
+
+        <Grid Classes="form" ColumnDefinitions="110,*" IsEnabled="{Binding IsClosed}">
+            <TextBlock Classes="label" Text="Timeout (ms)" />
+            <TextBox Grid.Column="1" Text="{Binding TimeoutMs}" />
+        </Grid>
+
+        <TextBlock Text="{Binding Description}" Opacity="0.6" FontSize="12" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="Connect" Classes="accent" Click="OnConnect" IsVisible="{Binding IsClosed}" />
+            <Button Content="Close" Click="OnClose" IsDefault="True" />
+        </StackPanel>
+    </StackPanel>
+</Window>

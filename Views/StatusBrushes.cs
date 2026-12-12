@@ -1,12 +1,23 @@
 using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Gekpull.ViewModels;
 
 namespace Gekpull.Views;
 
 public static class StatusBrushes
 {
-    private static readonly IBrush On = new SolidColorBrush(Color.Parse("#16A34A"));
-    private static readonly IBrush Off = new SolidColorBrush(Color.Parse("#9CA3AF"));
+    private static readonly IBrush Green = new SolidColorBrush(Color.Parse("#16A34A"));
+    private static readonly IBrush Amber = new SolidColorBrush(Color.Parse("#D97706"));
+    private static readonly IBrush Red = new SolidColorBrush(Color.Parse("#E5484D"));
+    private static readonly IBrush Grey = new SolidColorBrush(Color.Parse("#9CA3AF"));
 
-    public static readonly IValueConverter OnOff = new FuncValueConverter<bool, IBrush>(b => b ? On : Off);
+    public static readonly IValueConverter OnOff = new FuncValueConverter<bool, IBrush>(b => b ? Green : Grey);
+
+    public static readonly IValueConverter HealthBrush = new FuncValueConverter<Health, IBrush>(h => h switch
+    {
+        Health.Ok => Green,
+        Health.Warning => Amber,
+        Health.Error => Red,
+        _ => Grey,
+    });
 }

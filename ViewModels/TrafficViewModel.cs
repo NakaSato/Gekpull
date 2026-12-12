@@ -16,17 +16,19 @@ namespace Gekpull.ViewModels;
 /// (RTU CRC, ASCII LRC, TCP MBAP; FC01-06/15/16 requests, responses and exceptions). Entries are queued from the
 /// polling thread and added in batches every 100 ms, so the UI keeps up even at fast poll rates.
 /// </summary>
-public partial class TrafficViewModel : ViewModelBase
+public partial class TrafficViewModel : ViewModelBase, IDocument
 {
+    public string DocTitle => "Traffic";
+
     private const int MaxLines = 2000;
     private readonly ConcurrentQueue<TrafficEntry> _pending = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly System.Collections.Generic.Dictionary<string, ModbusRequestInfo?> _lastRequestBySource = [];
     private Regex? _highlight;
 
-    public TrafficViewModel(ModbusPollingService poller)
+    /// <summary>Entries arrive through <see cref="Add"/> (any thread), from every connection and the simulator.</summary>
+    public TrafficViewModel()
     {
-        poller.Traffic += (_, e) => { if (!IsPaused) _pending.Enqueue(e); };
         _timer.Tick += (_, _) => Drain();
         _timer.Start();
     }

@@ -8,6 +8,18 @@
     <DockPanel Margin="12">
         <!-- Toolbar -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+            <TextBlock Text="Poll" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding AllPolls}" SelectedItem="{Binding Source}" MinWidth="160">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ModbusPollViewModel">
+                        <TextBlock>
+                            <Run Text="{Binding Connection.Name}" />
+                            <Run Text="/" />
+                            <Run Text="{Binding Name}" FontWeight="SemiBold" />
+                        </TextBlock>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
             <TextBlock Text="Window (s)" VerticalAlignment="Center" />
             <ComboBox ItemsSource="{Binding WindowOptions}" SelectedItem="{Binding WindowSeconds}" MinWidth="90" />
             <CheckBox Content="Follow live data" IsChecked="{Binding Follow}" />
@@ -17,7 +29,7 @@
 
         <!-- Series list: show/hide each register -->
         <Border DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" Padding="8"
-                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="Series" FontWeight="SemiBold" Margin="0,0,0,6" />
                 <TextBlock DockPanel.Dock="Top" Text="Start polling to see registers" TextWrapping="Wrap" Opacity="0.6"

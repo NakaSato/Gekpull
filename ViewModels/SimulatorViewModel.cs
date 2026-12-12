@@ -18,8 +18,10 @@ namespace Gekpull.ViewModels;
 /// Slave Simulator tab: transport settings, Start/Stop, the simulated slaves and the 100 ms generator timer.
 /// Owns its own <see cref="ModbusSimulatorService"/>; service events are posted to the UI thread here.
 /// </summary>
-public partial class SimulatorViewModel : ViewModelBase, IAsyncDisposable
+public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDisposable
 {
+    public string DocTitle => "Slave Simulator";
+
     private readonly DispatcherTimer _generatorTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
     public SimulatorViewModel()

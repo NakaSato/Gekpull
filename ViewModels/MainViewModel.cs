@@ -1,4 +1,9 @@
 using System;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -6,20 +11,22 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gekpull.Mcp;
 using Gekpull.Models;
-using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
 
-/// <summary>Shell: owns the shared polling service, the page view models and the menu commands.</summary>
+/// <summary>
+/// Shell: the connection tree (connections → polls), the open document tabs, the toolbar/menu commands,
+/// the simulator and the MCP server. Every connection's traffic goes to the one Traffic log, tagged with the
+/// connection's name.
+/// </summary>
 public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 {
-    private readonly ModbusPollingService _poller = new();
+    private readonly McpServerHost _mcp;
 
     public MainViewModel()
     {
-        Poll = new ModbusPollViewModel(_poller);
-        Chart = new ChartViewModel(_poller, Poll);
-        Traffic = new TrafficViewModel(_poller);
+        Traffic = new TrafficViewModel();
+        Chart = new ChartViewModel(AllPolls);
         Simulator = new SimulatorViewModel();
         // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
         Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
@@ -28,17 +35,340 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
         });
         _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(Simulator));
+
+        // Start with one serial connection and one poll, opened as a document.
+        var conn = AddConnection();
+        var poll = conn.AddPoll();
+        Open(poll);
+        SelectedTreeItem = poll;
     }
 
-    private readonly McpServerHost _mcp;
+    public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
 
-    public ModbusPollViewModel Poll { get; }
-    public ChartViewModel Chart { get; }
+    /// <summary>Every poll of every connection, flattened (the graph's source list).</summary>
+    public ObservableCollection<ModbusPollViewModel> AllPolls { get; } = [];
+
+    public ObservableCollection<IDocument> Documents { get; } = [];
+
     public TrafficViewModel Traffic { get; }
+    public ChartViewModel Chart { get; }
     public SimulatorViewModel Simulator { get; }
 
-    /// <summary>0 = Modbus Poll, 1 = Real-time Graph, 2 = Traffic, 3 = Slave Simulator.</summary>
-    [ObservableProperty] public partial int SelectedTabIndex { get; set; }
+    public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
+    public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActivePoll))]
+    public partial IDocument? ActiveDocument { get; set; }
+
+    /// <summary>Selected node in the tree: a ConnectionViewModel or a ModbusPollViewModel.</summary>
+    [ObservableProperty] public partial object? SelectedTreeItem { get; set; }
+
+    /// <summary>The connection the toolbar acts on: the selected tree node's connection, else the active poll's.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(DisconnectCommand), nameof(AddPollCommand),
+        nameof(RemoveSelectedCommand), nameof(EditConnectionCommand))]
+    public partial ConnectionViewModel? SelectedConnection { get; set; }
+
+    /// <summary>The poll in the active tab (format buttons and inspector act on it).</summary>
+    public ModbusPollViewModel? ActivePoll => ActiveDocument as ModbusPollViewModel;
+
+    [ObservableProperty] public partial ByteOrder ToolbarByteOrder { get; set; } = ByteOrder.ABCD;
+
+    /// <summary>Raised when the view should show the connection settings dialog.</summary>
+    public event EventHandler<ConnectionViewModel>? EditConnectionRequested;
+
+    /// <summary>Raised when the view should open the Send Packet window for a connection.</summary>
+    public event EventHandler<ConnectionViewModel>? SendPacketRequested;
+
+    partial void OnSelectedTreeItemChanged(object? value)
+    {
+        switch (value)
+        {
+            case ModbusPollViewModel poll:
+                Open(poll);
+                SelectedConnection = poll.Connection;
+                break;
+            case ConnectionViewModel conn:
+                SelectedConnection = conn;
+                break;
+        }
+    }
+
+    partial void OnActiveDocumentChanged(IDocument? value)
+    {
+        if (value is ModbusPollViewModel poll)
+        {
+            SelectedConnection = poll.Connection;
+            if (Chart.Source is null)
+                Chart.Source = poll;
+        }
+    }
+
+    partial void OnSelectedConnectionChanged(ConnectionViewModel? oldValue, ConnectionViewModel? newValue)
+    {
+        if (oldValue is not null)
+            oldValue.PropertyChanged -= OnSelectedConnectionPropertyChanged;
+        if (newValue is not null)
+            newValue.PropertyChanged += OnSelectedConnectionPropertyChanged;
+    }
+
+    private void OnSelectedConnectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConnectionViewModel.IsOpen))
+        {
+            ConnectCommand.NotifyCanExecuteChanged();
+            DisconnectCommand.NotifyCanExecuteChanged();
+            EditConnectionCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    // ---------- connections & polls ----------
+
+    public ConnectionViewModel AddConnection(string? name = null)
+    {
+        var conn = new ConnectionViewModel(name ?? NextConnectionName());
+        conn.Service.Traffic += (_, e) => Traffic.Add(e with { Source = conn.Name });
+        conn.Polls.CollectionChanged += OnPollsChanged;
+        Connections.Add(conn);
+        return conn;
+    }
+
+    private string NextConnectionName()
+    {
+        for (int i = 1; ; i++)
+            if (Connections.All(c => c.Name != $"Conn {i}"))
+                return $"Conn {i}";
+    }
+
+    private void OnPollsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (ModbusPollViewModel p in e.OldItems ?? Array.Empty<ModbusPollViewModel>())
+        {
+            p.StopCsvLog();
+            AllPolls.Remove(p);
+            Close(p);
+            if (Chart.Source == p)
+                Chart.Source = AllPolls.FirstOrDefault();
+        }
+        foreach (ModbusPollViewModel p in e.NewItems ?? Array.Empty<ModbusPollViewModel>())
+            AllPolls.Add(p);
+    }
+
+    [RelayCommand]
+    private void NewConnection()
+    {
+        var conn = AddConnection();
+        var poll = conn.AddPoll();
+        Open(poll);
+        SelectedTreeItem = conn;
+        EditConnectionRequested?.Invoke(this, conn);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasConnection))]
+    private void AddPoll()
+    {
+        if (SelectedConnection is not { } conn)
+            return;
+        var poll = conn.AddPoll();
+        conn.IsExpanded = true;
+        Open(poll);
+        SelectedTreeItem = poll;
+    }
+
+    private bool HasConnection() => SelectedConnection is not null;
+
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private void Connect() => SelectedConnection?.ConnectCommand.Execute(null);
+    private bool CanConnect() => SelectedConnection is { IsOpen: false };
+
+    [RelayCommand(CanExecute = nameof(CanDisconnect))]
+    private Task DisconnectAsync() => SelectedConnection?.DisconnectCommand.ExecuteAsync(null) ?? Task.CompletedTask;
+    private bool CanDisconnect() => SelectedConnection is { IsOpen: true };
+
+    [RelayCommand(CanExecute = nameof(CanEditConnection))]
+    private void EditConnection()
+    {
+        if (SelectedConnection is { } conn)
+            EditConnectionRequested?.Invoke(this, conn);
+    }
+    private bool CanEditConnection() => SelectedConnection is not null;
+
+    /// <summary>Removes the selected poll, or the selected connection (closing it first).</summary>
+    [RelayCommand(CanExecute = nameof(HasConnection))]
+    private async Task RemoveSelectedAsync()
+    {
+        switch (SelectedTreeItem)
+        {
+            case ModbusPollViewModel poll:
+                poll.Connection.Polls.Remove(poll);
+                SelectedTreeItem = poll.Connection;
+                break;
+            case ConnectionViewModel conn:
+                await RemoveConnectionAsync(conn);
+                SelectedTreeItem = null;
+                SelectedConnection = Connections.FirstOrDefault();
+                break;
+        }
+    }
+
+    private async Task RemoveConnectionAsync(ConnectionViewModel conn)
+    {
+        await conn.DisposeAsync();
+        foreach (var p in conn.Polls.ToList())
+            conn.Polls.Remove(p);
+        Connections.Remove(conn);
+    }
+
+    // ---------- workspace ----------
+
+    /// <summary>The file the workspace was last loaded from or saved to (null = never saved).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    public partial string? WorkspacePath { get; set; }
+
+    public string WindowTitle => WorkspacePath is null ? "Gekpull" : $"{WorkspaceName(WorkspacePath)} — Gekpull";
+
+    private static string WorkspaceName(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.EndsWith(Workspace.Extension, StringComparison.OrdinalIgnoreCase) ? name[..^Workspace.Extension.Length] : name;
+    }
+
+    /// <summary>Last workspace error or result, shown in the status bar.</summary>
+    [ObservableProperty] public partial string? Notice { get; set; }
+
+    /// <summary>Raised when the view should show an open-file picker and call <see cref="LoadWorkspaceAsync"/>.</summary>
+    public event EventHandler? OpenWorkspaceRequested;
+
+    /// <summary>Raised when the view should show a save-file picker and call <see cref="SaveWorkspaceAsync"/>.</summary>
+    public event EventHandler? SaveWorkspaceAsRequested;
+
+    [RelayCommand] private void OpenWorkspace() => OpenWorkspaceRequested?.Invoke(this, EventArgs.Empty);
+    [RelayCommand] private void SaveWorkspaceAs() => SaveWorkspaceAsRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private async Task SaveWorkspace()
+    {
+        if (WorkspacePath is { } path)
+            await SaveWorkspaceAsync(path);
+        else
+            SaveWorkspaceAsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Closes every connection and starts over with one empty connection and poll.</summary>
+    [RelayCommand]
+    private async Task NewWorkspace()
+    {
+        await ClearAsync();
+        var poll = AddConnection().AddPoll();
+        Open(poll);
+        SelectedTreeItem = poll;
+        WorkspacePath = null;
+        Notice = null;
+    }
+
+    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())]);
+
+    public async Task<bool> SaveWorkspaceAsync(string path)
+    {
+        try
+        {
+            await ToModel().SaveAsync(path);
+            WorkspacePath = path;
+            Notice = $"Saved {Path.GetFileName(path)}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Notice = $"Save failed: {ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>Replaces all connections and polls with the ones in <paramref name="path"/>. They start disconnected.</summary>
+    public async Task<bool> LoadWorkspaceAsync(string path)
+    {
+        Workspace ws;
+        try
+        {
+            ws = await Workspace.LoadAsync(path);
+        }
+        catch (Exception ex)
+        {
+            Notice = $"Can't open {Path.GetFileName(path)}: {ex.Message}";
+            return false;
+        }
+
+        await ClearAsync();
+        foreach (var m in ws.Connections)
+            AddConnection(m.Name).Apply(m);
+        if (Connections.Count == 0)
+            AddConnection().AddPoll();
+        if (AllPolls.FirstOrDefault() is { } first)
+        {
+            Open(first);
+            SelectedTreeItem = first;
+        }
+        WorkspacePath = path;
+        Notice = $"Opened {Path.GetFileName(path)}";
+        Traffic.Note($"Workspace {path}: {Connections.Count} connection(s), {AllPolls.Count} poll(s)");
+        return true;
+    }
+
+    private async Task ClearAsync()
+    {
+        foreach (var c in Connections.ToList())
+            await RemoveConnectionAsync(c);
+        SelectedTreeItem = null;
+        SelectedConnection = null;
+    }
+
+    [RelayCommand]
+    private void SendPacket()
+    {
+        var conn = SelectedConnection ?? Connections.FirstOrDefault();
+        if (conn is not null)
+            SendPacketRequested?.Invoke(this, conn);
+    }
+
+    // ---------- documents ----------
+
+    public void Open(IDocument doc)
+    {
+        if (!Documents.Contains(doc))
+            Documents.Add(doc);
+        ActiveDocument = doc;
+    }
+
+    [RelayCommand]
+    private void CloseDocument(IDocument? doc)
+    {
+        if (doc is not null)
+            Close(doc);
+    }
+
+    private void Close(IDocument doc)
+    {
+        int i = Documents.IndexOf(doc);
+        if (i < 0)
+            return;
+        Documents.RemoveAt(i);
+        if (ActiveDocument == doc || ActiveDocument is null)
+            ActiveDocument = Documents.Count == 0 ? null : Documents[Math.Min(i, Documents.Count - 1)];
+    }
+
+    [RelayCommand] private void OpenTraffic() => Open(Traffic);
+    [RelayCommand] private void OpenGraph() => Open(Chart);
+    [RelayCommand] private void OpenSimulator() => Open(Simulator);
+
+    // ---------- format toolbar ----------
+
+    /// <summary>Sets the format of the selected rows in the active poll (all rows when none are selected).</summary>
+    [RelayCommand]
+    private void ApplyFormat(DataFormat format) => ActivePoll?.ApplyFormat(format);
+
+    partial void OnToolbarByteOrderChanged(ByteOrder value) => ActivePoll?.ApplyByteOrder(value);
 
     // ---------- MCP server ----------
 
@@ -80,16 +410,16 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     }
 
     [RelayCommand]
-    private void ShowTab(string index) => SelectedTabIndex = int.Parse(index);
-
-    [RelayCommand]
     private void Exit() =>
         (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
 
     public async ValueTask DisposeAsync()
     {
         await _mcp.DisposeAsync();
-        await _poller.DisposeAsync();
+        foreach (var p in AllPolls)
+            p.StopCsvLog();
+        foreach (var c in Connections)
+            await c.DisposeAsync();
         await Simulator.DisposeAsync();
     }
 }

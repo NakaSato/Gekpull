@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -9,30 +11,37 @@ using NModbus;
 namespace Gekpull.Services;
 
 /// <summary>
-/// Polls a Modbus slave in a background loop (Task.Run + PeriodicTimer), so port and socket I/O never blocks
-/// the UI thread. The transport (RTU/ASCII serial, Modbus TCP, RTU over TCP/UDP) lives in <see cref="ModbusConnection"/>.
-/// Between poll cycles the loop also serves raw requests queued with <see cref="SendRawAsync"/> (packet builder),
-/// so all I/O on the connection stays on the polling thread.
-/// Events are raised on the background thread: subscribers must marshal to the UI
+/// Runs one master connection in a background loop (Task.Run), so port and socket I/O never blocks the UI thread.
+/// The transport (RTU/ASCII serial, Modbus TCP, RTU over TCP/UDP) lives in <see cref="ModbusConnection"/>.
+///
+/// The loop serves several <see cref="PollRequest"/>s on the same connection, one at a time (RS-485 is
+/// half-duplex): each poll has its own interval, and the loop always runs the poll that is most overdue.
+/// <see cref="SetPolls"/> may be called at any time, from any thread; changes apply at the next cycle.
+/// Between polls the loop also serves raw requests queued with <see cref="SendRawAsync"/> (packet builder),
+/// so all I/O on the connection stays on the loop's thread.
+///
+/// Events are raised on the background thread, except <see cref="Started"/>: subscribers must marshal to the UI
 /// themselves (Dispatcher.UIThread.Post).
 /// </summary>
 public sealed class ModbusPollingService : IAsyncDisposable
 {
     private sealed record RawRequest(byte[] Wire, int TimeoutMs, TaskCompletionSource<RawExchangeResult> Done);
 
+    private readonly SemaphoreSlim _wake = new(0);
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private volatile Channel<RawRequest>? _raw;
-    private volatile PollSettings? _active;
+    private volatile ConnectionSettings? _active;
+    private volatile PollRequest[] _polls = [];
 
-    /// <summary>Raised by Start(), on the caller's (UI) thread, before the first read.</summary>
-    public event EventHandler<PollSettings>? Started;
+    /// <summary>Raised by Start(), on the caller's (UI) thread, before the connection opens.</summary>
+    public event EventHandler<ConnectionSettings>? Started;
 
     /// <summary>Raised after each successful read. Raised on a background thread.</summary>
     public event EventHandler<PollResult>? DataReceived;
 
-    /// <summary>Raised when a read fails (timeout, CRC, slave exception). Polling continues.</summary>
-    public event EventHandler<Exception>? PollFailed;
+    /// <summary>Raised when a read fails (timeout, CRC, slave exception) or a reconnect fails. Polling continues.</summary>
+    public event EventHandler<PollFailure>? PollFailed;
 
     /// <summary>Raw Tx/Rx frames and connection messages. Raised on the background thread.</summary>
     public event EventHandler<TrafficEntry>? Traffic;
@@ -42,20 +51,27 @@ public sealed class ModbusPollingService : IAsyncDisposable
 
     public bool IsRunning => _loop is { IsCompleted: false };
 
-    /// <summary>Settings of the running session, or null when stopped.</summary>
-    public PollSettings? ActiveSettings => _active;
+    /// <summary>Settings of the open connection, or null when stopped.</summary>
+    public ConnectionSettings? ActiveConnection => _active;
 
-    public void Start(PollSettings settings)
+    /// <summary>Replaces the set of polls served by the loop (any thread). Polls keep their schedule by Id.</summary>
+    public void SetPolls(IEnumerable<PollRequest> polls)
+    {
+        _polls = polls.ToArray();
+        Wake();
+    }
+
+    public void Start(ConnectionSettings settings, int timeoutMs)
     {
         if (IsRunning)
-            throw new InvalidOperationException("Polling is already running.");
+            throw new InvalidOperationException("The connection is already open.");
 
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         _active = settings;
         _raw = Channel.CreateUnbounded<RawRequest>(new UnboundedChannelOptions { SingleReader = true });
         Started?.Invoke(this, settings);
-        _loop = Task.Run(() => RunAsync(settings, token), token);
+        _loop = Task.Run(() => RunAsync(settings, timeoutMs, token), token);
     }
 
     public async Task StopAsync()
@@ -67,7 +83,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
         try
         {
             // NModbus reads take no CancellationToken, so stopping can wait
-            // for up to one TimeoutMs while an in-flight read finishes.
+            // for up to one timeout while an in-flight read finishes.
             await _loop.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -82,54 +98,71 @@ public sealed class ModbusPollingService : IAsyncDisposable
     }
 
     /// <summary>
-    /// Queues raw wire bytes (sent exactly as given) to the running connection. The polling loop sends them between
-    /// poll cycles and completes the task with the response or an error. Tx/Rx and timeouts also appear in Traffic.
-    /// Any thread.
+    /// Queues raw wire bytes (sent exactly as given) to the open connection. The loop sends them between polls
+    /// and completes the task with the response or an error. Tx/Rx and timeouts also appear in Traffic. Any thread.
     /// </summary>
     public Task<RawExchangeResult> SendRawAsync(byte[] wire, int timeoutMs = 1000)
     {
         var tcs = new TaskCompletionSource<RawExchangeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new RawRequest(wire, Math.Clamp(timeoutMs, 10, 60_000), tcs)))
-            tcs.SetResult(new RawExchangeResult(wire, null, TimeSpan.Zero, "Not connected: start polling first."));
+            tcs.SetResult(new RawExchangeResult(wire, null, TimeSpan.Zero, "Not connected: connect first."));
+        else
+            Wake();
         return tcs.Task;
     }
 
-    private async Task RunAsync(PollSettings s, CancellationToken ct)
+    private void Wake()
+    {
+        if (_wake.CurrentCount == 0)
+            _wake.Release();
+    }
+
+    private async Task RunAsync(ConnectionSettings s, int timeoutMs, CancellationToken ct)
     {
         Exception? fatal = null;
         ModbusConnection? conn = null;
         var raw = _raw!;
+        var next = new Dictionary<Guid, DateTime>(); // when each poll is due (UTC)
         try
         {
-            conn = await ModbusConnection.OpenAsync(s.Connection, s.TimeoutMs, Emit, ct).ConfigureAwait(false);
-            Log(TrafficKind.Info, $"Opened {s.Connection.Describe()}, slave {s.SlaveId}, FC{(byte)s.Function:D2} @{s.StartAddress} x{s.Count}");
+            conn = await ModbusConnection.OpenAsync(s, timeoutMs, Emit, ct).ConfigureAwait(false);
+            Log(TrafficKind.Info, $"Opened {s.Describe()}");
 
-            using var timer = new PeriodicTimer(s.Interval);
-            Task<bool>? tick = null;
-            Task<bool>? request = null;
-            conn = await PollOnceAsync(conn, s, ct).ConfigureAwait(false);
             while (true)
             {
+                ct.ThrowIfCancellationRequested();
                 conn = ServeRawRequests(conn, raw.Reader);
 
-                // Wait for the next tick or a queued raw request, whichever comes first. Pending waits are kept
-                // across iterations (PeriodicTimer allows only one outstanding wait).
-                tick ??= timer.WaitForNextTickAsync(ct).AsTask();
-                request ??= raw.Reader.WaitToReadAsync(ct).AsTask();
-                var done = await Task.WhenAny(tick, request).ConfigureAwait(false);
-                if (done == tick)
+                // Pick the poll that is most overdue. New polls are due immediately.
+                var polls = _polls;
+                var now = DateTime.UtcNow;
+                PollRequest? due = null;
+                var dueAt = DateTime.MaxValue;
+                foreach (var p in polls)
                 {
-                    if (!await tick.ConfigureAwait(false))
-                        break;
-                    tick = null;
-                    // If a read takes longer than Interval, PeriodicTimer skips the missed ticks instead of piling them up.
-                    conn = await PollOnceAsync(conn, s, ct).ConfigureAwait(false);
+                    if (!next.TryGetValue(p.Id, out var t))
+                        next[p.Id] = t = now;
+                    if (t < dueAt)
+                        (due, dueAt) = (p, t);
                 }
-                else
+                if (next.Count > polls.Length + 16)
+                    foreach (var id in next.Keys.Except(polls.Select(p => p.Id)).ToList())
+                        next.Remove(id);
+
+                if (due is not null && dueAt <= now)
                 {
-                    await request.ConfigureAwait(false);
-                    request = null;
+                    conn = await PollOnceAsync(conn, due, s, timeoutMs, ct).ConfigureAwait(false);
+                    // Next slot is one interval later; if we're behind, run again as soon as it's this poll's turn
+                    // (missed slots are skipped, not piled up).
+                    var after = DateTime.UtcNow;
+                    var slot = dueAt + due.Interval;
+                    next[due.Id] = slot < after ? after : slot;
+                    continue;
                 }
+
+                // Sleep until the next poll is due, or until polls change / a raw request arrives.
+                var wait = due is null ? Timeout.InfiniteTimeSpan : dueAt - now;
+                await _wake.WaitAsync(wait, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -148,34 +181,34 @@ public sealed class ModbusPollingService : IAsyncDisposable
             while (raw.Reader.TryRead(out var r))
                 r.Done.TrySetResult(new RawExchangeResult(r.Wire, null, TimeSpan.Zero, "Connection closed."));
             conn?.Dispose();
-            Log(TrafficKind.Info, "Stopped");
+            Log(TrafficKind.Info, "Closed");
             Stopped?.Invoke(this, fatal);
         }
     }
 
-    /// <summary>One poll. Returns the connection to use next (reopened after a lost TCP connection, or null while it is down).</summary>
-    private async Task<ModbusConnection?> PollOnceAsync(ModbusConnection? conn, PollSettings s, CancellationToken ct)
+    /// <summary>One read. Returns the connection to use next (reopened after a lost TCP connection, or null while it is down).</summary>
+    private async Task<ModbusConnection?> PollOnceAsync(ModbusConnection? conn, PollRequest p, ConnectionSettings s, int timeoutMs, CancellationToken ct)
     {
-        conn = await EnsureConnectedAsync(conn, s, ct).ConfigureAwait(false);
+        conn = await EnsureConnectedAsync(conn, p, s, timeoutMs, ct).ConfigureAwait(false);
         if (conn is null)
             return null;
         try
         {
-            ushort[] values = await conn.ReadAsync(s.Function, s.SlaveId, s.StartAddress, s.Count).ConfigureAwait(false);
+            ushort[] values = await conn.ReadAsync(p.Function, p.SlaveId, p.StartAddress, p.Count).ConfigureAwait(false);
             conn.Flush();
-            DataReceived?.Invoke(this, new PollResult(DateTime.Now, s.StartAddress, values));
+            DataReceived?.Invoke(this, new PollResult(p.Id, DateTime.Now, p.StartAddress, values));
         }
         catch (Exception ex) when (IsCommError(ex))
         {
             conn.Flush(); // log partial/garbled responses before the error line
-            Log(TrafficKind.Error, ex is TimeoutException ? "Timeout: no (complete) response" : ex.Message);
+            Log(TrafficKind.Error, ex is TimeoutException ? $"Timeout: no (complete) response ({p.Describe()})" : ex.Message);
             conn.DiscardInBuffer(); // late bytes would spoil the next request
-            PollFailed?.Invoke(this, ex);
+            PollFailed?.Invoke(this, new PollFailure(p.Id, ex));
         }
         return conn;
     }
 
-    private async Task<ModbusConnection?> EnsureConnectedAsync(ModbusConnection? conn, PollSettings s, CancellationToken ct)
+    private async Task<ModbusConnection?> EnsureConnectedAsync(ModbusConnection? conn, PollRequest p, ConnectionSettings s, int timeoutMs, CancellationToken ct)
     {
         if (conn is { IsBroken: false })
             return conn;
@@ -186,14 +219,14 @@ public sealed class ModbusPollingService : IAsyncDisposable
         }
         try
         {
-            var reopened = await ModbusConnection.OpenAsync(s.Connection, s.TimeoutMs, Emit, ct).ConfigureAwait(false);
-            Log(TrafficKind.Info, $"Reconnected {s.Connection.Describe()}");
+            var reopened = await ModbusConnection.OpenAsync(s, timeoutMs, Emit, ct).ConfigureAwait(false);
+            Log(TrafficKind.Info, $"Reconnected {s.Describe()}");
             return reopened;
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException)
         {
             Log(TrafficKind.Error, $"Reconnect failed: {ex.Message}");
-            PollFailed?.Invoke(this, ex);
+            PollFailed?.Invoke(this, new PollFailure(p.Id, ex));
             return null;
         }
     }

@@ -39,7 +39,7 @@
 
         <!-- Parameters -->
         <Border DockPanel.Dock="Left" Width="270" Margin="0,0,12,0" Padding="12,12,4,12"
-                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <ScrollViewer>
                 <StackPanel Spacing="10" Margin="0,0,14,0">
                     <StackPanel Classes="field">
@@ -88,7 +88,7 @@
         </Border>
 
         <!-- Preview chart -->
-        <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+        <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <Panel>
                 <sp:AvaPlot x:Name="Plot" IsVisible="{Binding HasPreview}" />
                 <TextBlock Text="No generator: choose one to see its curve." Opacity="0.6"

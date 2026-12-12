@@ -45,7 +45,7 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
 
     // ---- live state ----
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RawHex))]
+    [NotifyPropertyChangedFor(nameof(RawHex), nameof(RawSigned), nameof(RawBinary))]
     public partial ushort Raw { get; set; }
 
     [ObservableProperty] public partial string Display { get; set; } = "";
@@ -57,6 +57,16 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
 
     public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? $"Reg {Address}" : Alias;
     public string RawHex => $"0x{Raw:X4}";
+    public short RawSigned => unchecked((short)Raw);
+    /// <summary>16 bits in groups of 4, e.g. "0000 0000 0000 1100".</summary>
+    public string RawBinary
+    {
+        get
+        {
+            var b = Convert.ToString(Raw, 2).PadLeft(16, '0');
+            return $"{b[..4]} {b[4..8]} {b[8..12]} {b[12..]}";
+        }
+    }
     public bool IsMultiWord => RegisterDecoder.WordCount(Format) > 1;
     public bool SupportsScaling => !RegisterDecoder.IsBitPattern(Format);
 
@@ -78,6 +88,37 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
         Offset = other.Offset;
         DecimalsIndex = other.DecimalsIndex;
     }
+
+    /// <summary>The saved form of this row's settings, or null when everything is at its default.</summary>
+    public WorkspaceRegister? ToModel()
+    {
+        var m = new WorkspaceRegister(Address, string.IsNullOrWhiteSpace(Alias) ? null : Alias,
+            string.IsNullOrWhiteSpace(Unit) ? null : Unit, Format, ByteOrder, Scale, Offset,
+            DecimalsIndex > 0 ? DecimalsIndex - 1 : null, AlarmLow, AlarmHigh);
+        return m == new WorkspaceRegister(Address) ? null : m;
+    }
+
+    public void Apply(WorkspaceRegister m)
+    {
+        Alias = m.Alias;
+        Unit = m.Unit;
+        Format = m.Format;
+        ByteOrder = m.ByteOrder;
+        Scale = m.Scale;
+        Offset = m.Offset;
+        DecimalsIndex = m.Decimals is { } d ? Math.Clamp(d, 0, 6) + 1 : 0;
+        AlarmLow = m.AlarmLow;
+        AlarmHigh = m.AlarmHigh;
+    }
+
+    /// <summary>CSV cell for the last sample: the engineering value, else the display text (hex, binary).</summary>
+    /// Uses the row's fixed decimals if set, else 15 significant digits (so 539 × 0.1 is 53.9, not 53.900000000000006).
+    public string CsvValue => Value is not { } v ? Display
+        : DecimalsIndex > 0 ? v.ToString("F" + (DecimalsIndex - 1), CultureInfo.InvariantCulture)
+        : v.ToString("G15", CultureInfo.InvariantCulture);
+
+    /// <summary>CSV column title, e.g. "Voltage L1 [V] (0)".</summary>
+    public string CsvColumn => string.IsNullOrWhiteSpace(Unit) ? $"{DisplayName} ({Address})" : $"{DisplayName} [{Unit}] ({Address})";
 
     /// <summary>Engineering value (scaled) or null if <paramref name="words"/> can't be decoded.</summary>
     public double? Engineering(ReadOnlySpan<ushort> words) =>

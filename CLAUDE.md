@@ -19,9 +19,9 @@ scripts/publish.sh win-x64    # one platform's installer into releases/<rid>/ (V
 
 ## Architecture: how data flows
 
-`MainViewModel` owns one `ModbusPollingService` (master), one `SimulatorViewModel` (with its own `ModbusSimulatorService`) and the MCP server host.
+`MainViewModel` owns the `Connections` tree (`ConnectionViewModel`, each with its own `ModbusPollingService` and one or more `ModbusPollViewModel` polls), `AllPolls`, the open `Documents` (tabs: polls, Graph, Traffic, Slave Simulator, all `IDocument`), one `SimulatorViewModel` and the MCP server host. The toolbar's format buttons and byte-order box act on `ActivePoll` (the selected rows, or all rows when none are selected).
 
-**Master.** The polling loop is `Task.Run` → `ModbusConnection.Open(ConnectionSettings)` → FC01/02/03/04 on a `PeriodicTimer`. `ModbusConnection` hides the transport: serial RTU/ASCII, TCP, or RTU over TCP/UDP. Every transport is an `IStreamResource` wrapped in `TrafficStreamResource`, which captures raw frames; the TCP stream wrappers are in `NetworkStreamResources.cs`. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction. Raw frames from **Send Packet** (`SendRawAsync`) are queued and sent by the loop between poll cycles. Only the polling thread touches the connection.
+**Master.** One polling loop per connection: `Task.Run` → `ModbusConnection.OpenAsync(ConnectionSettings)`, then a scheduler that runs whichever `PollRequest` is most overdue (`SetPolls` replaces the list at any time and wakes the loop; results and failures carry the poll's `Id`, and `ConnectionViewModel` routes them to the poll). `ModbusConnection` hides the transport: serial RTU/ASCII, TCP, or RTU over TCP/UDP. Every transport is an `IStreamResource` wrapped in `TrafficStreamResource`, which captures raw frames; the TCP stream wrappers are in `NetworkStreamResources.cs`. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction. Raw frames from **Send Packet** (`SendRawAsync`) are queued and sent by the loop between polls. Only the polling thread touches the connection.
 
 **Simulator** (`Simulator/`). Runs an NModbus slave network over TCP or serial RTU with several unit IDs. Each slave has a thread-safe `SlaveDataStore`; `MasterWrote` fires only for writes coming from a master. Value generators (`ValueGenerator`: ramp, sine, random, easing) run on a 100 ms `DispatcherTimer` and write words with `RegisterEncoder`, the inverse of `RegisterDecoder`. Adding or removing a slave while running restarts the network (NModbus's slave list isn't thread-safe).
 
@@ -35,7 +35,9 @@ The service publishes events, and each of the three pages takes them onto the UI
 
 **Traffic and analyzer.** `ModbusFrameDecoder` is pure static functions: it checks RTU CRC, ASCII LRC and the TCP MBAP header, and decodes the PDU of FC01–06/15/16 requests, responses and exceptions. `ModbusFrameBuilder` builds frames for Send Packet. A `TrafficEntry` carries `Source` (null = master, `"SIM"` = simulator) and `IsRequest`. Requests and responses are paired **per source**, because master and simulator frames interleave when the master polls the simulator. The simulator's Rx frames are requests: `MainViewModel` sets `IsRequest` when it forwards them.
 
-All of these events fire on the polling thread, **except `Started`**, which `Start()` raises synchronously on the UI thread. The chart depends on this: on `Started` it rebuilds its series from `ModbusPollViewModel.Registers`.
+All of these events fire on the polling thread, **except `Started`**, which `Start()` raises synchronously on the UI thread. The chart plots one `Source` poll (picked on the Graph page) and rebuilds its series from that poll's `Registers` on `RowsRebuilt`.
+
+**Workspace and CSV.** `Models/Workspace.cs` is the saved file (`*.gekpull.json`, System.Text.Json source-generated, enums as strings, `Version` checked on load). Each view model has `ToModel()`/`Apply()`; only registers with non-default settings are saved, including ones outside the current range (from `_rowCache`). Loading closes every connection and starts disconnected; a file that fails to parse leaves the current workspace untouched. `Gekpull <file>` opens a workspace at startup. CSV logging is per poll (`Services/CsvLogger.cs`): it appends one line per successful read, writes a new header when the columns change, and flushes about once a second.
 
 **Register decoding.** Display settings live on `RegisterItemViewModel`, one per address: alias, unit, `DataFormat`, `ByteOrder`, scale/offset, decimals, alarm limits. A row whose format takes N words (32-bit = 2, 64-bit = 4) owns the next N-1 rows, which show as `IsContinuation`. Two methods walk the rows left to right with this rule and must stay in sync:
 - `ModbusPollViewModel.Redecode()` for the table;
@@ -43,7 +45,7 @@ All of these events fire on the polling thread, **except `Started`**, which `Sta
 
 `ByteOrder` applies only to multi-word formats; ABCD is big-endian. Rows are cached by address in `_rowCache`, so settings survive range changes. Don't recreate rows.
 
-**Views.** `MainWindow` wires each page explicitly (`<views:ChartView DataContext="{Binding Chart}"/>`). The template's `ViewLocator` is still registered in `App.axaml`, but nothing relies on it. `AvaPlot` can't be bound, so `ChartView.axaml.cs` drives ScottPlot directly: one `DataLogger` per series with `ManageAxisLimits = false`, and the axes are set centrally in `Render()`. Menus use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that actually work.
+**Views.** Document tabs get their view from `DocumentViewCache` (an `IDataTemplate` that keeps one view per document, so the chart and tables survive tab switches; add new document types there). Connection settings are edited in `ConnectionDialog`, locked while connected. The template's `ViewLocator` is still registered in `App.axaml`, but nothing relies on it. `AvaPlot` can't be bound, so `ChartView.axaml.cs` drives ScottPlot directly: one `DataLogger` per series with `ManageAxisLimits = false`, and the axes are set centrally in `Render()`. Menus use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that actually work.
 
 ## MCP server (Mcp/)
 
@@ -51,7 +53,7 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 - `McpServerHost` runs Kestrel inside the app on loopback only, and rejects requests with a non-loopback `Origin` header (403).
 - `GekpullTools` runs every tool through `Dispatcher.UIThread.InvokeAsync` and the **same view models and commands the UI uses**, so the screen always shows what the AI did. Control actions are also logged in the Traffic tab as `[MCP] ...`.
-- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling` (any transport/FC), `stop_polling`, `configure_register` (display settings). **No MCP tool writes to a real device.** Keep it that way unless a write feature with user confirmation is designed. (The Send Packet window can send FC05/06/15/16; that's a user action.)
+- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling` (any transport/FC; optional `connection`/`poll` names, created if new), `add_poll`, `stop_polling`, `configure_register` (display settings), `save_workspace`, `open_workspace`, `start_csv_log`, `stop_csv_log` (local files, absolute paths only). Tools without names target the active poll and its connection. **No MCP tool writes to a real device.** Keep it that way unless a write feature with user confirmation is designed. (The Send Packet window can send FC05/06/15/16; that's a user action.)
 - Simulator tools (`SimulatorTools`): `sim_get_status`, `sim_start`, `sim_stop`, `sim_add_slave`, `sim_read_registers`, `sim_set_register`, `sim_set_generator`. These only change the simulator's own in-memory registers.
 - `McpServerHost` replaces the generic host's `IHostLifetime` with `NoSignalLifetime`. The default `ConsoleLifetime` takes over SIGTERM/Ctrl+C, and the app would then stop quitting on signals. Keep that override.
 - Throw `McpException` for errors meant for the client. The SDK replaces any other exception's message with "An error occurred invoking ...".
@@ -66,4 +68,4 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 ## Roadmap
 
-Next: connection tree + document tabs (several connections and polls; see `docs/ui-ux-entry-redesign.md`), register inspector cards, toolbar + format buttons → workspace save/load (.json) + CSV logging → write registers from the poll table, bus scanner, scripting.
+Done: connection tree + document tabs, inspector cards, toolbar + format buttons, workspace save/load + CSV logging. Next: simulator setup in the workspace → write registers from the poll table, bus scanner, scripting.

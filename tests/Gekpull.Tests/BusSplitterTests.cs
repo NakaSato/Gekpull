@@ -179,6 +179,73 @@ public class BusSplitterTests
     }
 
     [Fact]
+    public void A_chunk_over_the_buffer_limit_keeps_the_frame_cut_at_its_end()
+    {
+        // review finding: 620 bytes of whole frames, then half a request completed by the next chunk
+        var big = new List<byte>();
+        while (big.Count < 620)
+            big.AddRange([.. ReadReq, .. ReadRsp]);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = s.Add([.. big, .. ReadReq[..4]], 0);
+        frames.AddRange(s.Add(ReadReq[4..], 1 * Ms));
+        frames.AddRange(s.Flush());
+        Assert.All(frames, f => Assert.Equal(BusFrameKind.Frame, f.Kind));
+        Assert.Equal(ReadReq, frames[^1].Data);
+    }
+
+    [Fact]
+    public void A_pause_inside_a_frame_of_known_length_does_not_cut_it()
+    {
+        // a 21-byte response paused 25 ms by the adapter (longer than the 20 ms silence)
+        var rsp = Rtu(0x01, 0x03, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var frames = s.Add(rsp[..10], 0);
+        frames.AddRange(s.Idle(25 * Ms));
+        Assert.Empty(frames);
+        frames.AddRange(s.Add(rsp[10..], 26 * Ms));
+        Assert.Equal(rsp, Assert.Single(frames).Data);
+        // a frame that really stopped is given up after a long silence
+        Assert.Empty(s.Add(ReadReq[..5], 100 * Ms));
+        Assert.Empty(s.Idle(300 * Ms));
+        Assert.Equal(BusFrameKind.BadChecksum, Assert.Single(s.Idle(1200 * Ms)).Kind);
+    }
+
+    [Fact]
+    public void A_read_response_must_have_the_byte_count_asked_for()
+    {
+        // review finding: an unanswered request, then a request at 0x0300 whose length looks like a response
+        var first = Rtu(0x01, 0x03, 0x00, 0x10, 0x00, 0x02);
+        var second = Rtu(0x01, 0x03, 0x03, 0x00, 0x00, 0x01);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var missed = new List<byte>();
+        s.NoResponse += missed.Add;
+        var frames = Feed(s, [(first, 0), (second, 1000)]);
+        Assert.Equal([BusDirection.Request, BusDirection.Request], frames.Select(f => f.Direction));
+        Assert.Equal([(byte)1], missed);
+    }
+
+    [Fact]
+    public void A_write_retried_after_a_timeout_is_a_request_and_its_echo_the_response()
+    {
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence);
+        var missed = new List<byte>();
+        s.NoResponse += missed.Add;
+        var frames = Feed(s, [(WriteReq, 0), (WriteReq, 1000), (WriteReq, 1015), (ReadReq, 1100), (ReadRsp, 1110)]);
+        Assert.Equal([BusDirection.Request, BusDirection.Request, BusDirection.Response, BusDirection.Request, BusDirection.Response],
+            frames.Select(f => f.Direction));
+        Assert.Equal([(byte)2], missed); // only the first try went unanswered
+    }
+
+    [Fact]
+    public void Capture_times_survive_long_sessions()
+    {
+        long threeHours = 3L * 3600 * 1_000_000;
+        Assert.Equal(threeHours, BusCapture.Microseconds(BusCapture.Ticks(threeHours)));
+        long days = 30L * 24 * 3600 * 1_000_000;
+        Assert.Equal(days, BusCapture.Microseconds(BusCapture.Ticks(days)));
+    }
+
+    [Fact]
     public void Silence_threshold_follows_the_baud_rate_with_a_floor()
     {
         Assert.Equal(4.01, BusFrameSplitter.SilenceMs(9600, 11, 0), 2);   // 3.5 characters of 11 bits

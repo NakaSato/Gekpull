@@ -55,9 +55,10 @@ internal partial class CaptureJson : JsonSerializerContext;
 public static class BusCapture
 {
     /// <summary>Stopwatch ticks for a time in microseconds since the capture began (the splitter works in ticks).</summary>
-    public static long Ticks(long us) => us * Stopwatch.Frequency / 1_000_000;
+    public static long Ticks(long us) => (long)((Int128)us * Stopwatch.Frequency / 1_000_000);
 
-    public static long Microseconds(long ticks) => ticks * 1_000_000 / Stopwatch.Frequency;
+    /// <summary>128-bit intermediate: with a 1 GHz Stopwatch (macOS, Linux) ticks × 10⁶ overflows a long after 2.5 hours.</summary>
+    public static long Microseconds(long ticks) => (long)((Int128)ticks * 1_000_000 / Stopwatch.Frequency);
 
     /// <summary>Splits saved chunks again with <paramref name="framing"/>; frame ticks count from the capture's start (0).</summary>
     public static List<BusFrame> Split(IEnumerable<CaptureChunk> chunks, FrameProtocol framing, int baud, double bitsPerChar,

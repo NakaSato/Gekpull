@@ -57,7 +57,27 @@ public sealed class BusFrameSplitter
     /// <summary>The longest frame Modbus allows is 256 bytes (RTU) or 513 characters (ASCII); past this, stop waiting.</summary>
     private int MaxBuffered => _protocol == FrameProtocol.Ascii ? 1100 : 600;
 
-    private sealed record Pending(byte Slave, byte Function, long EndTicks, ModbusRequestInfo? Info);
+    private sealed record Pending(byte Slave, byte Function, long EndTicks, ModbusRequestInfo? Info, byte[] Bin);
+
+    /// <summary>How hard a split may cut what is buffered.</summary>
+    private enum Force
+    {
+        /// <summary>Wait for more bytes for anything incomplete.</summary>
+        None,
+        /// <summary>The line went quiet: end frames whose length the bytes don't tell; frames of known length keep waiting.</summary>
+        Silence,
+        /// <summary>End everything (long silence, end of capture).</summary>
+        All,
+    }
+
+    /// <summary>
+    /// A frame whose length is known but whose bytes stopped coming is cut after this long: USB adapters and the OS can
+    /// pause a frame for tens of milliseconds, and the ASCII serial specification allows 1 s between characters.
+    /// </summary>
+    private readonly long _longSilenceTicks = System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>An echo answer (FC05/06/08) that arrives later than this is taken for the master retrying the request.</summary>
+    private readonly long _echoWindowTicks = System.Diagnostics.Stopwatch.Frequency;
 
     /// <param name="silenceTicks">A gap this long (in Stopwatch ticks) ends a frame whose length the bytes don't tell.</param>
     public BusFrameSplitter(FrameProtocol protocol, long silenceTicks)
@@ -77,14 +97,14 @@ public sealed class BusFrameSplitter
         var output = new List<BusFrame>();
         if (chunk.IsEmpty)
             return output;
-        // a gap before this chunk ends whatever was waiting (FR-3)
+        // a gap before this chunk ends whatever was waiting for it (FR-3)
         if (_buf.Count > 0 && ticks - _lastTicks >= _silenceTicks)
-            Split(output, final: true);
+            Split(output, ticks - _lastTicks >= _longSilenceTicks ? Force.All : Force.Silence);
         _chunks.Add((_buf.Count, ticks));
         foreach (var b in chunk)
             _buf.Add(b);
         _lastTicks = ticks;
-        Split(output, final: _buf.Count > MaxBuffered);
+        Split(output, Force.None);
         return output;
     }
 
@@ -93,7 +113,7 @@ public sealed class BusFrameSplitter
     {
         var output = new List<BusFrame>();
         if (_buf.Count > 0 && nowTicks - _lastTicks >= _silenceTicks)
-            Split(output, final: true);
+            Split(output, nowTicks - _lastTicks >= _longSilenceTicks ? Force.All : Force.Silence);
         return output;
     }
 
@@ -101,25 +121,29 @@ public sealed class BusFrameSplitter
     public List<BusFrame> Flush()
     {
         var output = new List<BusFrame>();
-        Split(output, final: true);
+        Split(output, Force.All);
         return output;
     }
 
     // ---------- splitting ----------
 
-    private void Split(List<BusFrame> output, bool final)
+    private void Split(List<BusFrame> output, Force force)
     {
         if (_protocol == FrameProtocol.Ascii)
-            SplitAscii(output, final);
+            SplitAscii(output, force);
         else
-            SplitRtu(output, final);
+            SplitRtu(output, force);
     }
 
-    private void SplitRtu(List<BusFrame> output, bool final)
+    private void SplitRtu(List<BusFrame> output, Force force)
     {
         while (_buf.Count > 0)
         {
             var span = AsSpan();
+            // past the longest possible frame nothing is worth waiting for, but only while it is that long:
+            // once the head is cut, the frame left at the end may still be completed by the next chunk
+            bool final = force == Force.All || span.Length > MaxBuffered;
+            bool silence = final || force == Force.Silence;
             // 1. a valid frame at the head
             var head = Candidates(span);
             int? valid = null;
@@ -166,7 +190,7 @@ public sealed class BusFrameSplitter
             }
 
             // 3. nothing valid in the buffer: wait for more, or (on silence) take it all
-            if (!final)
+            if (!silence)
                 return;
             Emit(output, span.Length, ClassifyPiece(span, head));
         }
@@ -210,15 +234,16 @@ public sealed class BusFrameSplitter
 
     // ---------- ASCII ----------
 
-    private void SplitAscii(List<BusFrame> output, bool final)
+    private void SplitAscii(List<BusFrame> output, Force force)
     {
         while (_buf.Count > 0)
         {
             var span = AsSpan();
+            bool final = force == Force.All || span.Length > MaxBuffered;
             int colon = span.IndexOf((byte)':');
             if (colon < 0)
             {
-                if (!final && span.Length < MaxBuffered)
+                if (!final && force != Force.Silence)
                     return;
                 Emit(output, span.Length, BusFrameKind.Garbage);
                 continue;
@@ -242,8 +267,8 @@ public sealed class BusFrameSplitter
                 Emit(output, restart + 1, BusFrameKind.BadChecksum); // cut short by the next ':'
                 continue;
             }
-            if (!final && span.Length < MaxBuffered)
-                return;
+            if (!final)
+                return; // a frame in progress: characters may pause (up to 1 s in the ASCII specification)
             Emit(output, span.Length, BusFrameKind.BadChecksum); // no CRLF before the line went quiet
         }
     }
@@ -320,7 +345,14 @@ public sealed class BusFrameSplitter
         int? rspLen = ModbusFrameDecoder.ExpectedResponseLength(FrameProtocol.Rtu, rtu);
         bool fitsResponse = rspLen == rtu.Length || rspLen is null && fc is 8;
         bool answersPending = _pending is { } p && p.Slave == slave && slave != 0 && (fc == p.Function || fc == (p.Function | 0x80));
-
+        if (answersPending && fc is >= 1 and <= 4 && _pending!.Info is { } asked && rtu.Length > 3)
+        {
+            // FR-4: a read response's byte count must match the quantity asked for
+            int expected = fc <= 2 ? (asked.Quantity + 7) / 8 : 2 * asked.Quantity;
+            answersPending = rtu[2] == expected;
+        }
+        if (answersPending && fc is 5 or 6 or 8 && bin.AsSpan().SequenceEqual(_pending!.Bin) && start - _pending.EndTicks >= _echoWindowTicks)
+            answersPending = false; // the same bytes again much later: the master retrying, not the device's echo
         var frame = new BusFrame(start, end, data, BusFrameKind.Frame, BusDirection.Unknown) { Slave = slave, Function = fc };
         if (answersPending && (fitsResponse || (fc & 0x80) != 0 || !fitsRequest))
         {
@@ -334,7 +366,7 @@ public sealed class BusFrameSplitter
             if (_pending is { } unanswered)
                 NoResponse?.Invoke(unanswered.Slave);
             var info = ModbusFrameDecoder.Decode(FrameProtocol.Rtu, [.. bin, .. Crc(bin)], isRequest: true).Request;
-            _pending = slave == 0 ? null : new Pending(slave, fc, end, info); // broadcasts get no answer (FR-6)
+            _pending = slave == 0 ? null : new Pending(slave, fc, end, info, bin); // broadcasts get no answer (FR-6)
             return frame with { Direction = BusDirection.Request };
         }
         return fitsResponse || (fc & 0x80) != 0 ? frame with { Direction = BusDirection.Response } : frame;

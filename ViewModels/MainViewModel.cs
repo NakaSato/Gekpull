@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -330,7 +331,71 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
 
     public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
         AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null,
-        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null);
+        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null, LayoutToModel());
+
+    // ---------- layout: open tabs and the window ----------
+
+    /// <summary>Set by the main window: its current size and place, for saving. Null in tests (no window).</summary>
+    public Func<WorkspaceWindow?>? CaptureWindow { get; set; }
+
+    /// <summary>Raised when a loaded workspace carries a window layout; the main window applies it.</summary>
+    public event EventHandler<WorkspaceWindow>? WindowLayoutRequested;
+
+    public WorkspaceLayout LayoutToModel()
+    {
+        var docs = Documents.Select(DocumentToModel).OfType<WorkspaceDocument>().ToList();
+        int active = ActiveDocument is { } a ? Math.Max(0, Documents.Where(d => DocumentToModel(d) is not null).ToList().IndexOf(a)) : 0;
+        return new WorkspaceLayout([.. docs], active, CaptureWindow?.Invoke());
+    }
+
+    private WorkspaceDocument? DocumentToModel(IDocument d) => d switch
+    {
+        ModbusPollViewModel p => new("Poll", p.Connection.Name, p.Name),
+        SimulatorViewModel s => new("Simulator", Name: s.Name),
+        ChartViewModel => new("Graph"),
+        TrafficViewModel => new("Traffic"),
+        ScriptsViewModel => new("Scripts"),
+        ConverterViewModel => new("Converter"),
+        DeviceFunctionsViewModel f => new("DeviceFunctions", f.Connection?.Name),
+        ScannerViewModel s => new("Scanner", s.Connection?.Name),
+        _ => null,
+    };
+
+    /// <summary>Opens the saved tabs in order and selects the saved active one. False when none could be opened.</summary>
+    private bool ApplyLayout(WorkspaceLayout layout)
+    {
+        ConnectionViewModel? Conn(string? name) => Connections.FirstOrDefault(c => c.Name == name);
+        var opened = new List<IDocument?>();
+        foreach (var d in layout.Documents)
+        {
+            IDocument? doc = d.Kind switch
+            {
+                "Poll" => Conn(d.Connection)?.Polls.FirstOrDefault(p => p.Name == d.Name),
+                "Simulator" => Simulators.FirstOrDefault(s => s.Name == d.Name),
+                "Graph" => Chart,
+                "Traffic" => Traffic,
+                "Scripts" => Scripts,
+                "Converter" => Converter,
+                "DeviceFunctions" => DeviceFunctions,
+                "Scanner" => Scanner,
+                _ => null, // a kind from a newer version
+            };
+            if (doc == DeviceFunctions)
+                DeviceFunctions.Connection = Conn(d.Connection) ?? Connections.FirstOrDefault();
+            if (doc == Scanner)
+                Scanner.Connection = Conn(d.Connection) ?? Connections.FirstOrDefault();
+            if (doc is not null && !Documents.Contains(doc))
+                Documents.Add(doc);
+            opened.Add(doc);
+        }
+        if (Documents.Count == 0)
+            return false;
+        var active = layout.Active >= 0 && layout.Active < opened.Count ? opened[layout.Active] : null;
+        ActiveDocument = active ?? Documents[0];
+        if (ActiveDocument is ModbusPollViewModel poll)
+            SelectedTreeItem = poll;
+        return true;
+    }
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -381,11 +446,16 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
             AddConnection().AddPoll();
         if (ws.Chart is { } chart)
             Chart.Apply(chart);
-        if (AllPolls.FirstOrDefault() is { } first)
+        if (ws.Layout is not null)
+            foreach (var d in Documents.ToList())
+                Close(d); // a saved layout decides what is open (older files keep today's tabs)
+        if (!(ws.Layout is { } layout && ApplyLayout(layout)) && AllPolls.FirstOrDefault() is { } first)
         {
             Open(first);
             SelectedTreeItem = first;
         }
+        if (ws.Layout?.Window is { } window)
+            WindowLayoutRequested?.Invoke(this, window);
         WorkspacePath = path;
         Notice = $"Opened {Path.GetFileName(path)}";
         Traffic.Note($"Workspace {path}: {Connections.Count} connection(s), {AllPolls.Count} poll(s)");

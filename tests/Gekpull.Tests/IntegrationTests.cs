@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.Controls;
 using Gekpull.Models;
 using NModbus;
 using Gekpull.Services;
@@ -330,6 +332,98 @@ public sealed class IntegrationTests : IAsyncDisposable
         finally
         {
             _vm.StopWriteLog();
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Workspace_restores_open_tabs_and_the_window()
+    {
+        var second = Conn.AddPoll("Inputs");
+        var lineB = _vm.AddSimulatorNetwork(open: false);
+        lineB.Name = "Line B";
+        foreach (var d in _vm.Documents.ToList())
+            _vm.CloseDocumentCommand.Execute(d);
+        _vm.Open(_vm.Chart);
+        _vm.Open(second);
+        _vm.Open(lineB);
+        _vm.SelectedConnection = Conn;
+        _vm.OpenScannerCommand.Execute(null);
+        _vm.Open(second); // the active tab
+        var window = new WorkspaceWindow(1500, 900, 40, 60, Maximized: false, TreeWidth: 300);
+        _vm.CaptureWindow = () => window;
+
+        var layout = _vm.LayoutToModel();
+        Assert.Equal(
+            [new WorkspaceDocument("Graph"), new WorkspaceDocument("Poll", "Conn 1", "Inputs"),
+             new WorkspaceDocument("Simulator", Name: "Line B"), new WorkspaceDocument("Scanner", "Conn 1")],
+            layout.Documents);
+        Assert.Equal(1, layout.Active);
+        Assert.Equal(window, layout.Window);
+
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-layout-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+            await _vm.NewWorkspaceCommand.ExecuteAsync(null);
+            WorkspaceWindow? applied = null;
+            _vm.WindowLayoutRequested += (_, w) => applied = w;
+            _vm.Open(_vm.Traffic); // not in the saved layout: closed on load
+
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal(["Graph", "Inputs", "Line B", "Scanner"], _vm.Documents.Select(d => d.DocTitle == "Bus Scanner" ? "Scanner" : d is ModbusPollViewModel p ? p.Name : d is SimulatorViewModel sv ? sv.Name : d.DocTitle));
+            Assert.Equal("Inputs", Assert.IsType<ModbusPollViewModel>(_vm.ActiveDocument).Name);
+            Assert.Same(_vm.ActiveDocument, _vm.SelectedTreeItem);
+            Assert.Same(_vm.Connections[0], _vm.Scanner.Connection);
+            Assert.Equal(window, applied);
+
+            // a tab whose poll is gone is skipped; an unknown kind (newer version) too
+            var ws = await Workspace.LoadAsync(path);
+            await (ws with { Layout = ws.Layout! with { Documents = [new("Poll", "Conn 1", "Gone"), new("Hologram"), new("Traffic")], Active = 0 } })
+                .SaveAsync(path);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Same(_vm.Traffic, Assert.Single(_vm.Documents));
+            Assert.Same(_vm.Traffic, _vm.ActiveDocument);
+
+            // an older file without a layout opens the first poll, as before
+            await (ws with { Layout = null }).SaveAsync(path);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal("Poll 1", Assert.IsType<ModbusPollViewModel>(_vm.ActiveDocument).Name);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Main_window_saves_and_applies_its_size_and_tree_width()
+    {
+        var window = new Gekpull.Views.MainWindow { DataContext = _vm, Width = 1240, Height = 760 };
+        window.Show();
+        var body = window.FindControl<Grid>("Body")!;
+        Dispatcher.UIThread.RunJobs();
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-window-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+            var ws = await Workspace.LoadAsync(path);
+            var saved = ws.Layout!.Window!;
+            Assert.Equal((1240.0, 760.0, 250.0, false), (saved.Width, saved.Height, saved.TreeWidth, saved.Maximized));
+
+            await (ws with { Layout = ws.Layout with { Window = saved with { Width = 1100, Height = 700, TreeWidth = 320 } } }).SaveAsync(path);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal((1100.0, 700.0), (window.Width, window.Height));
+            Assert.Equal(320, body.ColumnDefinitions[0].Width.Value);
+
+            // a damaged size is ignored rather than shrinking the window to nothing
+            await (ws with { Layout = ws.Layout with { Window = saved with { Width = 10, Height = 5 } } }).SaveAsync(path);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal(1100, window.Width);
+        }
+        finally
+        {
+            window.Close();
             File.Delete(path);
         }
     }

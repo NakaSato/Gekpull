@@ -251,7 +251,7 @@
             </DockPanel>
         </Border>
 
-        <Grid ColumnDefinitions="250,4,*">
+        <Grid x:Name="Body" ColumnDefinitions="250,4,*">
             <!-- Connection tree -->
             <DockPanel Grid.Column="0">
                 <TextBlock DockPanel.Dock="Top" Text="CONNECTIONS" FontSize="11" FontWeight="SemiBold" Opacity="0.6" Margin="12,10,0,4" />

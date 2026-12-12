@@ -14,6 +14,15 @@ using NModbus.Serial;
 
 namespace Gekpull.Services;
 
+/// <summary>
+/// Outcome of <see cref="ModbusConnection.ExchangePdu"/>: the response PDU (function code first; an exception
+/// response is turned into <see cref="Error"/>), or the error.
+/// </summary>
+public sealed record PduExchangeResult(byte[]? Response, TimeSpan Elapsed, string? Error)
+{
+    public bool Ok => Error is null && Response is not null;
+}
+
 /// <summary>Outcome of a raw request sent with <see cref="ModbusConnection.ExchangeRaw"/>.</summary>
 public sealed record RawExchangeResult(byte[] Sent, byte[]? Response, TimeSpan Elapsed, string? Error)
 {
@@ -215,7 +224,7 @@ public sealed class ModbusConnection : IDisposable
     /// until a complete frame for this connection's framing has arrived, or the line goes quiet after some bytes,
     /// or <paramref name="timeoutMs"/> passes with no bytes. Tx/Rx are logged to Traffic like any other frame.
     /// </summary>
-    public RawExchangeResult ExchangeRaw(byte[] wire, int timeoutMs)
+    public RawExchangeResult ExchangeRaw(byte[] wire, int timeoutMs, string label = "Send Packet")
     {
         DiscardInBuffer();
         var sw = Stopwatch.StartNew();
@@ -264,8 +273,42 @@ public sealed class ModbusConnection : IDisposable
         if (error is null && rx.Count == 0)
             error = $"Timeout: no response within {timeoutMs} ms";
         if (error is not null)
-            _sink(new TrafficEntry(DateTime.Now, TrafficKind.Error, Message: $"Send Packet: {error}"));
+            _sink(new TrafficEntry(DateTime.Now, TrafficKind.Error, Message: $"{label}: {error}"));
         return new RawExchangeResult(wire, rx.Count > 0 ? [.. rx] : null, sw.Elapsed, error);
+    }
+
+    private ushort _transactionId;
+
+    /// <summary>
+    /// Sends one request PDU to <paramref name="slave"/> in this connection's framing and returns the response PDU
+    /// after checking its CRC/LRC/MBAP, slave and function code. For functions NModbus doesn't support
+    /// (FC08, FC11, FC17, FC22, FC43…). With <paramref name="noResponse"/>, success is the silence after sending.
+    /// </summary>
+    public PduExchangeResult ExchangePdu(byte slave, byte[] pdu, int timeoutMs, bool noResponse = false)
+    {
+        var frame = ModbusFrameBuilder.Frame(Framing, slave, pdu, ++_transactionId);
+        string label = $"FC{pdu[0]:D2}";
+        var raw = ExchangeRaw(ModbusFrameBuilder.ToWire(Framing, frame), noResponse ? Math.Min(timeoutMs, 300) : timeoutMs, label);
+        if (noResponse)
+            return raw.Response is null
+                ? new PduExchangeResult([], raw.Elapsed, null)
+                : new PduExchangeResult(null, raw.Elapsed, "The device answered, but this request expects no response.");
+        if (raw.Response is not { } rx)
+            return new PduExchangeResult(null, raw.Elapsed, raw.Error ?? "No response");
+        if (!ModbusFrameDecoder.TryUnwrap(Framing, rx, out byte from, out byte[] reply, out string check, out bool bad, out ushort? tid) || bad)
+            return new PduExchangeResult(null, raw.Elapsed, $"Bad response: {check}");
+        if (from != slave)
+            return new PduExchangeResult(null, raw.Elapsed, $"Response from slave {from}, not {slave}");
+        if (Framing == FrameProtocol.Tcp && tid != _transactionId)
+            return new PduExchangeResult(null, raw.Elapsed, $"Response has transaction ID {tid}, expected {_transactionId}");
+        if (reply.Length == 0 || (reply[0] & 0x7F) != pdu[0])
+            return new PduExchangeResult(null, raw.Elapsed, $"Response is for FC{(reply.Length > 0 ? reply[0] & 0x7F : 0):D2}, not FC{pdu[0]:D2}");
+        if ((reply[0] & 0x80) != 0)
+        {
+            byte code = reply.Length > 1 ? reply[1] : (byte)0;
+            return new PduExchangeResult(null, raw.Elapsed, $"Slave exception {code}: {ModbusFrameDecoder.ExceptionName(code)}");
+        }
+        return new PduExchangeResult(reply, raw.Elapsed, null);
     }
 
     public void Dispose()

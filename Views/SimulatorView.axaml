@@ -132,6 +132,33 @@
           </TabStrip>
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <Button Content="Identity…" Margin="0,0,8,0"
+                    ToolTip.Tip="What this slave reports for FC43/14 Read Device Identification and FC17 Report Server ID">
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <Grid ColumnDefinitions="150,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
+                    <TextBlock Text="VendorName (0)" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding VendorName}" />
+                    <TextBlock Grid.Row="1" Text="ProductCode (1)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProductCode}" />
+                    <TextBlock Grid.Row="2" Text="Revision (2)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Revision}" />
+                    <TextBlock Grid.Row="3" Text="VendorUrl (3)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding VendorUrl}" />
+                    <TextBlock Grid.Row="4" Text="ProductName (4)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ProductName}" />
+                    <TextBlock Grid.Row="5" Text="ModelName (5)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ModelName}" />
+                    <TextBlock Grid.Row="6" Text="UserApplication (6)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding UserApplicationName}" />
+                    <TextBlock Grid.Row="7" Text="Server ID (FC17)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="7" Grid.Column="1" Value="{Binding ServerId}" Minimum="0" Maximum="255" FormatString="0"
+                                   PlaceholderText="unit ID" />
+                    <CheckBox Grid.Row="8" Grid.Column="1" Content="Run indicator ON" IsChecked="{Binding RunIndicator}" />
+                  </Grid>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
             <TextBlock Text="Registers" VerticalAlignment="Center" Opacity="0.8" />
             <TextBox Text="{Binding RegisterCount}" Width="80"
                      ToolTip.Tip="Addresses 0 to count-1. Reads past the end get exception 02 (illegal data address)." />

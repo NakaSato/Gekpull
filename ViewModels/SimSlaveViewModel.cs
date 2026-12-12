@@ -34,6 +34,51 @@ public partial class SimSlaveViewModel : ViewModelBase
     public SlaveDataStore Store { get; }
     public byte UnitId { get; }
 
+    // ---- identity (FC43/14 objects, FC17) ----
+    [ObservableProperty] public partial string VendorName { get; set; } = new SlaveIdentity().VendorName;
+    [ObservableProperty] public partial string ProductCode { get; set; } = new SlaveIdentity().ProductCode;
+    [ObservableProperty] public partial string Revision { get; set; } = new SlaveIdentity().Revision;
+    [ObservableProperty] public partial string VendorUrl { get; set; } = "";
+    [ObservableProperty] public partial string ProductName { get; set; } = new SlaveIdentity().ProductName;
+    [ObservableProperty] public partial string ModelName { get; set; } = new SlaveIdentity().ModelName;
+    [ObservableProperty] public partial string UserApplicationName { get; set; } = "";
+    /// <summary>FC17 server ID; empty = the unit ID.</summary>
+    [ObservableProperty] public partial byte? ServerId { get; set; }
+    [ObservableProperty] public partial bool RunIndicator { get; set; } = true;
+
+    partial void OnVendorNameChanged(string value) => PushIdentity();
+    partial void OnProductCodeChanged(string value) => PushIdentity();
+    partial void OnRevisionChanged(string value) => PushIdentity();
+    partial void OnVendorUrlChanged(string value) => PushIdentity();
+    partial void OnProductNameChanged(string value) => PushIdentity();
+    partial void OnModelNameChanged(string value) => PushIdentity();
+    partial void OnUserApplicationNameChanged(string value) => PushIdentity();
+    partial void OnServerIdChanged(byte? value) => PushIdentity();
+    partial void OnRunIndicatorChanged(bool value) => PushIdentity();
+
+    /// <summary>The identity as the store serves it (the store is read by the network threads).</summary>
+    private SlaveIdentity CurrentIdentity => new(VendorName ?? "", ProductCode ?? "", Revision ?? "", VendorUrl ?? "",
+        ProductName ?? "", ModelName ?? "", UserApplicationName ?? "", ServerId, RunIndicator);
+
+    private void PushIdentity()
+    {
+        if (Store is not null)
+            Store.Identity = CurrentIdentity;
+    }
+
+    private void ApplyIdentity(SlaveIdentity id)
+    {
+        VendorName = id.VendorName;
+        ProductCode = id.ProductCode;
+        Revision = id.Revision;
+        VendorUrl = id.VendorUrl;
+        ProductName = id.ProductName;
+        ModelName = id.ModelName;
+        UserApplicationName = id.UserApplicationName;
+        ServerId = id.ServerId;
+        RunIndicator = id.RunIndicator;
+    }
+
     public ObservableCollection<SimRegisterViewModel> HoldingRows { get; } = [];
     public ObservableCollection<SimRegisterViewModel> InputRows { get; } = [];
 
@@ -166,7 +211,8 @@ public partial class SimSlaveViewModel : ViewModelBase
 
     public WorkspaceSimSlave ToModel() => new(UnitId, RegisterCount,
         Saved(SimTable.HoldingRegisters), Saved(SimTable.InputRegisters),
-        OnAddresses(Store.Coils), OnAddresses(Store.DiscreteInputs));
+        OnAddresses(Store.Coils), OnAddresses(Store.DiscreteInputs),
+        CurrentIdentity == new SlaveIdentity() ? null : CurrentIdentity);
 
     private WorkspaceSimRegister[] Saved(SimTable table)
     {
@@ -184,6 +230,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     /// <summary>Restores saved registers (the slave was just created with the saved register count).</summary>
     public void Apply(WorkspaceSimSlave m)
     {
+        if (m.Identity is { } id)
+            ApplyIdentity(id);
         Apply(SimTable.HoldingRegisters, m.Holding);
         Apply(SimTable.InputRegisters, m.Input);
         foreach (var a in m.Coils ?? [])

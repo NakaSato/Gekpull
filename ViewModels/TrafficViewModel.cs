@@ -13,7 +13,7 @@ namespace Gekpull.ViewModels;
 
 /// <summary>
 /// Communication traffic page and protocol analyzer: every Tx/Rx frame as hex next to its decoded meaning
-/// (RTU CRC, ASCII LRC, TCP MBAP; FC01-06/15/16 requests, responses and exceptions). Entries are queued from the
+/// (RTU CRC, ASCII LRC, TCP MBAP; FC01-06/08/11/15/16/17/22/23/43 requests, responses and exceptions). Entries are queued from the
 /// polling thread and added in batches every 100 ms, so the UI keeps up even at fast poll rates.
 /// </summary>
 public partial class TrafficViewModel : ViewModelBase, IDocument

@@ -5,7 +5,7 @@ namespace Gekpull.Simulator;
 
 public enum SimTable { Coils, DiscreteInputs, InputRegisters, HoldingRegisters }
 
-/// <summary>A write made by a Modbus master (FC05/06/15/16/23). Raised on the slave network's thread.</summary>
+/// <summary>A write made by a Modbus master (FC05/06/15/16/22/23). Raised on the slave network's thread.</summary>
 public sealed record MasterWriteEventArgs(SimTable Table, ushort StartAddress, int Count);
 
 /// <summary>
@@ -54,6 +54,19 @@ public sealed class SimPointSource<T>(SimTable table, int count) : IPointSource<
             points.CopyTo(_points, startAddress);
         }
         MasterWrote?.Invoke(this, new MasterWriteEventArgs(Table, startAddress, points.Length));
+    }
+
+    /// <summary>A master's read-modify-write of one point (FC22), atomic against every other access. Raises <see cref="MasterWrote"/>.</summary>
+    public T Modify(ushort address, Func<T, T> change)
+    {
+        T value;
+        lock (_lock)
+        {
+            Check(address, 1);
+            value = _points[address] = change(_points[address]);
+        }
+        MasterWrote?.Invoke(this, new MasterWriteEventArgs(Table, address, 1));
+        return value;
     }
 
     /// <summary>Local write (UI, generators, MCP). Points past the end are dropped. Doesn't raise <see cref="MasterWrote"/>.</summary>
@@ -110,6 +123,12 @@ public sealed class SlaveDataStore : ISlaveDataStore
     public event EventHandler<MasterWriteEventArgs>? MasterWrote;
 
     public int Count => Holding.Count;
+
+    /// <summary>What FC43/14 and FC17 report. Replace as a whole; read by the network threads.</summary>
+    public SlaveIdentity Identity { get; set; } = new();
+
+    /// <summary>FC08/FC11 counters and listen-only mode.</summary>
+    public SlaveCounters Counters { get; } = new();
 
     public void Resize(int count)
     {

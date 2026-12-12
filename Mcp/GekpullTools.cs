@@ -335,6 +335,38 @@ public sealed class GekpullTools(MainViewModel main)
         return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds))]);
     });
 
+    [McpServerTool(Name = "read_device_info", ReadOnly = true, Idempotent = true)]
+    [Description("Ask a device who it is: FC43/14 Read Device Identification (vendor, product code, revision…), " +
+                 "and optionally FC17 Report Server ID and FC11 Get Comm Event Counter (serial-line functions; Modbus TCP " +
+                 "devices often answer exception 01). Read-only. Shows the results in the Device Functions tab.")]
+    public Task<DeviceInfoDto> ReadDeviceInfo(
+        [Description("Slave/unit ID, 1-255.")] int slave,
+        [Description("Connection name (default: the active poll's connection). Must be connected.")] string? connection = null,
+        [Description("FC43/14 read code: 1 basic (objects 0-2), 2 regular (0-6, default), 3 extended.")] int code = 2,
+        [Description("Also send FC17 and FC11 (default true).")] bool serialFunctions = true) => Ui(async () =>
+    {
+        if (slave is < 1 or > 255) throw new McpException("slave must be 1-255");
+        if (code is < 1 or > 3) throw new McpException("code must be 1, 2 or 3");
+        var conn = FindConnection(connection);
+        if (!conn.IsOpen) throw new McpException($"'{conn.Name}' is not connected. Call start_polling first.");
+        var df = main.DeviceFunctions;
+        df.Connection = conn;
+        df.SlaveId = (byte)slave;
+        df.DeviceIdCode = df.DeviceIdCodes.First(c => c.Code == code);
+        main.Open(df);
+        main.Traffic.Note($"[MCP] read_device_info {conn.Name} slave {slave}");
+        await df.ReadDeviceIdCommand.ExecuteAsync(null);
+        string? serverId = null, events = null;
+        if (serialFunctions)
+        {
+            await df.ReadServerIdCommand.ExecuteAsync(null);
+            await df.ReadEventCounterCommand.ExecuteAsync(null);
+            serverId = df.ServerIdText;
+            events = df.EventCounterText;
+        }
+        return new DeviceInfoDto(df.DeviceIdObjects.ToDictionary(o => o.Name, o => o.Value), df.DeviceIdStatus, serverId, events);
+    });
+
     // ---------- workspace & logging (local files only) ----------
 
     [McpServerTool(Name = "save_workspace")]
@@ -460,6 +492,8 @@ public sealed record RegisterDto(int Address, string Name, string? Unit, string 
     int Raw, double? Value, string Display, bool Alarm, bool Continuation, string? Group, string? Comment);
 
 public sealed record ScanDto(string Summary, ProbeDto[] Answered);
+
+public sealed record DeviceInfoDto(System.Collections.Generic.Dictionary<string, string> Identification, string? IdentificationStatus, string? ServerId, string? EventCounter);
 
 public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms);
 

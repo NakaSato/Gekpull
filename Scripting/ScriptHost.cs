@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using Avalonia.Threading;
 using Gekpull.Models;
+using Gekpull.Services;
 using Gekpull.Simulator;
 using Gekpull.ViewModels;
 using Jint;
@@ -37,6 +38,12 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
           write(slave, address, values, opts = {}) { __write(opts.connection ?? null, slave, false, address, Array.isArray(values) ? values : [values], !!opts.multiple); },
           writeValue(slave, address, value, format = 'UInt16', order = 'ABCD', opts = {}) { __write(opts.connection ?? null, slave, false, address, __encode(value, format, order), !!opts.multiple); },
           writeCoil(slave, address, on, opts = {}) { __write(opts.connection ?? null, slave, true, address, [on ? 1 : 0], !!opts.multiple); },
+          maskWrite(slave, address, andMask, orMask, opts = {}) { __pdu(opts.connection ?? null, slave, 22, [address, andMask, orMask], true); },
+          readWrite(slave, readAddress, readCount, writeAddress, values, opts = {}) {
+            return __pdu(opts.connection ?? null, slave, 23, [readAddress, readCount, writeAddress, ...(Array.isArray(values) ? values : [values])], true); },
+          deviceInfo(slave, opts = {}) { return JSON.parse(__pdu(opts.connection ?? null, slave, 43, [opts.code ?? 2], false)); },
+          serverId(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 17, [], false); },
+          eventCounter(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 11, [], false)[1]; },
         };
         const sim = {
           get(unit, address, count = 1, table = 'holding') { return __simGet(unit, address, count, table); },
@@ -84,6 +91,52 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
             var request = new WriteRequest(Byte(slave, "slave"), coils, Word(address, "address"), words, multiple);
             if (Wait(c.Service.WriteAsync(request), ct) is { } error)
                 throw new ScriptError($"Write failed: {error}");
+        }));
+
+        // FC11/17/22/23/43 through the connection loop. FC22 and FC23 write, so they need Allow device writes.
+        engine.SetValue("__pdu", new Func<string?, double, double, JsValue, bool, JsValue>((conn, slave, fc, args, writes) =>
+        {
+            if (writes && !allowWrites)
+                throw new ScriptError("Device writes are off. Tick 'Allow device writes' to let scripts write.");
+            var c = Connection(conn);
+            var a = Words(args);
+            byte[] pdu = (int)fc switch
+            {
+                22 when a.Length == 3 => ModbusFunctions.MaskWrite(a[0], a[1], a[2]),
+                22 => throw new ScriptError("maskWrite(slave, address, andMask, orMask)"),
+                23 when a.Length >= 4 => ModbusFunctions.ReadWriteMultiple(a[0], a[1], a[2], a[3..]),
+                23 => throw new ScriptError("readWrite needs at least one value to write"),
+                43 => ModbusFunctions.ReadDeviceId((byte)Math.Clamp((int)a[0], 1, 3)),
+                17 => ModbusFunctions.ReportServerId(),
+                _ => ModbusFunctions.GetCommEventCounter(),
+            };
+            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes), ct);
+            if (r.Response is not { } reply)
+                throw new ScriptError($"FC{(int)fc:D2} failed: {r.Error}");
+            try
+            {
+                switch ((int)fc)
+                {
+                    case 22:
+                        ModbusFunctions.ParseMaskWrite(reply, pdu);
+                        return JsValue.Undefined;
+                    case 23:
+                        return Arr(ModbusFunctions.ParseReadWriteMultiple(reply, a[1]));
+                    case 43:
+                        var d = ModbusFunctions.ParseReadDeviceId(reply);
+                        return System.Text.Json.JsonSerializer.Serialize(d.Objects.ToDictionary(o => o.Name, o => o.Value),
+                            ScriptJson.Default.DictionaryStringString);
+                    case 17:
+                        return Arr([.. ModbusFunctions.ParseReportServerId(reply).Data.Select(b => (ushort)b)]);
+                    default:
+                        var (status, events) = ModbusFunctions.ParseCommEventCounter(reply);
+                        return Arr([status, events]);
+                }
+            }
+            catch (FormatException ex)
+            {
+                throw new ScriptError($"FC{(int)fc:D2}: {ex.Message}");
+            }
         }));
 
         engine.SetValue("__value", new Func<string, double, bool, JsValue>((poll, address, engineering) => Ui(() =>
@@ -246,3 +299,6 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         return words;
     }
 }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(System.Collections.Generic.Dictionary<string, string>))]
+internal partial class ScriptJson : System.Text.Json.Serialization.JsonSerializerContext;

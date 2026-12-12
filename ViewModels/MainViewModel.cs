@@ -32,6 +32,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Scanner = new ScannerViewModel(this);
         Scripts = new ScriptsViewModel(this);
         Converter = new ConverterViewModel();
+        DeviceFunctions = new DeviceFunctionsViewModel(this);
         // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
         Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
         {
@@ -60,6 +61,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public ScannerViewModel Scanner { get; }
     public ScriptsViewModel Scripts { get; }
     public ConverterViewModel Converter { get; }
+    public DeviceFunctionsViewModel DeviceFunctions { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -221,6 +223,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         if (Scanner.Connection == conn)
             Scanner.Connection = null;
+        if (DeviceFunctions.Connection == conn)
+            DeviceFunctions.Connection = null;
         await conn.DisposeAsync();
         foreach (var p in conn.Polls.ToList())
             conn.Polls.Remove(p);
@@ -380,6 +384,16 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand] private void OpenSimulator() => Open(Simulator);
     [RelayCommand] private void OpenScripts() => Open(Scripts);
     [RelayCommand] private void OpenConverter() => Open(Converter);
+
+    /// <summary>Opens Device Functions on the selected connection (FC08/11/17/22/23/43).</summary>
+    [RelayCommand]
+    private void OpenDeviceFunctions()
+    {
+        DeviceFunctions.Connection = SelectedConnection ?? DeviceFunctions.Connection ?? Connections.FirstOrDefault();
+        if (ActivePoll is { } p && p.Connection == DeviceFunctions.Connection)
+            DeviceFunctions.SlaveId = Math.Max((byte)1, p.SlaveId);
+        Open(DeviceFunctions);
+    }
 
     /// <summary>Opens the bus scanner on the selected connection.</summary>
     [RelayCommand]

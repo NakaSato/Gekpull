@@ -1,0 +1,191 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             xmlns:services="using:Gekpull.Services"
+             x:Class="Gekpull.Views.DeviceFunctionsView"
+             x:DataType="vm:DeviceFunctionsViewModel">
+  <UserControl.Styles>
+      <Style Selector="Border.card">
+          <Setter Property="Padding" Value="14,12" />
+          <Setter Property="CornerRadius" Value="6" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+          <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+          <Setter Property="Margin" Value="0,0,12,12" />
+          <Setter Property="Width" Value="440" />
+          <Setter Property="VerticalAlignment" Value="Top" />
+      </Style>
+      <Style Selector="TextBlock.h">
+          <Setter Property="FontWeight" Value="SemiBold" />
+          <Setter Property="FontSize" Value="15" />
+      </Style>
+      <Style Selector="TextBlock.sub">
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="Opacity" Value="0.7" />
+          <Setter Property="TextWrapping" Value="Wrap" />
+      </Style>
+      <Style Selector="TextBlock.k">
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="Opacity" Value="0.75" />
+      </Style>
+      <Style Selector="SelectableTextBlock.result">
+          <Setter Property="FontFamily" Value="monospace" />
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="TextWrapping" Value="Wrap" />
+      </Style>
+      <Style Selector="Border.warn">
+          <Setter Property="Background" Value="#33F59E0B" />
+          <Setter Property="CornerRadius" Value="4" />
+          <Setter Property="Padding" Value="8,4" />
+      </Style>
+  </UserControl.Styles>
+  <DockPanel Margin="12,10">
+    <!-- target -->
+    <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,10">
+      <WrapPanel>
+        <StackPanel Spacing="4" Margin="0,0,12,0">
+          <TextBlock Classes="k" Text="Connection" />
+          <ComboBox ItemsSource="{Binding Connections}" SelectedItem="{Binding Connection}" MinWidth="240">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ConnectionViewModel">
+                <TextBlock>
+                  <Run Text="{Binding Name}" FontWeight="SemiBold" />
+                  <Run Text="{Binding Status, StringFormat='· {0}'}" />
+                </TextBlock>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Classes="k" Text="Slave ID" />
+          <NumericUpDown Value="{Binding SlaveId}" Minimum="1" Maximum="255" Increment="1" FormatString="0" Width="110" />
+        </StackPanel>
+      </WrapPanel>
+      <Border Classes="warn" IsVisible="{Binding SerialOnlyNote, Converter={x:Static ObjectConverters.IsNotNull}}" HorizontalAlignment="Left">
+        <TextBlock Text="{Binding SerialOnlyNote}" FontSize="12" TextWrapping="Wrap" />
+      </Border>
+    </StackPanel>
+
+    <!-- history -->
+    <Border DockPanel.Dock="Bottom" Height="120" BorderThickness="1" CornerRadius="4" Padding="8,4"
+            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+      <ScrollViewer>
+        <ItemsControl ItemsSource="{Binding History}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <SelectableTextBlock Text="{Binding}" FontFamily="monospace" FontSize="12" TextWrapping="Wrap" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+
+    <ScrollViewer Margin="0,0,0,10">
+      <WrapPanel>
+        <!-- FC43/14 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Read Device Identification · FC43/14" />
+            <TextBlock Classes="sub" Text="Vendor, product code, revision and more, as the device reports them." />
+            <WrapPanel>
+              <ComboBox ItemsSource="{Binding DeviceIdCodes}" SelectedItem="{Binding DeviceIdCode}" MinWidth="220" Margin="0,0,8,0">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:DeviceIdChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <NumericUpDown Value="{Binding DeviceIdObject}" Minimum="0" Maximum="255" FormatString="0" Width="110" Margin="0,0,8,0"
+                             ToolTip.Tip="Object ID for 'One object' (0 VendorName … 6 UserApplicationName)" />
+              <Button Content="Read" Command="{Binding ReadDeviceIdCommand}" Classes="accent" />
+            </WrapPanel>
+            <ItemsControl ItemsSource="{Binding DeviceIdObjects}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="services:DeviceIdObject">
+                  <Grid ColumnDefinitions="170,*" Margin="0,1">
+                    <TextBlock Classes="k" Text="{Binding Name}" />
+                    <SelectableTextBlock Grid.Column="1" Classes="result" Text="{Binding Value}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="sub" Text="{Binding DeviceIdStatus}" />
+          </StackPanel>
+        </Border>
+
+        <!-- FC17 + FC11 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Report Server ID · FC17" />
+            <TextBlock Classes="sub" Text="The device's ID byte, run indicator and any device-specific data." />
+            <Button Content="Read" Command="{Binding ReadServerIdCommand}" />
+            <SelectableTextBlock Classes="result" Text="{Binding ServerIdText}" />
+            <Separator Margin="0,4" />
+            <TextBlock Classes="h" Text="Get Comm Event Counter · FC11" />
+            <TextBlock Classes="sub" Text="How many requests the device completed without an exception." />
+            <Button Content="Read" Command="{Binding ReadEventCounterCommand}" />
+            <SelectableTextBlock Classes="result" Text="{Binding EventCounterText}" />
+          </StackPanel>
+        </Border>
+
+        <!-- FC08 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Diagnostics · FC08" />
+            <TextBlock Classes="sub" Text="Echo test and the device's bus counters. Some sub-functions change the device." />
+            <ComboBox ItemsSource="{Binding Diagnostics}" SelectedItem="{Binding SelectedDiagnostic}" HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DiagnosticChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="k" Text="Data (hex)" VerticalAlignment="Center" />
+              <TextBox Text="{Binding DiagnosticData}" Width="90" FontFamily="monospace" />
+            </StackPanel>
+            <CheckBox IsChecked="{Binding ConfirmDeviceChange}" IsVisible="{Binding DiagnosticChangesDevice}"
+                      Content="I understand this changes the device (listen-only stops it answering until it is restarted)" />
+            <Button Content="Send" Command="{Binding SendDiagnosticCommand}" />
+            <SelectableTextBlock Classes="result" Text="{Binding DiagnosticResult}" />
+          </StackPanel>
+        </Border>
+
+        <!-- FC22 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Mask Write Register · FC22" />
+            <TextBlock Classes="sub" Text="Sets or clears bits of one holding register without touching the others." />
+            <Grid ColumnDefinitions="*,8,*,8,*" RowDefinitions="Auto,Auto">
+              <TextBlock Classes="k" Text="Address" />
+              <TextBlock Classes="k" Grid.Column="2" Text="AND mask (hex)" />
+              <TextBlock Classes="k" Grid.Column="4" Text="OR mask (hex)" />
+              <TextBox Grid.Row="1" Text="{Binding MaskAddress}" />
+              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding AndMask}" FontFamily="monospace" />
+              <TextBox Grid.Row="1" Grid.Column="4" Text="{Binding OrMask}" FontFamily="monospace" />
+            </Grid>
+            <TextBlock Classes="sub" Text="{Binding MaskPreview}" />
+            <Button Content="Write to device" Command="{Binding MaskWriteCommand}" Classes="accent" />
+            <SelectableTextBlock Classes="result" Text="{Binding MaskResultText}" />
+          </StackPanel>
+        </Border>
+
+        <!-- FC23 -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="Read/Write Multiple Registers · FC23" />
+            <TextBlock Classes="sub" Text="Writes holding registers, then reads holding registers, in one request." />
+            <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto,Auto,Auto">
+              <TextBlock Classes="k" Text="Write at" />
+              <TextBlock Classes="k" Grid.Column="2" Text="Values (decimal or 0x…)" />
+              <TextBox Grid.Row="1" Text="{Binding WriteAddress}" />
+              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding WriteValues}" FontFamily="monospace" PlaceholderText="100 200 0x0A" />
+              <TextBlock Classes="k" Grid.Row="2" Text="Read from" Margin="0,6,0,0" />
+              <TextBlock Classes="k" Grid.Row="2" Grid.Column="2" Text="Read count" Margin="0,6,0,0" />
+              <TextBox Grid.Row="3" Text="{Binding ReadAddress}" />
+              <NumericUpDown Grid.Row="3" Grid.Column="2" Value="{Binding ReadCount}" Minimum="1" Maximum="125" FormatString="0" />
+            </Grid>
+            <Button Content="Write to device and read" Command="{Binding ReadWriteCommand}" Classes="accent" />
+            <SelectableTextBlock Classes="result" Text="{Binding ReadWriteResult}" />
+          </StackPanel>
+        </Border>
+      </WrapPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

@@ -8,8 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Gekpull.Models;
 using Gekpull.Services;
-using NModbus;
-using NModbus.Serial;
+using System.IO;
+using System.Runtime.InteropServices;
 
 namespace Gekpull.Simulator;
 
@@ -36,9 +36,10 @@ public sealed record SimulatorSettings
 }
 
 /// <summary>
-/// Runs an NModbus slave network (TCP or serial RTU) serving several simulated slaves, on a background
-/// task (Task.Run), like <see cref="ModbusPollingService"/>. NModbus reads/writes the <see cref="SlaveDataStore"/>s
-/// on its own threads. Events are raised on background threads, except <see cref="Started"/>,
+/// Serves several simulated slaves over Modbus TCP or serial RTU, on a background task (Task.Run), like
+/// <see cref="ModbusPollingService"/>. The slave logic is <see cref="ModbusSlaveEngine"/> (NModbus's slave can't
+/// serve FC11/FC17: it rejects PDUs without data); this class only frames requests and responses.
+/// Each TCP master gets its own task; they share the thread-safe <see cref="SlaveDataStore"/>s. Events are raised on background threads, except <see cref="Started"/>,
 /// which Start() raises on the caller's (UI) thread.
 /// </summary>
 public sealed class ModbusSimulatorService : IAsyncDisposable
@@ -102,11 +103,11 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         Exception? fatal = null;
         try
         {
-            var factory = new ModbusFactory(logger: new TrafficLogger(m => Log(TrafficKind.Info, m)));
+            var slaves = s.Slaves.ToDictionary(x => x.UnitId, x => x.Store);
             if (s.Transport == SimTransport.Tcp)
-                await RunTcpAsync(factory, s, ct).ConfigureAwait(false);
+                await RunTcpAsync(slaves, s, ct).ConfigureAwait(false);
             else
-                await RunRtuAsync(factory, s, ct).ConfigureAwait(false);
+                await Task.Run(() => RunRtu(slaves, s, ct), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
@@ -124,66 +125,169 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         }
     }
 
-    private async Task RunTcpAsync(ModbusFactory factory, SimulatorSettings s, CancellationToken ct)
+    // ---------- Modbus TCP ----------
+
+    private async Task RunTcpAsync(Dictionary<byte, SlaveDataStore> slaves, SimulatorSettings s, CancellationToken ct)
     {
         var listener = new TcpListener(IPAddress.Parse(s.BindAddress), s.TcpPort);
-        using var network = factory.CreateSlaveNetwork(listener);
-        foreach (var slave in s.Slaves)
-            network.AddSlave(new LoggingSlave(factory.CreateSlave(slave.UnitId, slave.Store), e => Traffic?.Invoke(this, e)));
-
-        listener.Start(); // bind now so a busy port fails here, not inside ListenAsync
+        listener.Start(); // bind now so a busy port fails here
         Log(TrafficKind.Info, $"Simulator listening on {s.Describe()}, unit IDs {UnitList(s)}");
         Listening?.Invoke(this, EventArgs.Empty);
 
-        // NModbus gets its own token: its cancel callback touches the network, so it must run
-        // before the network is disposed (not later, from our caller's Cancel()). Stopping the listener
-        // ends the pending accept; disposing the network closes the master connections.
-        using var listenCts = new CancellationTokenSource();
-        var listen = network.ListenAsync(listenCts.Token);
+        var clients = new List<(TcpClient Client, Task Task)>();
         try
         {
-            await listen.WaitAsync(ct).ConfigureAwait(false);
+            while (true)
+            {
+                var client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                client.NoDelay = true;
+                lock (clients)
+                {
+                    clients.RemoveAll(c => c.Task.IsCompleted);
+                    clients.Add((client, ServeTcpClientAsync(client, slaves, ct)));
+                }
+            }
         }
         finally
         {
-            Quietly(listenCts.Cancel);
             Quietly(listener.Stop);
-            Observe(listen);
+            List<(TcpClient Client, Task Task)> open;
+            lock (clients)
+                open = [.. clients];
+            foreach (var c in open)
+                Quietly(c.Client.Dispose); // ends their pending reads
+            foreach (var c in open)
+                Observe(c.Task);
         }
     }
 
-    private async Task RunRtuAsync(ModbusFactory factory, SimulatorSettings s, CancellationToken ct)
+    /// <summary>One master connection: MBAP header + PDU in, the engine's answer out with the same transaction ID.</summary>
+    private async Task ServeTcpClientAsync(TcpClient client, Dictionary<byte, SlaveDataStore> slaves, CancellationToken ct)
     {
-        using var port = new SerialPort(s.PortName, s.BaudRate, s.Parity, s.DataBits, s.StopBits)
-        {
-            ReadTimeout = 500,
-            WriteTimeout = 500,
-        };
-        port.Open();
-        // Rx bytes collect until the slave writes its response (Write flushes them first) or the buffer is discarded.
-        var stream = new TrafficStreamResource(new SerialPortAdapter(port), FrameProtocol.Rtu, e => Traffic?.Invoke(this, e));
-        var transport = factory.CreateRtuTransport(stream);
-        using var network = factory.CreateSlaveNetwork(transport);
-        foreach (var slave in s.Slaves)
-            network.AddSlave(factory.CreateSlave(slave.UnitId, slave.Store));
-
-        Log(TrafficKind.Info, $"Simulator serving {s.Describe()}, unit IDs {UnitList(s)}");
-        Listening?.Invoke(this, EventArgs.Empty);
-
-        // The serial listen loop blocks on reads (500 ms timeout) and checks the token between frames;
-        // closing the port on stop ends a pending read at once.
-        using var listenCts = new CancellationTokenSource();
-        var listen = Task.Run(() => network.ListenAsync(listenCts.Token), CancellationToken.None);
+        string who = client.Client.RemoteEndPoint?.ToString() ?? "master";
+        Log(TrafficKind.Info, $"Master {who} connected");
         try
         {
-            await listen.WaitAsync(ct).ConfigureAwait(false);
+            var stream = client.GetStream();
+            var header = new byte[7];
+            while (!ct.IsCancellationRequested)
+            {
+                if (!await ReadFullyAsync(stream, header, ct).ConfigureAwait(false))
+                    break; // closed by the master
+                int len = header[4] << 8 | header[5];
+                if (header[2] != 0 || header[3] != 0 || len is < 2 or > 254)
+                {
+                    Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, header, Protocol: FrameProtocol.Tcp));
+                    Log(TrafficKind.Error, $"Bad MBAP header from {who} (protocol {header[2] << 8 | header[3]}, length {len}); closing");
+                    break;
+                }
+                var adu = new byte[6 + len];
+                header.CopyTo(adu, 0);
+                if (!await ReadFullyAsync(stream, adu.AsMemory(7), ct).ConfigureAwait(false))
+                    break;
+                Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, adu, Protocol: FrameProtocol.Tcp));
+
+                var response = ModbusSlaveEngine.Dispatch(slaves, adu[6], adu[7..]);
+                if (response is null)
+                    continue;
+                var reply = ModbusFrameBuilder.Frame(FrameProtocol.Tcp, adu[6], response, (ushort)(adu[0] << 8 | adu[1]));
+                await stream.WriteAsync(reply, ct).ConfigureAwait(false);
+                Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: FrameProtocol.Tcp));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
         }
         finally
         {
-            Quietly(listenCts.Cancel);
-            Quietly(port.Close);
-            Observe(listen);
+            client.Dispose();
+            if (!ct.IsCancellationRequested)
+                Log(TrafficKind.Info, $"Master {who} disconnected");
         }
+    }
+
+    private static async Task<bool> ReadFullyAsync(NetworkStream s, Memory<byte> buffer, CancellationToken ct)
+    {
+        int got = 0;
+        while (got < buffer.Length)
+        {
+            int n = await s.ReadAsync(buffer[got..], ct).ConfigureAwait(false);
+            if (n == 0)
+                return false;
+            got += n;
+        }
+        return true;
+    }
+
+    // ---------- Modbus RTU (serial) ----------
+
+    /// <summary>
+    /// Reads requests off the serial line on this (background) thread. A frame ends when its function code says it
+    /// is complete, or when the line goes quiet (unknown functions, garbage). Frames with a bad CRC count as
+    /// communication errors and get no answer, as on a real bus.
+    /// </summary>
+    private void RunRtu(Dictionary<byte, SlaveDataStore> slaves, SimulatorSettings s, CancellationToken ct)
+    {
+        using var port = new SerialPort(s.PortName, s.BaudRate, s.Parity, s.DataBits, s.StopBits)
+        {
+            ReadTimeout = SilenceMs(s.BaudRate),
+            WriteTimeout = 1000,
+        };
+        port.Open();
+        // No ct.Register(port.Close): closing a SerialPort from another thread while Read is pending can block
+        // (macOS), and Cancel() would block with it. The short ReadTimeout lets this loop see the token instead.
+        Log(TrafficKind.Info, $"Simulator serving {s.Describe()}, unit IDs {UnitList(s)}");
+        Listening?.Invoke(this, EventArgs.Empty);
+
+        var rx = new List<byte>();
+        var buf = new byte[512];
+        while (!ct.IsCancellationRequested)
+        {
+            int n;
+            try
+            {
+                n = port.Read(buf, 0, buf.Length);
+            }
+            catch (TimeoutException)
+            {
+                // silence: whatever is buffered is one frame (of unknown length), or the remains of a broken one
+                if (rx.Count > 0)
+                {
+                    ServeRtuFrame(port, slaves, [.. rx]);
+                    rx.Clear();
+                }
+                continue;
+            }
+            rx.AddRange(buf.AsSpan(0, n));
+            while (ModbusFrameDecoder.ExpectedRequestLength(CollectionsMarshal.AsSpan(rx)) is { } len && rx.Count >= len)
+            {
+                var frame = rx.GetRange(0, len).ToArray();
+                rx.RemoveRange(0, len);
+                ServeRtuFrame(port, slaves, frame);
+            }
+            if (rx.Count > 512)
+                rx.Clear(); // noise
+        }
+    }
+
+    /// <summary>3.5 characters of silence end a frame; at least 20 ms, since OS serial timeouts are coarse.</summary>
+    private static int SilenceMs(int baud) => Math.Max(20, (int)Math.Ceiling(3.5 * 11 * 1000.0 / Math.Max(baud, 300)));
+
+    private void ServeRtuFrame(SerialPort port, Dictionary<byte, SlaveDataStore> slaves, byte[] frame)
+    {
+        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, frame, Protocol: FrameProtocol.Rtu));
+        if (frame.Length < 4 || ModbusFrameDecoder.Crc16(frame.AsSpan(0, frame.Length - 2)) != (ushort)(frame[^2] | frame[^1] << 8))
+        {
+            foreach (var store in slaves.Values)
+                store.Counters.CommError();
+            return;
+        }
+        var response = ModbusSlaveEngine.Dispatch(slaves, frame[0], frame[1..^2]);
+        if (response is null)
+            return;
+        var reply = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, frame[0], response);
+        port.Write(reply, 0, reply.Length);
+        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: FrameProtocol.Rtu));
     }
 
     private static void Quietly(Action a)
@@ -201,51 +305,4 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, kind, Message: message));
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
-
-    /// <summary>
-    /// TCP connections are handled inside NModbus with no stream hook, so this decorator logs each request
-    /// (Rx) and response (Tx) as a Modbus TCP ADU: MBAP header (transaction, protocol 0, length, unit) + PDU.
-    /// </summary>
-    private sealed class LoggingSlave(IModbusSlave inner, Action<TrafficEntry> sink) : IModbusSlave
-    {
-        public byte UnitId => inner.UnitId;
-        public ISlaveDataStore DataStore => inner.DataStore;
-
-        public IModbusMessage ApplyRequest(IModbusMessage request)
-        {
-            sink(new TrafficEntry(DateTime.Now, TrafficKind.Rx, Adu(request.TransactionId, request.SlaveAddress, request.ProtocolDataUnit)));
-            var response = inner.ApplyRequest(request);
-            if (response is not null)
-                sink(new TrafficEntry(DateTime.Now, TrafficKind.Tx, Adu(request.TransactionId, response.SlaveAddress, response.ProtocolDataUnit)));
-            return response!;
-        }
-
-        private static byte[] Adu(ushort transactionId, byte unit, byte[] pdu)
-        {
-            var adu = new byte[7 + pdu.Length];
-            adu[0] = (byte)(transactionId >> 8);
-            adu[1] = (byte)transactionId;
-            int len = pdu.Length + 1;
-            adu[4] = (byte)(len >> 8);
-            adu[5] = (byte)len;
-            adu[6] = unit;
-            pdu.CopyTo(adu, 7);
-            return adu;
-        }
-    }
-
-    /// <summary>
-    /// Forwards NModbus's own Information+ messages (e.g. master connected/closed) to the traffic log.
-    /// Its "TX to Master ..." / "RX from ..." lines repeat the frames already logged, so they're dropped.
-    /// </summary>
-    private sealed class TrafficLogger(Action<string> sink) : IModbusLogger
-    {
-        public bool ShouldLog(LoggingLevel level) => level >= LoggingLevel.Information;
-
-        public void Log(LoggingLevel level, string message)
-        {
-            if (ShouldLog(level) && !message.StartsWith("TX ", StringComparison.Ordinal) && !message.StartsWith("RX ", StringComparison.Ordinal))
-                sink(message);
-        }
-    }
 }

@@ -46,6 +46,10 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         modbus.write(slave, address, word | [words], { multiple })       FC06 / FC16
         modbus.writeValue(slave, address, value, 'Float32', 'ABCD')      encodes, then FC16
         modbus.writeCoil(slave, address, on)                             FC05
+        modbus.maskWrite(slave, address, andMask, orMask)                FC22
+        modbus.readWrite(slave, readAddr, readCount, writeAddr, [words]) FC23 → [words read]
+        modbus.deviceInfo(slave, { code: 2 })   → { VendorName, ProductCode, … }   FC43/14
+        modbus.serverId(slave) → [bytes] (FC17) · modbus.eventCounter(slave) → count (FC11)
         value('Poll 1', address) / raw('Poll 1', address)                a poll's last value (null before the first read)
         sim.get(unit, address, count = 1, 'holding' | 'input')         → [words]
         sim.set(unit, address, value)                                    in the simulator row's format

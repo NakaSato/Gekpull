@@ -384,4 +384,74 @@ public sealed class IntegrationTests : IAsyncDisposable
         chart.Apply([new WorkspaceChartSeries("Conn 1", "Poll 1", 2)]);
         Assert.Equal((ushort)2, Assert.Single(chart.PlottedSeries).Row.Address);
     }
+
+    [AvaloniaFact]
+    public async Task Device_functions_against_the_simulator()
+    {
+        await StartBenchAsync();
+        Unit1.VendorName = "Acme";
+        var df = _vm.DeviceFunctions;
+        _vm.SelectedConnection = Conn;
+        _vm.OpenDeviceFunctionsCommand.Execute(null);
+        Assert.Same(Conn, df.Connection);
+        Assert.NotNull(df.SerialOnlyNote); // Modbus TCP
+
+        await df.ReadDeviceIdCommand.ExecuteAsync(null);
+        Assert.Contains(df.DeviceIdObjects, o => o.Name == "VendorName" && o.Value == "Acme");
+
+        await df.ReadServerIdCommand.ExecuteAsync(null);
+        Assert.StartsWith("Server ID 0x01", df.ServerIdText);
+        await df.ReadEventCounterCommand.ExecuteAsync(null);
+        Assert.Contains("events", df.EventCounterText);
+
+        df.SelectedDiagnostic = df.Diagnostics.First(d => d.Sub == 0);
+        df.DiagnosticData = "A537";
+        await df.SendDiagnosticCommand.ExecuteAsync(null);
+        Assert.Equal("OK · echoed 0xA537", df.DiagnosticResult);
+
+        // listen-only changes the device: needs the confirm box, then the slave goes quiet until restarted
+        df.SelectedDiagnostic = df.Diagnostics.First(d => d.Sub == 4);
+        Assert.False(df.SendDiagnosticCommand.CanExecute(null));
+        df.ConfirmDeviceChange = true;
+        await df.SendDiagnosticCommand.ExecuteAsync(null);
+        Assert.True(Unit1.Store.Counters.ListenOnly);
+        df.SelectedDiagnostic = df.Diagnostics.First(d => d.Sub == 1);
+        df.ConfirmDeviceChange = true;
+        await df.SendDiagnosticCommand.ExecuteAsync(null); // the slave answers 08/01 even in listen-only
+        Assert.False(Unit1.Store.Counters.ListenOnly);
+
+        Unit1.Store.Holding.Set(20, [(ushort)0x0012]);
+        df.MaskAddress = "20";
+        df.AndMask = "00F2";
+        df.OrMask = "0025";
+        await df.MaskWriteCommand.ExecuteAsync(null);
+        Assert.Equal((ushort)0x0017, Unit1.Store.Holding.Snapshot(20, 1)[0]);
+
+        df.WriteAddress = "30";
+        df.WriteValues = "5 6";
+        df.ReadAddress = "29";
+        df.ReadCount = 3;
+        await df.ReadWriteCommand.ExecuteAsync(null);
+        Assert.Contains("0 (0x0000) 5 (0x0005) 6 (0x0006)", df.ReadWriteResult);
+        Assert.Contains("FC23", df.History[0]);
+
+        long ok = Poll.OkCount; // polls timed out while the slave was listen-only; they work again
+        await Until(() => Poll.OkCount > ok + 1, "polls reading again");
+    }
+
+    [AvaloniaFact]
+    public async Task Scripts_use_device_functions()
+    {
+        await StartBenchAsync();
+        var s = _vm.Scripts;
+        await s.RunAsync(new ScriptItem("id", "log(modbus.deviceInfo(1).VendorName, modbus.serverId(1)[0], modbus.eventCounter(1) > 0)"));
+        Assert.Equal("Gekpull 1 true", Assert.Single(s.Output));
+
+        await s.RunAsync(new ScriptItem("blocked", "modbus.maskWrite(1, 3, 0, 1)"));
+        Assert.Contains("Device writes are off", s.Status);
+
+        s.AllowWrites = true;
+        await s.RunAsync(new ScriptItem("rw", "modbus.maskWrite(1, 3, 0, 9); log(modbus.readWrite(1, 3, 2, 4, [7]))"));
+        Assert.Equal("[9,7]", s.Output.Last());
+    }
 }

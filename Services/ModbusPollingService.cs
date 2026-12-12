@@ -46,6 +46,11 @@ public sealed class ModbusPollingService : IAsyncDisposable
         public override void Fail(string error) => Done.TrySetException(new IOException(error));
     }
 
+    private sealed record PduJob(byte SlaveId, byte[] Pdu, bool ChangesDevice, bool NoResponse, TaskCompletionSource<PduExchangeResult> Done) : LoopRequest
+    {
+        public override void Fail(string message) => Done.TrySetResult(new PduExchangeResult(null, TimeSpan.Zero, message));
+    }
+
     private sealed record WriteJob(WriteRequest Request, TaskCompletionSource<string?> Done) : LoopRequest
     {
         public override void Fail(string error) => Done.TrySetResult(error);
@@ -85,8 +90,11 @@ public sealed class ModbusPollingService : IAsyncDisposable
         Wake();
     }
 
+    private int _timeoutMs = 1000;
+
     public void Start(ConnectionSettings settings, int timeoutMs)
     {
+        _timeoutMs = timeoutMs;
         if (IsRunning)
             throw new InvalidOperationException("The connection is already open.");
 
@@ -145,6 +153,21 @@ public sealed class ModbusPollingService : IAsyncDisposable
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new WriteJob(w, tcs)))
             tcs.SetResult("Not connected: connect first.");
+        else
+            Wake();
+        return tcs.Task;
+    }
+
+    /// <summary>
+    /// Queues one request PDU (FC08, FC11, FC17, FC22, FC23, FC43…) and completes with the response PDU or an
+    /// error. <paramref name="changesDevice"/> marks writes (FC22/23, state-changing FC08): afterwards every poll is
+    /// re-read. <paramref name="noResponse"/>: the request gets no answer by design (FC08/04). Any thread.
+    /// </summary>
+    public Task<PduExchangeResult> ExchangePduAsync(byte slaveId, byte[] pdu, bool changesDevice, bool noResponse = false)
+    {
+        var tcs = new TaskCompletionSource<PduExchangeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new PduJob(slaveId, pdu, changesDevice, noResponse, tcs)))
+            tcs.SetResult(new PduExchangeResult(null, TimeSpan.Zero, "Not connected: connect first."));
         else
             Wake();
         return tcs.Task;
@@ -371,6 +394,24 @@ public sealed class ModbusPollingService : IAsyncDisposable
                     conn.Flush();
                     conn.DiscardInBuffer();
                     rd.Fail(ex is TimeoutException ? "Timeout: no response" : ModbusFrameDecoder.ErrorText(ex));
+                }
+                break;
+
+            case PduJob j:
+                try
+                {
+                    var res = conn.ExchangePdu(j.SlaveId, j.Pdu, _timeoutMs, j.NoResponse);
+                    if (!res.Ok)
+                        conn.DiscardInBuffer();
+                    else if (j.ChangesDevice)
+                        wrote = true;
+                    j.Done.TrySetResult(res);
+                }
+                catch (Exception ex) when (IsCommError(ex))
+                {
+                    conn.Flush();
+                    Log(TrafficKind.Error, $"FC{j.Pdu[0]:D2}: {ex.Message}");
+                    j.Fail(ex.Message);
                 }
                 break;
 

@@ -170,10 +170,10 @@
         <!-- Slave header: table switch + register count -->
         <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
           <TabStrip SelectedIndex="{Binding TableIndex}">
-            <TabStripItem Content="Holding registers (4x)" />
-            <TabStripItem Content="Input registers (3x)" />
+            <TabStripItem Content="Holding (4x)" ToolTip.Tip="Holding registers" />
+            <TabStripItem Content="Input (3x)" ToolTip.Tip="Input registers" />
             <TabStripItem Content="Coils (0x)" />
-            <TabStripItem Content="Discrete inputs (1x)" />
+            <TabStripItem Content="Discrete (1x)" ToolTip.Tip="Discrete inputs" />
           </TabStrip>
           <TextBlock Grid.Column="1" Text="{Binding FaultSummary}" Foreground="#D97706" VerticalAlignment="Center"
                      Margin="12,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FaultSummary}" />

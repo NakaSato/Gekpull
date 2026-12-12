@@ -10,10 +10,11 @@ Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and
 dotnet build                  # keep it at 0 warnings (Avalonia XAML obsoletes show as AVLN5001)
 dotnet run                    # launch the app
 dotnet run some-test.cs       # file-based script; first line `#:project <path-to>/Gekpull.csproj`
-scripts/publish-win.sh 0.2.0  # Windows x64 Setup.exe + portable zip into releases/ (Velopack `vpk [win] pack`, works from macOS)
+scripts/publish.sh win-x64    # one platform's installer into releases/<rid>/ (Velopack); rids: win-x64 win-arm64 osx-arm64 osx-x64 linux-x64 linux-arm64, or `all`
 ```
 
 - There's no test project. Logic is checked with file-based C# scripts that reference the project (that's how `RegisterDecoder` byte orders, the frame decoder and the simulator were verified). An end-to-end check needs no hardware: start the simulator on TCP and point the master at it (both work through MCP: `sim_start` then `start_polling protocol=tcp tcpPort=1502`). Put throwaway scripts in the scratchpad. Scripts kept in the repo go in `tools/`, which is excluded from compilation (`<Compile Remove="tools/**" />`). Otherwise `#:` directives break the build.
+- Releases: pushing a `v*` tag runs `.github/workflows/release.yml`. It builds each platform in its own job with `scripts/publish.sh <rid>` (Windows/Linux cross-packed on Ubuntu, macOS on a macOS runner), then publishes one GitHub Release with `docs/releases/<tag>.md` as notes. Each platform is its own Velopack channel (= rid), so file names never collide. Linux packaging needs `mksquashfs` (installed in CI; locally `brew install squashfs`). Building locally is fine, but uploading ~200 MB per platform from a slow link is why CI does it.
 - App icon: `cd tools && dotnet run make-icon.cs -- ../Assets/icon && iconutil -c icns ../Assets/icon/AppIcon.iconset -o ../Assets/icon/gekpull.icns`. It's drawn with the SkiaSharp that ships with Avalonia. Only `gekpull.ico` is embedded as an AvaloniaResource; the iconset, `.icns` and PNGs are excluded in the csproj.
 
 ## Architecture: how data flows

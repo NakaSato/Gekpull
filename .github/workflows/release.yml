@@ -1,6 +1,7 @@
-# Builds the Windows installer and publishes a GitHub Release.
+# Builds a separate installer per platform and publishes them together as one GitHub Release.
 #   Release:  git tag v0.2.0 && git push origin v0.2.0
-#   Test run: Actions > Release > Run workflow (uploads the files as a build artifact, no release)
+#   Test run: Actions > Release > Run workflow (builds all platforms, uploads artifacts, no release)
+# Each platform runs scripts/publish.sh <rid> in its own job.
 # Release notes come from docs/releases/<tag>.md if present, otherwise GitHub generates them.
 name: Release
 
@@ -13,8 +14,19 @@ permissions:
   contents: write
 
 jobs:
-  windows-installer:
-    runs-on: ubuntu-latest   # vpk cross-packs Windows installers on Linux
+  build:
+    name: build ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64,     os: ubuntu-latest }   # vpk cross-packs Windows on Linux
+          - { rid: win-arm64,   os: ubuntu-latest }
+          - { rid: linux-x64,   os: ubuntu-latest }
+          - { rid: linux-arm64, os: ubuntu-latest }
+          - { rid: osx-arm64,   os: macos-latest }    # macOS packages need macOS
+          - { rid: osx-x64,     os: macos-latest }
     steps:
       - uses: actions/checkout@v4
 
@@ -25,22 +37,40 @@ jobs:
       - name: Install Velopack CLI
         run: dotnet tool install -g vpk --version 1.2.161
 
-      - name: Build Setup.exe
+      - name: Install AppImage tools
+        if: startsWith(matrix.rid, 'linux-')
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+
+      - name: Build ${{ matrix.rid }}
+        shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION=""; fi
-          scripts/publish-win.sh $VERSION
+          scripts/publish.sh "${{ matrix.rid }}" $VERSION
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gekpull-windows
-          path: releases/
+          name: gekpull-${{ matrix.rid }}
+          path: releases/${{ matrix.rid }}/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -lh dist
           NOTES="docs/releases/${GITHUB_REF_NAME}.md"
           if [[ -f "$NOTES" ]]; then NOTE_ARGS=(--notes-file "$NOTES"); else NOTE_ARGS=(--generate-notes); fi
-          gh release create "$GITHUB_REF_NAME" releases/* \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Gekpull ${GITHUB_REF_NAME#v}" "${NOTE_ARGS[@]}"

@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gekpull.Mcp;
 using Gekpull.Models;
+using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
 
@@ -430,6 +431,80 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         {
             await StartMcpAsync();
         }
+    }
+
+    // ---------- updates ----------
+
+    private readonly AppUpdater _updater = new();
+    private bool _updateBusy;
+
+    public string AppVersion => _updater.CurrentVersion;
+
+    /// <summary>Shown in the status bar while an update downloads or waits for a restart; null otherwise.</summary>
+    [ObservableProperty] public partial string? UpdateStatus { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RestartToUpdateCommand))]
+    public partial bool UpdateReady { get; set; }
+
+    /// <summary>Quiet check shortly after start (installed app only); finds, downloads and offers an update.</summary>
+    public async Task CheckForUpdatesOnStartAsync()
+    {
+        if (!_updater.CanUpdate)
+            return;
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        await CheckForUpdatesCoreAsync(quiet: true);
+    }
+
+    [RelayCommand]
+    private Task CheckForUpdates() => CheckForUpdatesCoreAsync(quiet: false);
+
+    private async Task CheckForUpdatesCoreAsync(bool quiet)
+    {
+        if (_updateBusy || UpdateReady)
+        {
+            if (!quiet && UpdateReady)
+                Notice = $"Gekpull {_updater.ReadyVersion} is ready: restart to install it.";
+            return;
+        }
+        _updateBusy = true;
+        try
+        {
+            if (!quiet)
+                Notice = "Checking for updates…";
+            var update = await _updater.CheckAsync();
+            if (update is null)
+            {
+                if (!quiet)
+                    Notice = $"Gekpull {AppVersion} is up to date.";
+                return;
+            }
+            var version = update.TargetFullRelease.Version.ToString();
+            UpdateStatus = $"Downloading Gekpull {version}…";
+            await _updater.DownloadAsync(update, pct =>
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => UpdateStatus = $"Downloading Gekpull {version}… {pct}%"));
+            UpdateStatus = $"Gekpull {version} is ready";
+            UpdateReady = true;
+            Traffic.Note($"Update {version} downloaded; it installs on restart");
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus = null;
+            if (!quiet)
+                Notice = $"Update check failed: {ex.Message.ReplaceLineEndings(" ")}";
+        }
+        finally
+        {
+            _updateBusy = false;
+        }
+    }
+
+    /// <summary>Closes connections and the simulator cleanly, then lets Velopack install the update and relaunch.</summary>
+    [RelayCommand(CanExecute = nameof(UpdateReady))]
+    private async Task RestartToUpdate()
+    {
+        await DisposeAsync();
+        _updater.ApplyAndRestart();
     }
 
     [RelayCommand]

@@ -20,6 +20,7 @@ public partial class App : Application
             var vm = new MainViewModel();
             desktop.MainWindow = new MainWindow { DataContext = vm };
             _ = vm.StartMcpAsync(); // in-app MCP server on 127.0.0.1 (see Mcp/)
+            _ = vm.CheckForUpdatesOnStartAsync(); // installed app only: GitHub Releases via Velopack
             // `Gekpull path/to/plant.gekpull.json` opens that workspace
             if (desktop.Args is [var file, ..] && System.IO.File.Exists(file))
                 _ = vm.LoadWorkspaceAsync(file);

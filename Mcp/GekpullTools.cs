@@ -56,7 +56,7 @@ public sealed class GekpullTools(MainViewModel main)
                  "The active poll (open tab) is marked active=true.")]
     public Task<StatusDto> GetStatus() => Ui(StatusNow);
 
-    private StatusDto StatusNow() => new(
+    private StatusDto StatusNow() => new(main.AppVersion,
         main.Connections.Select(c => new ConnectionDto(
             c.Name, c.IsOpen, c.Health.ToString().ToLowerInvariant(), c.Status, c.Description,
             ProtocolName(c.ConnectionKind), c.PortName, c.BaudRate, c.Parity.ToString().ToLowerInvariant(), c.DataBits,
@@ -436,7 +436,7 @@ public sealed class GekpullTools(MainViewModel main)
         });
 }
 
-public sealed record StatusDto(ConnectionDto[] Connections);
+public sealed record StatusDto(string Version, ConnectionDto[] Connections);
 
 public sealed record ConnectionDto(string Name, bool Open, string Health, string Status, string Description,
     string Protocol, string? Port, int BaudRate, string Parity, int DataBits, string StopBits, string Host, int TcpPort, int TimeoutMs,

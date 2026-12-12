@@ -121,6 +121,8 @@
                     <NativeMenuItemSeparator />
                     <NativeMenuItem Header="MCP Server (AI access)" ToggleType="CheckBox"
                                     IsChecked="{Binding McpRunning, Mode=OneWay}" Command="{Binding ToggleMcpCommand}" />
+                    <NativeMenuItemSeparator />
+                    <NativeMenuItem Header="Check for Updates…" Command="{Binding CheckForUpdatesCommand}" />
                 </NativeMenu>
             </NativeMenuItem>
         </NativeMenu>
@@ -195,7 +197,15 @@
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,12,0"
+                                IsVisible="{Binding UpdateStatus, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <TextBlock Text="{Binding UpdateStatus}" FontSize="12" VerticalAlignment="Center" />
+                        <Button Content="Restart to update" Classes="accent" Padding="8,1" FontSize="12"
+                                Command="{Binding RestartToUpdateCommand}" IsVisible="{Binding UpdateReady}"
+                                ToolTip.Tip="Save your workspace first. If you don't restart now, the update installs the next time Gekpull starts." />
+                    </StackPanel>
                     <TextBlock Text="{Binding Notice}" FontSize="12" Opacity="0.8" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="12" Opacity="0.5" VerticalAlignment="Center" Margin="0,0,12,0" />
                     <Ellipse Width="8" Height="8" VerticalAlignment="Center"
                              Fill="{Binding McpRunning, Converter={x:Static views:StatusBrushes.OnOff}}" />
                     <SelectableTextBlock Text="{Binding McpStatus}" FontSize="12" Opacity="0.8" VerticalAlignment="Center" />

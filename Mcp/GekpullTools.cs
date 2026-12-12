@@ -481,7 +481,7 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("Unit, e.g. V, A, kWh.")] string? unit = null,
         [Description("Group (business category), e.g. 'Energy'. Empty string clears it.")] string? group = null,
         [Description("Free-text comment. Empty string clears it.")] string? comment = null,
-        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64 or String. 8-bit formats show one byte (Hi = first on the wire); String is ASCII text of stringLength registers.")] string? format = null,
+        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64, Int48, UInt48, UInt32M10, Int32M10, UInt48M10, UInt64M10 (Modicon Mod10: 4 decimal digits per register), Ipv4, Mac or String. 8-bit formats show one byte (Hi = first on the wire); String is ASCII text of stringLength registers.")] string? format = null,
         [Description("Length in registers for the String format (1-64, 2 characters each).")] int? stringLength = null,
         [Description("ABCD (big-endian, Modbus default), CDAB (word swap), BADC (byte swap) or DCBA (little-endian). Only affects 32/64-bit formats.")] string? byteOrder = null,
         [Description("Multiplier applied to the raw value, e.g. 0.1.")] double? scale = null,

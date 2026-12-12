@@ -64,7 +64,7 @@ It serves the codes marked ✔ in the S column of [01 §3](01-standards-and-conf
 Each holding and input register has a row:
 - name;
 - comment, text colour and background (the master table's swatches, or `#RRGGBB`/`#AARRGGBB`);
-- format (any of the 19, see [06](06-data-formats-and-addressing.md));
+- format (any of the 27, see [06](06-data-formats-and-addressing.md));
 - byte order;
 - string length;
 - value;

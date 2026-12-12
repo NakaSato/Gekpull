@@ -26,22 +26,32 @@ rows and to lay out the simulator, so the four always agree.
 | 16 | Int64 | 4 | ✔ | ✔ | exact, not rounded through double |
 | 17 | UInt64 | 4 | ✔ | ✔ | exact |
 | 18 | Float64 | 4 | ✔ | ✔ | IEEE 754 double |
-| 19 | String | 1–64 (per row) | — | ✔ (BADC/DCBA swap the bytes of each register) | ASCII, 2 characters per register; ends at the first NUL; unprintable bytes show as `·` |
+| 19 | Int48 | 3 | ✔ | ✔ | 48-bit two's complement |
+| 20 | UInt48 | 3 | ✔ | ✔ | |
+| 21 | UInt32M10 | 2 | ✔ | ✔ | Modicon Mod10: hi × 10⁴ + lo; hi 0–65535, lo 0–9999 |
+| 22 | Int32M10 | 2 | ✔ | ✔ | Mod10, both registers signed: hi −32768–32767, lo −9999–9999 |
+| 23 | UInt48M10 | 3 | ✔ | ✔ | Mod10 in 3 registers (×10⁸, ×10⁴, ×1) |
+| 24 | UInt64M10 | 4 | ✔ | ✔ | Mod10 in 4 registers, exact (up to 65535 9999 9999 9999) |
+| 25 | Ipv4 | 2 | — | ✔ | `192.168.1.10`; typed the same way |
+| 26 | Mac | 3 | — | ✔ | `00:1A:2B:3C:4D:5E`; typed with `:`, `-` or nothing between bytes |
+| 27 | String | 1–64 (per row) | — | ✔ (BADC/DCBA swap the bytes of each register) | ASCII, 2 characters per register; ends at the first NUL; unprintable bytes show as `·` |
 
 - **Numeric** formats can be scaled, have alarms and be plotted. The others are shown as text.
-- A value that can't be decoded (invalid BCD, NaN) shows as `(not <Format>: 0x…)` and is not plotted.
+- Mod10: the most significant register (first in ABCD and BADC, last in CDAB and DCBA) may go up to 65535; every
+  other register must be 0–9999, else the value can't be decoded. Byte order works as for any multi-word value.
+- A value that can't be decoded (invalid BCD, a Mod10 register above 9999, NaN) shows as `(not <Format>: 0x…)` and is not plotted.
 - Coils and discrete inputs are always shown as 0/1.
 
 ### 1.1 About "28 formats"
 
 Some poll tools count each format × byte-order combination separately, plus variants such as "Long Inverse" and
 "Double Inverse". Gekpull keeps format and byte order as two settings instead:
-- 19 formats;
+- 27 formats;
 - 4 byte orders for the multi-word ones;
 - string length per row.
 
-Together these cover every combination those tools list. Still planned (phase 4): Int48/UInt48 (3 words), the
-Modicon "Mod10" formats (UInt32M10, Int32M10, UInt64M10, used by some meters), and IP address / MAC display.
+Together these cover every combination those tools list, plus Int48/UInt48, the Modicon "Mod10" formats used by some
+meters, and IP/MAC addresses.
 
 ## 2. Byte order
 
@@ -52,7 +62,7 @@ Modicon "Mod10" formats (UInt32M10, Int32M10, UInt64M10, used by some meters), a
 | BADC | B A D C | byte swap |
 | DCBA | D C B A | little-endian |
 
-For 64-bit values the same pattern is applied across four words: ABCD is fully big-endian, and DCBA is fully
+For 48- and 64-bit values the same pattern is applied across three or four words: ABCD is fully big-endian, and DCBA is fully
 little-endian. The order only applies to multi-word formats; for strings, BADC and DCBA swap the two bytes inside
 each register.
 

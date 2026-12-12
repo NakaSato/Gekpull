@@ -22,7 +22,7 @@ Linux). It also has scripting and an MCP server for AI-assisted testing.
 
 | Capability | Gekpull today | Planned |
 |------------|---------------|---------|
-| Master polling tables, 19 formats × 4 byte orders, scaling, alarms | ✔ | more formats (phase 4) |
+| Master polling tables, 27 formats × 4 byte orders (incl. Mod10, 48-bit, IP/MAC), scaling, alarms | ✔ | — |
 | Slave simulation with generators, identity, FC08 counters | ✔ | more transports, Excel, fault injection (phase 4) |
 | Decoded traffic of its own connections and simulator (RTU, ASCII, TCP, UDP) | ✔ | |
 | Passive serial monitoring (bus tap, two-port, pass-through) | — | phase 5 ([14](14-serial-monitoring.md)) |

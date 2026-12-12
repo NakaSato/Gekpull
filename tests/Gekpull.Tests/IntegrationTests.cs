@@ -761,6 +761,36 @@ public sealed class IntegrationTests : IAsyncDisposable
         }
     }
 
+    [AvaloniaFact]
+    public async Task Address_mod10_and_48_bit_formats_end_to_end()
+    {
+        await StartBenchAsync();
+        void Sim(int address, DataFormat f, string value)
+        {
+            var row = Unit1.Row(SimTable.HoldingRegisters, address)!;
+            row.Format = f;
+            Assert.True(Unit1.TrySetValue(row, value, out var error), error);
+        }
+        Sim(10, DataFormat.Ipv4, "192.168.1.10");
+        Sim(12, DataFormat.Mac, "00:1A:2B:3C:4D:5E");
+        Sim(15, DataFormat.UInt48M10, "1234567890");
+        Sim(18, DataFormat.Int48, "-5");
+        Poll.StartAddress = 10;
+        Poll.Count = 11;
+        Poll.Registers[0].Format = DataFormat.Ipv4;
+        Poll.Registers[2].Format = DataFormat.Mac;
+        Poll.Registers[5].Format = DataFormat.UInt48M10;
+        Poll.Registers[5].Scale = 0.001;
+        Poll.Registers[8].Format = DataFormat.Int48;
+        await Until(() => Poll.Registers[8].Display == "-5", "48-bit value read");
+        Assert.Equal("192.168.1.10", Poll.Registers[0].Display);
+        Assert.True(Poll.Registers[1].IsContinuation);
+        Assert.Equal("00:1A:2B:3C:4D:5E", Poll.Registers[2].Display);
+        Assert.True(Poll.Registers[4].IsContinuation);
+        Assert.Equal(1234567.89, Poll.Registers[5].Value!.Value, 6); // scaled Mod10
+        Assert.Null(Poll.Registers[0].Value); // an address is not a number: not scaled or plotted
+    }
+
     /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
     private sealed class RtuGateway : IAsyncDisposable
     {

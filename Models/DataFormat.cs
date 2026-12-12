@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Linq;
 
 namespace Gekpull.Models;
 
@@ -15,6 +16,15 @@ public enum DataFormat
     Bcd16, Float16,
     Int32, UInt32, Float32, Bcd32, UnixTime32,
     Int64, UInt64, Float64,
+    /// <summary>48-bit integers in three registers.</summary>
+    Int48, UInt48,
+    /// <summary>
+    /// Modicon "Mod10": each register holds four decimal digits (0-9999), most significant register first in ABCD order,
+    /// e.g. UInt32M10 = hi × 10000 + lo. The most significant register may go up to 65535 (Int32M10: −32768..32767).
+    /// </summary>
+    UInt32M10, Int32M10, UInt48M10, UInt64M10,
+    /// <summary>An IPv4 address (2 registers, a.b.c.d) and a MAC address (3 registers, AA:BB:CC:DD:EE:FF).</summary>
+    Ipv4, Mac,
     /// <summary>ASCII text, two characters per register; its length in registers is set per row.</summary>
     String,
 }
@@ -34,15 +44,21 @@ public static class RegisterDecoder
     /// <summary>Registers a value takes. <paramref name="stringLength"/> (in registers) applies to <see cref="DataFormat.String"/> only.</summary>
     public static int WordCount(DataFormat f, int stringLength = DefaultStringLength) => f switch
     {
-        DataFormat.Int32 or DataFormat.UInt32 or DataFormat.Float32 or DataFormat.Bcd32 or DataFormat.UnixTime32 => 2,
-        DataFormat.Int64 or DataFormat.UInt64 or DataFormat.Float64 => 4,
+        DataFormat.Int32 or DataFormat.UInt32 or DataFormat.Float32 or DataFormat.Bcd32 or DataFormat.UnixTime32
+            or DataFormat.UInt32M10 or DataFormat.Int32M10 or DataFormat.Ipv4 => 2,
+        DataFormat.Int48 or DataFormat.UInt48 or DataFormat.UInt48M10 or DataFormat.Mac => 3,
+        DataFormat.Int64 or DataFormat.UInt64 or DataFormat.Float64 or DataFormat.UInt64M10 => 4,
         DataFormat.String => Math.Clamp(stringLength, 1, MaxStringLength),
         _ => 1,
     };
 
     /// <summary>True for formats that are a number: they can be scaled, alarmed and charted.</summary>
     public static bool IsNumeric(DataFormat f) =>
-        f is not (DataFormat.Hex16 or DataFormat.Binary16 or DataFormat.String or DataFormat.UnixTime32);
+        f is not (DataFormat.Hex16 or DataFormat.Binary16 or DataFormat.String or DataFormat.UnixTime32 or DataFormat.Ipv4 or DataFormat.Mac);
+
+    /// <summary>The Modicon Mod10 formats (four decimal digits per register).</summary>
+    public static bool IsMod10(DataFormat f) =>
+        f is DataFormat.UInt32M10 or DataFormat.Int32M10 or DataFormat.UInt48M10 or DataFormat.UInt64M10;
 
     /// <summary>True for formats that use one byte of the register, so writing them keeps the other byte.</summary>
     public static bool IsByte(DataFormat f) => f is DataFormat.UInt8Hi or DataFormat.UInt8Lo or DataFormat.Int8Hi or DataFormat.Int8Lo;
@@ -116,6 +132,37 @@ public static class RegisterDecoder
                 if (!TryBcd(s, out long bcd))
                     return false;
                 value = bcd; exact = bcd.ToString(inv); break;
+            case DataFormat.Int48:
+                long i48 = (long)ReadUInt48(s);
+                if ((i48 & 0x8000_0000_0000) != 0)
+                    i48 -= 1L << 48;
+                value = i48; exact = i48.ToString(inv); break;
+            case DataFormat.UInt48:
+                var u48 = ReadUInt48(s); value = u48; exact = u48.ToString(inv); break;
+            case DataFormat.UInt32M10 or DataFormat.UInt48M10 or DataFormat.UInt64M10:
+            {
+                ulong m = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    ushort w = BinaryPrimitives.ReadUInt16BigEndian(s[(2 * i)..]);
+                    if (i > 0 && w > 9999)
+                        return false;
+                    m = m * 10000 + w;
+                }
+                value = m; exact = m.ToString(inv); break;
+            }
+            case DataFormat.Int32M10:
+            {
+                short hi = BinaryPrimitives.ReadInt16BigEndian(s), lo = BinaryPrimitives.ReadInt16BigEndian(s[2..]);
+                if (lo is < -9999 or > 9999)
+                    return false;
+                long m = hi * 10000L + lo;
+                value = m; exact = m.ToString(inv); break;
+            }
+            case DataFormat.Ipv4:
+                value = double.NaN; exact = $"{s[0]}.{s[1]}.{s[2]}.{s[3]}"; break;
+            case DataFormat.Mac:
+                value = double.NaN; exact = Convert.ToHexString(s[..6]).Chunk(2).Select(c => new string(c)).Aggregate((a, x) => a + ":" + x); break;
             case DataFormat.UnixTime32:
                 var secs = BinaryPrimitives.ReadUInt32BigEndian(s);
                 value = secs;
@@ -124,6 +171,9 @@ public static class RegisterDecoder
         }
         return true;
     }
+
+    private static ulong ReadUInt48(ReadOnlySpan<byte> s) =>
+        (ulong)s[0] << 40 | (ulong)s[1] << 32 | (ulong)s[2] << 24 | (ulong)s[3] << 16 | (ulong)s[4] << 8 | s[5];
 
     /// <summary>Packed BCD, two digits per byte, most significant first.</summary>
     private static bool TryBcd(ReadOnlySpan<byte> s, out long v)

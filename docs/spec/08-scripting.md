@@ -45,7 +45,7 @@ The Scripts document (Ctrl+6) runs JavaScript to automate tests, read and comput
 | `sim.get(unit, address, count = 1, 'holding' \| 'input')` | `[words]` | simulator store |
 | `sim.set(unit, address, value, table)` | — | in the row's format |
 | `sim.setRaw(unit, address, [words], table)` | — | |
-| `decode([words], format, order)` / `encode(value, format, order)` | value / `[words]` | any of the 19 formats |
+| `decode([words], format, order)` / `encode(value, format, order)` | value / `[words]` | any of the 27 formats |
 | `sleep(ms)`, `log(...)`, `now()` | | `log` prints objects as JSON |
 
 Without `{ connection: 'name' }`, Modbus calls use the active poll's connection, or else the first open one.

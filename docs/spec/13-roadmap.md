@@ -9,14 +9,13 @@
 | 2 | next | 19 data formats (8-bit, BCD, Float16, Unix time, strings, 64-bit); charts across polls and connections |
 | 3 | next | FC08, 11, 17, 22, 23, 43/14 in the master (Device Functions), the simulator (its own slave engine) and the analyzer; simulator identity; MCP `read_device_info`; script device functions |
 | 3b | next | FC07, FC20/21, FC24 everywhere; broadcast writes on serial lines; read-only connections; frame gap, timeout warning, response times; scanner identification; Send Packet builders for every supported code; MCP `sim_set_identity`, `sim_get_counters` |
-| 4 (part) | next | simulator transports (Modbus UDP, RTU over TCP/UDP, serial ASCII); fault injection per slave; comments and colours on simulator registers; coil and discrete-input grid; Excel register maps for polls and simulator slaves; several simulator networks at once; MCP `sim_set_faults`, `sim_set_bits`, map import/export |
+| 4 (part) | next | simulator transports (Modbus UDP, RTU over TCP/UDP, serial ASCII); fault injection per slave; comments and colours on simulator registers; coil and discrete-input grid; Excel register maps for polls and simulator slaves; several simulator networks at once; Int48/UInt48, Mod10, IPv4 and MAC formats (27 in all); MCP `sim_set_faults`, `sim_set_bits`, map import/export |
 
 ## 2. Planned
 
 ### Phase 4: simulator and data
 
 - Script-driven simulator values; scripts on timers and poll events.
-- More formats: Int48/UInt48, Mod10 formats, IP/MAC display.
 - Graph: second Y axis, cursors, PNG/CSV export.
 - Write audit log; window layout in the workspace; accessibility pass.
 - RS-485 direction control by RTS (MT-4).
@@ -42,7 +41,7 @@ Specified in [14](14-serial-monitoring.md):
 | # | Question | Options | Recommendation |
 |---|----------|---------|----------------|
 | A | Scripting language | keep JavaScript (Jint) / add C# (Roslyn) | Keep JavaScript: it can be stopped safely, it's small, and it already exists |
-| B | "28 formats" | count format × byte order (done) / add the remaining named variants | Done as 19 formats × 4 byte orders; add the Mod10/48-bit/IP variants in phase 4 |
+| B | "28 formats" | count format × byte order (done) / add the remaining named variants | Done: 27 formats × 4 byte orders, including Mod10, 48-bit and IP/MAC |
 | C | Ethernet monitoring | TCP proxy / packet capture (pcap, needs drivers and admin rights) | TCP proxy first; pcap only if users need to watch traffic they can't route through Gekpull |
 | D | TLS certificate storage | files only / files + OS certificate store | Files plus the OS store on Windows and macOS, keys never in the workspace |
 | E | Order of phases 4–6 | as listed / security first | As listed, unless a user needs Modbus/TCP Security sooner |

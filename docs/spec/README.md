@@ -41,7 +41,7 @@ still planned. Each file covers one area and can be read on its own.
 | Master transports | RTU and ASCII over serial, Modbus TCP, Modbus UDP, RTU over TCP, RTU over UDP |
 | Simulator transports | Modbus TCP, RTU over serial (more planned) |
 | Function codes | 01–06, 08, 11, 15, 16, 17, 22, 23, 43/14, plus any code by hand with Send Packet |
-| Data formats | 19 formats with 4 byte orders: 8/16/32/64-bit integers, BCD, Float16/32/64, Unix time, strings |
+| Data formats | 27 formats with 4 byte orders: 8/16/32/48/64-bit integers, BCD, Mod10, Float16/32/64, Unix time, IPv4/MAC, strings |
 | Analysis | Live Tx/Rx log with checksum checks and decoded PDUs, for master and simulator |
 | Automation | JavaScript scripts (Jint), in-app MCP server for AI clients |
 | Files | Workspace (`*.gekpull.json`), CSV logging per poll |

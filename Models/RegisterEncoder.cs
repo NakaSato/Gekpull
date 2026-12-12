@@ -56,6 +56,21 @@ public static class RegisterEncoder
                 BinaryPrimitives.WriteUInt64BigEndian(b, SaturateUInt64(value)); break;
             case DataFormat.Float64:
                 BinaryPrimitives.WriteDoubleBigEndian(b, value); break;
+            case DataFormat.Int48:
+                WriteRaw(b, (ulong)(long)Clamp(value, -(1L << 47), (1L << 47) - 1) & 0xFFFF_FFFF_FFFF, 3); break;
+            case DataFormat.UInt48 or DataFormat.Mac:
+                WriteRaw(b, (ulong)Clamp(value, 0, (1L << 48) - 1), 3); break;
+            case DataFormat.Ipv4:
+                BinaryPrimitives.WriteUInt32BigEndian(b, (uint)Clamp(value, uint.MinValue, uint.MaxValue)); break;
+            case DataFormat.UInt32M10 or DataFormat.UInt48M10 or DataFormat.UInt64M10:
+                WriteMod10(b, n, (ulong)Clamp(value, 0, MaxMod10(n))); break;
+            case DataFormat.Int32M10:
+            {
+                long v = (long)Clamp(value, -327_689_999, 327_679_999);
+                BinaryPrimitives.WriteInt16BigEndian(b, (short)(v / 10000));
+                BinaryPrimitives.WriteInt16BigEndian(b[2..], (short)(v % 10000));
+                break;
+            }
         }
         return ToWords(b[..(2 * n)], n, order);
     }
@@ -70,6 +85,26 @@ public static class RegisterEncoder
         DataFormat.UInt8Lo or DataFormat.Int8Lo => (ushort)(current & 0xFF00 | encoded & 0x00FF),
         _ => encoded,
     };
+
+    /// <summary>Largest unsigned Mod10 value in <paramref name="n"/> registers: 65535 then 9999 in each other register.</summary>
+    private static ulong MaxMod10(int n)
+    {
+        ulong m = 65536;
+        for (int i = 1; i < n; i++)
+            m *= 10000;
+        return m - 1;
+    }
+
+    /// <summary>Four decimal digits per register, most significant first (big-endian), the top register taking the rest.</summary>
+    private static void WriteMod10(Span<byte> b, int n, ulong v)
+    {
+        for (int i = n - 1; i >= 0; i--)
+        {
+            ulong w = i == 0 ? Math.Min(v, 65535) : v % 10000;
+            BinaryPrimitives.WriteUInt16BigEndian(b[(2 * i)..], (ushort)w);
+            v /= 10000;
+        }
+    }
 
     private static void WriteBcd(Span<byte> b, long v)
     {
@@ -154,6 +189,46 @@ public static class RegisterEncoder
                 return true;
             }
             // fall through: a decimal value is fine too
+        }
+        if (f == DataFormat.Ipv4)
+        {
+            var parts = s.Split('.');
+            if (parts.Length == 4 && parts.All(p => byte.TryParse(p, NumberStyles.None, inv, out _)))
+            {
+                for (int i = 0; i < 4; i++)
+                    b[i] = byte.Parse(parts[i], inv);
+                words = ToWords(b[..4], 2, order);
+                return true;
+            }
+            return false; // a dotted address only: "10" is ambiguous
+        }
+        if (f == DataFormat.Mac)
+        {
+            var hex = s.Replace(":", "").Replace("-", "").Replace(".", "").Replace(" ", "");
+            if (hex.Length == 12 && ulong.TryParse(hex, NumberStyles.AllowHexSpecifier, inv, out var mac))
+            {
+                WriteRaw(b, mac, 3);
+                words = ToWords(b[..6], 3, order);
+                return true;
+            }
+            return false;
+        }
+        if (f is DataFormat.Int48 or DataFormat.UInt48 && long.TryParse(s, NumberStyles.Integer, inv, out var l48))
+        {
+            bool fits = f == DataFormat.Int48 ? l48 is >= -(1L << 47) and < 1L << 47 : l48 is >= 0 and < 1L << 48;
+            if (!fits)
+                return false;
+            WriteRaw(b, (ulong)l48 & 0xFFFF_FFFF_FFFF, 3);
+            words = ToWords(b[..6], 3, order);
+            return true;
+        }
+        if (RegisterDecoder.IsMod10(f) && f != DataFormat.Int32M10 && ulong.TryParse(s, NumberStyles.None, inv, out var m10))
+        {
+            if (m10 > MaxMod10(n))
+                return false;
+            WriteMod10(b, n, m10);
+            words = ToWords(b[..(2 * n)], n, order);
+            return true;
         }
         if (f == DataFormat.Int64 && long.TryParse(s, NumberStyles.Integer, inv, out var l))
         {

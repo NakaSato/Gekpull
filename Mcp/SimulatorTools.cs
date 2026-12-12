@@ -151,7 +151,7 @@ public sealed class SimulatorTools(MainViewModel main)
         [Description("Unit ID of the simulated slave.")] int unitId,
         [Description("Register address (0-based).")] int address,
         [Description("Value as text: a decimal number, or 0x1A2B for hex (64-bit integers are exact); the text itself for String; seconds or 'yyyy-MM-dd HH:mm:ss' (UTC) for UnixTime32.")] string value,
-        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64 or String. Omit to keep the current format.")] string? format = null,
+        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64, Int48, UInt48, UInt32M10, Int32M10, UInt48M10, UInt64M10 (Modicon Mod10: 4 decimal digits per register), Ipv4, Mac or String. Omit to keep the current format.")] string? format = null,
         [Description("Length in registers for the String format (1-64).")] int? stringLength = null,
         [Description("ABCD (big-endian, default), CDAB, BADC or DCBA. Only for 32/64-bit formats.")] string? byteOrder = null,
         [Description("holding (4x, default) or input (3x).")] string table = "holding",

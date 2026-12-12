@@ -89,6 +89,9 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     private readonly List<MonitorLine> _all = [];
     private readonly Dictionary<byte, ModbusRequestInfo?> _lastRequest = [];
     private long _startTicks;
+    /// <summary>The Stopwatch time the live recording in <see cref="_chunks"/> started at, and its serial settings.</summary>
+    private long _recordTicks;
+    private BusMonitorSettings? _recorded;
     private FrameProtocol _framing;
     private HashSet<int>? _slaveSet;
 
@@ -157,13 +160,22 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         var s = Settings;
         _settingsText = s.Describe();
         _framing = s.Framing;
-        if (CaptureName is not null)
-            Clear(); // a new session doesn't continue an opened file
-        _startTicks = Stopwatch.GetTimestamp();
+        if (IsDetecting)
+        {
+            Status = "Auto-detect is using the port: wait for it or cancel it first.";
+            return;
+        }
+        // a new session continues the live recording on the same clock (the gap between sessions stays real, so wall
+        // times and silences stay right), unless an opened file is shown or the serial settings changed
+        if (CaptureName is not null || _chunks.Count > 0 && _recorded != s with { Framing = _recorded!.Framing })
+            Clear();
         if (_chunks.Count == 0)
+        {
             _started = DateTimeOffset.Now;
-        else
-            _startTicks -= BusCapture.Ticks(_chunks[^1].Us + 1000); // continue the same timeline
+            _recordTicks = Stopwatch.GetTimestamp();
+            _recorded = s;
+        }
+        _startTicks = _recordTicks;
         _lastRequest.Clear();
         Status = $"Opening {s.PortName}…";
         IsRunning = true;
@@ -266,7 +278,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     /// <summary>Takes queued frames onto the list (UI thread). Public for tests.</summary>
     public void Drain()
     {
-        bool added = false;
+        var shown = new List<MonitorLine>();
         while (_incoming.TryDequeue(out var f))
         {
             _hintsDirty = true;
@@ -274,10 +286,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
             Count(line);
             _all.Add(line);
             if (Passes(line))
-            {
-                Lines.Add(line);
-                added = true;
-            }
+                shown.Add(line);
         }
         bool hadCapture = _chunks.Count > 0;
         while (_incomingChunks.TryDequeue(out var chunk))
@@ -299,14 +308,30 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
             NoResponses++;
             Stats(slave).NoResponse++;
         }
+        // trim before showing, so a replay of millions of frames adds only the last MaxLines to the list
+        HashSet<MonitorLine>? gone = null;
         if (_all.Count > MaxLines)
         {
             int drop = _all.Count - MaxLines;
-            var dropped = _all.GetRange(0, drop);
+            gone = _all.GetRange(0, drop).ToHashSet();
             _all.RemoveRange(0, drop);
-            var gone = dropped.ToHashSet();
-            while (Lines.Count > 0 && gone.Contains(Lines[0]))
-                Lines.RemoveAt(0);
+            int old = 0;
+            while (old < Lines.Count && gone.Contains(Lines[old]))
+                old++;
+            if (old == Lines.Count)
+                Lines.Clear();
+            else
+                for (int i = 0; i < old; i++)
+                    Lines.RemoveAt(0);
+        }
+        int first = Math.Max(0, shown.Count - MaxLines);
+        bool added = false;
+        for (int i = first; i < shown.Count; i++)
+        {
+            if (gone?.Contains(shown[i]) == true)
+                continue;
+            Lines.Add(shown[i]);
+            added = true;
         }
         if (added)
             LinesAdded?.Invoke(this, EventArgs.Empty);
@@ -366,7 +391,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 problem = d.IsProblem || f.Kind == BusFrameKind.BadChecksum || d.Text.Contains("EXCEPTION", StringComparison.Ordinal);
                 break;
         }
-        return new MonitorLine { Frame = f, Time = s.ToString("0.0000"), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
+        return new MonitorLine { Frame = f, Time = s.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
     }
 
     private void Count(MonitorLine line)
@@ -418,6 +443,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         ClearFrames();
         _chunks.Clear();
         _chunkChars = 0;
+        _recorded = null;
         CaptureName = null;
         OnPropertyChanged(nameof(HasCapture));
     }
@@ -447,9 +473,14 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     public bool HasCapture => _chunks.Count > 0 || CaptureName is not null;
     public int CaptureChunks => _chunks.Count;
 
-    public BusCaptureFile ToCapture() => new(BusCaptureFile.CurrentVersion, _started,
-        new CaptureSettings(PortName ?? "", BaudRate, Parity, DataBits, StopBits, _chunks.Count > 0 ? _framing : Framing),
+    /// <summary>The recording with the serial settings it was made with (the framing is the one it was last decoded as).</summary>
+    public BusCaptureFile ToCapture()
+    {
+        var r = _recorded ?? Settings;
+        return new(BusCaptureFile.CurrentVersion, _started,
+            new CaptureSettings(r.PortName, r.BaudRate, r.Parity, r.DataBits, r.StopBits, _chunks.Count > 0 ? _framing : Framing),
         [.. _chunks], "Gekpull " + (typeof(BusMonitorViewModel).Assembly.GetName().Version?.ToString(3) ?? ""));
+    }
 
     public async Task SaveCaptureAsync(string path)
     {
@@ -462,6 +493,13 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     public async Task OpenCaptureAsync(string path)
     {
         var file = await BusCaptureFile.LoadAsync(path);
+        // check every chunk before anything changes, so a damaged file leaves the monitor as it was
+        for (int i = 0; i < file.Chunks.Length; i++)
+        {
+            var c = file.Chunks[i];
+            if (c?.Hex is null || c.Hex.Length % 2 != 0 || !System.Text.RegularExpressions.Regex.IsMatch(c.Hex, "^[0-9A-Fa-f]*$"))
+                throw new System.IO.InvalidDataException($"Chunk {i + 1} of the capture is damaged (its bytes aren't hex).");
+        }
         if (IsRunning)
             await StopAsync();
         Clear();
@@ -480,6 +518,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         _chunks.AddRange(file.Chunks);
         _chunkChars = file.Chunks.Sum(c => (long)c.Hex.Length);
         _started = file.Started;
+        _recorded = new BusMonitorSettings(s.PortName ?? "", s.BaudRate, s.Parity, s.DataBits, s.StopBits, Framing);
         CaptureName = System.IO.Path.GetFileName(path);
         Replay();
         Status = $"Opened {CaptureName}: recorded {file.Started.ToLocalTime():yyyy-MM-dd HH:mm:ss} on {s.PortName}, {_all.Count} frames.";

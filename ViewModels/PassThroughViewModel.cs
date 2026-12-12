@@ -204,7 +204,7 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
             decoded = $"#{client} · {d.Text}";
             problem = d.IsProblem || f.Kind == BusFrameKind.BadChecksum || d.Text.Contains("EXCEPTION", StringComparison.Ordinal);
         }
-        var line = new MonitorLine { Frame = f, Time = secs.ToString("0.0000"), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
+        var line = new MonitorLine { Frame = f, Time = secs.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
         Count(line);
         _all.Add(line);
         Lines.Add(line);

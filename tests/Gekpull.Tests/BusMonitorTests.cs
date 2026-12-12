@@ -267,6 +267,117 @@ public sealed class BusMonitorTests : IAsyncDisposable
         Assert.Equal(baud, monitor.BaudRate);
     }
 
+    private static byte[] Crc(params byte[] body)
+    {
+        ushort c = ModbusFrameDecoder.Crc16(body);
+        return [.. body, (byte)c, (byte)(c >> 8)];
+    }
+
+    [AvaloniaFact]
+    public async Task A_large_capture_opens_quickly_and_keeps_the_last_lines()
+    {
+        // 120 000 request/response pairs: more than MaxLines, so only the newest are shown
+        var req = Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01);
+        var rsp = Crc(0x01, 0x03, 0x02, 0x00, 0x2A);
+        var chunks = new List<CaptureChunk>();
+        long us = 0;
+        for (int i = 0; i < 120_000; i++)
+        {
+            chunks.Add(new CaptureChunk(us += 30_000, BusCapture.Hex(req)));
+            chunks.Add(new CaptureChunk(us += 10_000, BusCapture.Hex(rsp)));
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-big-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await new BusCaptureFile(BusCaptureFile.CurrentVersion, DateTimeOffset.Now,
+                new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
+                [.. chunks]).SaveAsync(path);
+            await using var monitor = new BusMonitorViewModel(_ => new FakeLine());
+            var sw = Stopwatch.StartNew();
+            await monitor.OpenCaptureAsync(path);
+            Assert.InRange(sw.ElapsedMilliseconds, 0, 5000); // was quadratic: tens of seconds
+            Assert.Equal(240_000, monitor.Frames);
+            Assert.Equal(BusMonitorViewModel.MaxLines, monitor.Lines.Count);
+            Assert.Equal("RSP", monitor.Lines[^1].Dir);
+            Assert.Equal(120_000, monitor.SlaveStats.Single().Responses);
+            TestContext.Current.TestOutputHelper?.WriteLine($"open: {sw.ElapsedMilliseconds} ms");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task A_damaged_capture_leaves_the_monitor_as_it_was()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-bad-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await new BusCaptureFile(BusCaptureFile.CurrentVersion, DateTimeOffset.Now,
+                new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
+                [new CaptureChunk(0, "0103"), new CaptureChunk(10, "ZZ")]).SaveAsync(path);
+            await using var monitor = new BusMonitorViewModel(_ => new FakeLine()) { BaudRate = 19200 };
+            await Assert.ThrowsAsync<InvalidDataException>(() => monitor.OpenCaptureAsync(path));
+            Assert.Null(monitor.CaptureName);
+            Assert.False(monitor.HasCapture);
+            Assert.Equal(19200, monitor.BaudRate);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Times_use_a_decimal_point_in_every_culture()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+        try
+        {
+            var line = new FakeLine();
+            await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+            monitor.Start();
+            line.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+            await Until(() => { monitor.Drain(); return monitor.Lines.Count > 0; }, "a frame");
+            Assert.Matches(@"^\d+\.\d{4}$", monitor.Lines[0].Time);
+            var csv = BusCapture.CsvLine(DateTimeOffset.Now, monitor.Lines[0].Time, "REQ", monitor.Lines[0].Frame, false, "", "");
+            Assert.Equal(9, csv.Split(',').Length);
+            await monitor.StopAsync();
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task A_second_session_keeps_the_real_clock()
+    {
+        var line = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        monitor.Start();
+        line.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await Until(() => { monitor.Drain(); return monitor.CaptureChunks >= 1; }, "first chunk");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+        await Task.Delay(300);
+        monitor.Start();
+        line.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await Until(() => { monitor.Drain(); return monitor.CaptureChunks >= 2; }, "second chunk");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped again");
+        var c = monitor.ToCapture().Chunks;
+        Assert.True(c[1].Us - c[0].Us >= 300_000, $"gap {c[1].Us - c[0].Us} µs"); // the pause between sessions is kept
+
+        // other serial settings: a new recording
+        monitor.BaudRate = 19200;
+        monitor.Start();
+        Assert.Equal(0, monitor.CaptureChunks);
+        await monitor.StopAsync();
+    }
+
     [AvaloniaFact]
     public async Task Captures_save_reopen_decode_again_and_export()
     {

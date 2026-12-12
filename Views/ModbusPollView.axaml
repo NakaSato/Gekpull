@@ -2,7 +2,13 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Gekpull.ViewModels"
              x:Class="Gekpull.Views.ModbusPollView"
+             xmlns:views="using:Gekpull.Views"
              x:DataType="vm:ModbusPollViewModel">
+  <UserControl.Resources>
+      <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+          <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+      </DataTemplate>
+  </UserControl.Resources>
   <DockPanel Margin="12">
       <!-- Connection settings -->
       <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
@@ -14,6 +20,12 @@
           </WrapPanel.Styles>
 
           <StackPanel Classes="field">
+              <TextBlock Text="Protocol" />
+              <ComboBox ItemsSource="{Binding ConnectionKinds}" SelectedItem="{Binding ConnectionKind}" MinWidth="170"
+                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
+          </StackPanel>
+          <!-- serial -->
+          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
               <TextBlock Text="Port" />
               <StackPanel Orientation="Horizontal" Spacing="4">
                   <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
@@ -21,10 +33,39 @@
                   <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsPolling}" />
               </StackPanel>
           </StackPanel>
-          <StackPanel Classes="field">
+          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
               <TextBlock Text="Baud" />
               <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
                         IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
+              <TextBlock Text="Data" />
+              <ComboBox ItemsSource="{Binding DataBitsOptions}" SelectedItem="{Binding DataBits}" MinWidth="60"
+                        IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
+              <TextBlock Text="Parity" />
+              <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="90"
+                        IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
+              <TextBlock Text="Stop" />
+              <ComboBox ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}" MinWidth="60"
+                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
+          </StackPanel>
+          <!-- TCP / UDP -->
+          <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
+              <TextBlock Text="Host" />
+              <TextBox Text="{Binding Host}" Width="160" PlaceholderText="192.168.1.10" IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
+              <TextBlock Text="Port" />
+              <TextBox Text="{Binding TcpPort}" Width="70" IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field">
+              <TextBlock Text="Function" />
+              <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" MinWidth="170"
+                        IsEnabled="{Binding !IsPolling}" ItemTemplate="{StaticResource EnumLabel}" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Slave ID" />
@@ -41,6 +82,10 @@
           <StackPanel Classes="field">
               <TextBlock Text="Interval (ms)" />
               <TextBox Text="{Binding IntervalMs}" Width="90" IsEnabled="{Binding !IsPolling}" />
+          </StackPanel>
+          <StackPanel Classes="field">
+              <TextBlock Text="Timeout (ms)" />
+              <TextBox Text="{Binding TimeoutMs}" Width="90" IsEnabled="{Binding !IsPolling}" />
           </StackPanel>
           <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
               <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" />
@@ -100,7 +145,7 @@
     </Panel>
   </Border>
 
-  <!-- Register table (FC03 Holding Registers) -->
+  <!-- Register table (FC01-04; coils and inputs show as 0/1) -->
   <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
     <DockPanel>
       <Grid DockPanel.Dock="Top" ColumnDefinitions="70,170,80,*,90" Margin="12,6">

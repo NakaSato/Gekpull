@@ -1,0 +1,98 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gekpull.ViewModels"
+        xmlns:views="using:Gekpull.Views"
+        x:Class="Gekpull.Views.SendPacketWindow"
+        x:DataType="vm:PacketBuilderViewModel"
+        Icon="/Assets/icon/gekpull.ico"
+        Title="Send Packet"
+        Width="640" Height="600" MinWidth="520" MinHeight="480">
+    <Window.Resources>
+        <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+            <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+        </DataTemplate>
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector="StackPanel.field">
+            <Setter Property="Margin" Value="0,0,12,8" />
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <Style Selector="TextBlock.problem">
+            <Setter Property="Foreground" Value="#E5484D" />
+        </Style>
+        <Style Selector="TextBlock.caption">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,8,0,4" />
+        </Style>
+    </Window.Styles>
+
+    <ScrollViewer>
+        <StackPanel Margin="16">
+            <TextBlock TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,8"
+                       Text="Builds one request and sends it through the running connection, between poll cycles. Start polling first. The reply (or a timeout) also appears in the Traffic tab." />
+
+            <WrapPanel>
+                <StackPanel Classes="field">
+                    <TextBlock Text="Framing" />
+                    <ComboBox ItemsSource="{Binding Protocols}" SelectedItem="{Binding Protocol}" MinWidth="140"
+                              ItemTemplate="{StaticResource EnumLabel}" />
+                </StackPanel>
+                <StackPanel Classes="field">
+                    <TextBlock Text="Slave ID" />
+                    <TextBox Text="{Binding SlaveId}" Width="70" />
+                </StackPanel>
+                <StackPanel Classes="field">
+                    <TextBlock Text="Function" />
+                    <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding SelectedFunction}" MinWidth="220" />
+                </StackPanel>
+                <StackPanel Classes="field">
+                    <TextBlock Text="Address" />
+                    <TextBox Text="{Binding Address}" Width="80" />
+                </StackPanel>
+                <StackPanel Classes="field" IsVisible="{Binding UsesQuantity}">
+                    <TextBlock Text="Quantity" />
+                    <TextBox Text="{Binding Quantity}" Width="80" />
+                </StackPanel>
+                <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+                    <TextBlock Text="Transaction ID" />
+                    <TextBox Text="{Binding TransactionId}" Width="90" />
+                </StackPanel>
+                <StackPanel Classes="field">
+                    <TextBlock Text="Timeout (ms)" />
+                    <TextBox Text="{Binding TimeoutMs}" Width="90" />
+                </StackPanel>
+            </WrapPanel>
+            <StackPanel Classes="field" IsVisible="{Binding UsesValues}">
+                <TextBlock Text="{Binding ValuesHint, StringFormat='Values ({0})'}" />
+                <TextBox Text="{Binding ValuesText}" FontFamily="monospace" />
+            </StackPanel>
+
+            <TextBlock Classes="caption" Text="Frame bytes" />
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,0,0,6">
+                <CheckBox Content="Corrupt checksum" IsChecked="{Binding CorruptChecksum}" IsEnabled="{Binding !EditManually}"
+                          ToolTip.Tip="RTU: invert the CRC. ASCII: invert the LRC. TCP: MBAP length one too big." />
+                <CheckBox Content="Edit bytes manually (send as typed)" IsChecked="{Binding EditManually}" />
+                <Button Content="Fix checksum" Command="{Binding FixChecksumCommand}" IsVisible="{Binding EditManually}"
+                        ToolTip.Tip="Recompute CRC / LRC / MBAP length over the edited bytes" />
+            </StackPanel>
+            <TextBox Text="{Binding HexText}" IsReadOnly="{Binding !EditManually}" FontFamily="monospace"
+                     TextWrapping="Wrap" AcceptsReturn="False" MinHeight="60" />
+            <TextBlock IsVisible="{Binding IsAscii}" Opacity="0.6" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Text="ASCII: edit the binary bytes (address, PDU, LRC). ':' + hex + CRLF are added when sending." />
+            <TextBlock Text="{Binding WireText, StringFormat='On the wire: {0}'}" FontFamily="monospace" FontSize="12"
+                       TextWrapping="Wrap" Opacity="0.7" Margin="0,4,0,0" />
+            <TextBlock Text="{Binding PreviewDecoded}" Classes.problem="{Binding PreviewProblem}" FontFamily="monospace"
+                       FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+
+            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,12,0,0">
+                <Button Content="Send" Classes="accent" Command="{Binding SendCommand}" MinWidth="90" />
+                <TextBlock Text="{Binding Status}" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <TextBlock Classes="caption" Text="Response" />
+            <SelectableTextBlock Text="{Binding ResponseHex}" FontFamily="monospace" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding ResponseDecoded}" Classes.problem="{Binding ResponseProblem}" FontFamily="monospace"
+                       FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

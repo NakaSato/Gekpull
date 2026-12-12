@@ -5,17 +5,40 @@
              x:DataType="vm:TrafficViewModel">
 
     <DockPanel Margin="12">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+        <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <WrapPanel.Styles>
+                <Style Selector="WrapPanel > :is(Control)">
+                    <Setter Property="Margin" Value="0,0,12,4" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                </Style>
+                <Style Selector="TextBox.invalid">
+                    <Setter Property="BorderBrush" Value="#E5484D" />
+                </Style>
+            </WrapPanel.Styles>
             <CheckBox Content="Pause capture" IsChecked="{Binding IsPaused}" />
             <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
             <Button Content="Clear" Command="{Binding ClearCommand}" />
-            <TextBlock VerticalAlignment="Center" Text="{Binding TxCount, StringFormat='Tx: {0}'}" />
-            <TextBlock VerticalAlignment="Center" Text="{Binding RxCount, StringFormat='Rx: {0}'}" />
-            <TextBlock VerticalAlignment="Center" Text="{Binding ErrorCount, StringFormat='Err: {0}'}" />
-        </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="View" VerticalAlignment="Center" />
+                <ComboBox ItemsSource="{Binding ViewModes}" SelectedItem="{Binding ViewMode}" MinWidth="100" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Highlight" VerticalAlignment="Center" />
+                <TextBox Text="{Binding HighlightPattern}" Width="200" PlaceholderText="regex, e.g. EXCEPTION|CRC ERROR"
+                         FontFamily="monospace" ToolTip.Tip="{Binding HighlightError}"
+                         Classes.invalid="{Binding HighlightError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <TextBlock VerticalAlignment="Center" Opacity="0.7"
+                           Text="{Binding HighlightCount, StringFormat='{}{0} match(es)'}"
+                           IsVisible="{Binding HighlightPattern, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <TextBlock Text="{Binding TxCount, StringFormat='Tx: {0}'}" />
+            <TextBlock Text="{Binding RxCount, StringFormat='Rx: {0}'}" />
+            <TextBlock Text="{Binding ErrorCount, StringFormat='Err: {0}'}" />
+        </WrapPanel>
 
         <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
-            <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12">
+            <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12"
+                     Classes.hideHex="{Binding !ShowHex}" Classes.hideDecoded="{Binding !ShowDecoded}">
                 <ListBox.Styles>
                     <Style Selector="ListBoxItem">
                         <Setter Property="Padding" Value="8,1" />
@@ -28,18 +51,26 @@
                     <Style Selector="TextBlock.kind.rx"><Setter Property="Foreground" Value="#16A34A" /></Style>
                     <Style Selector="TextBlock.kind.err"><Setter Property="Foreground" Value="#E5484D" /></Style>
                     <Style Selector="TextBlock.note.problem"><Setter Property="Foreground" Value="#E5484D" /></Style>
+                    <Style Selector="Border.line.highlight"><Setter Property="Background" Value="#55F5C518" /></Style>
+                    <!-- view mode: frames hide their hex or their decoded text; message lines always show -->
+                    <Style Selector="ListBox.hideHex TextBlock.hex.frame"><Setter Property="IsVisible" Value="False" /></Style>
+                    <Style Selector="ListBox.hideDecoded TextBlock.summary"><Setter Property="IsVisible" Value="False" /></Style>
                 </ListBox.Styles>
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:TrafficLine">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock Text="{Binding Time}" Opacity="0.55" />
-                            <TextBlock Classes="kind" Width="44" Text="{Binding KindText}"
-                                       Classes.tx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsTx}}"
-                                       Classes.rx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsRx}}"
-                                       Classes.err="{Binding IsProblem}" />
-                            <TextBlock Text="{Binding Text}" />
-                            <TextBlock Classes="note" Classes.problem="{Binding IsProblem}" Text="{Binding Note}" Opacity="0.75" />
-                        </StackPanel>
+                        <Border Classes="line" Classes.highlight="{Binding IsHighlighted}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Text="{Binding Time}" Opacity="0.55" />
+                                <TextBlock Classes="kind" Width="44" Text="{Binding KindText}"
+                                           Classes.tx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsTx}}"
+                                           Classes.rx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsRx}}"
+                                           Classes.err="{Binding IsProblem}" />
+                                <TextBlock Classes="hex" Classes.frame="{Binding HasData}" Text="{Binding Text}" />
+                                <TextBlock Classes="note" Classes.problem="{Binding IsProblem}" Text="{Binding Check}" Opacity="0.75"
+                                           IsVisible="{Binding HasData}" />
+                                <TextBlock Classes="note summary" Classes.problem="{Binding IsProblem}" Text="{Binding Summary}" />
+                            </StackPanel>
+                        </Border>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>

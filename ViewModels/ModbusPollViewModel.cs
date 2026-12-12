@@ -13,8 +13,6 @@ namespace Gekpull.ViewModels;
 
 public partial class ModbusPollViewModel : ViewModelBase
 {
-    private const int MaxCount = 125; // FC03 limit per request
-
     private readonly ModbusPollingService _poller;
     /// <summary>Every row ever created, by address, so names/formats survive changing the range.</summary>
     private readonly Dictionary<ushort, RegisterItemViewModel> _rowCache = [];
@@ -31,12 +29,31 @@ public partial class ModbusPollViewModel : ViewModelBase
         RebuildRows();
     }
 
+    /// <summary>The service this page drives (also used by the packet builder window).</summary>
+    public ModbusPollingService Service => _poller;
+
     public ObservableCollection<string> Ports { get; } = [];
-    public int[] BaudRates { get; } = [9600, 19200, 38400, 57600, 115200];
+    public int[] BaudRates { get; } = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+    public ConnectionKind[] ConnectionKinds { get; } = Enum.GetValues<ConnectionKind>();
+    public Parity[] Parities { get; } = [Parity.None, Parity.Even, Parity.Odd, Parity.Mark, Parity.Space];
+    public int[] DataBitsOptions { get; } = [7, 8];
+    public StopBits[] StopBitsOptions { get; } = [StopBits.One, StopBits.OnePointFive, StopBits.Two];
+    public PollFunction[] Functions { get; } = Enum.GetValues<PollFunction>();
     public ObservableCollection<RegisterItemViewModel> Registers { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSerial), nameof(IsNetwork))]
+    public partial ConnectionKind ConnectionKind { get; set; } = ConnectionKind.RtuSerial;
 
     [ObservableProperty] public partial string? PortName { get; set; }
     [ObservableProperty] public partial int BaudRate { get; set; } = 9600;
+    [ObservableProperty] public partial Parity Parity { get; set; } = Parity.None;
+    [ObservableProperty] public partial int DataBits { get; set; } = 8;
+    [ObservableProperty] public partial StopBits StopBits { get; set; } = StopBits.One;
+    [ObservableProperty] public partial string Host { get; set; } = "127.0.0.1";
+    [ObservableProperty] public partial int TcpPort { get; set; } = 502;
+    [ObservableProperty] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
+    [ObservableProperty] public partial int TimeoutMs { get; set; } = 500;
     [ObservableProperty] public partial byte SlaveId { get; set; } = 1;
     [ObservableProperty] public partial ushort StartAddress { get; set; } = 0;
     [ObservableProperty] public partial ushort Count { get; set; } = 10;
@@ -54,8 +71,27 @@ public partial class ModbusPollViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand))]
     public partial bool IsPolling { get; set; }
 
+    public bool IsSerial => ConnectionKind is ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial;
+    public bool IsNetwork => !IsSerial;
+
+    /// <summary>Largest Count for the selected function: 2000 bits or 125 registers.</summary>
+    public int MaxCount => PollSettings.MaxCount(Function);
+
+    /// <summary>The connection described by the current fields.</summary>
+    public ConnectionSettings CurrentConnection => new(ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits, Host.Trim(), TcpPort);
+
     partial void OnStartAddressChanged(ushort value) => RebuildRows();
     partial void OnCountChanged(ushort value) => RebuildRows();
+    partial void OnFunctionChanged(PollFunction value) => RebuildRows();
+
+    partial void OnConnectionKindChanged(ConnectionKind value)
+    {
+        // ASCII is usually 7 data bits, RTU always 8.
+        if (value == ConnectionKind.AsciiSerial && DataBits == 8 && Parity == Parity.None)
+            (DataBits, Parity) = (7, Parity.Even);
+        else if (value == ConnectionKind.RtuSerial && DataBits == 7)
+            DataBits = 8;
+    }
 
     private void RebuildRows()
     {
@@ -91,12 +127,22 @@ public partial class ModbusPollViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanStart))]
     private void Start()
     {
-        if (string.IsNullOrWhiteSpace(PortName))
+        if (IsSerial && string.IsNullOrWhiteSpace(PortName))
         {
             Status = "Select a serial port first";
             return;
         }
-        if (Count is 0 or > MaxCount)
+        if (IsNetwork && string.IsNullOrWhiteSpace(Host))
+        {
+            Status = "Enter a host name or IP address";
+            return;
+        }
+        if (IsNetwork && TcpPort is < 1 or > 65535)
+        {
+            Status = "Port must be between 1 and 65535";
+            return;
+        }
+        if (Count == 0 || Count > MaxCount)
         {
             Status = $"Count must be between 1 and {MaxCount}";
             return;
@@ -104,11 +150,12 @@ public partial class ModbusPollViewModel : ViewModelBase
 
         OkCount = ErrorCount = 0;
         var interval = TimeSpan.FromMilliseconds(Math.Clamp(IntervalMs, 100, 60_000));
-        _poller.Start(new PollSettings(PortName, BaudRate, Parity.None, 8, StopBits.One,
-            SlaveId, StartAddress, Count, interval));
+        var connection = CurrentConnection;
+        _poller.Start(new PollSettings(connection, SlaveId, StartAddress, Count, interval,
+            Math.Clamp(TimeoutMs, 50, 30_000), Function));
 
         IsPolling = true;
-        Status = $"Polling {PortName} every {interval.TotalMilliseconds} ms";
+        Status = $"Polling {connection.Describe()} every {interval.TotalMilliseconds} ms";
     }
 
     private bool CanStart() => !IsPolling;

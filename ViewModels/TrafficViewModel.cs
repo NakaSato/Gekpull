@@ -39,6 +39,18 @@ public partial class TrafficViewModel : ViewModelBase
     /// <summary>Raised after a batch was appended (the view scrolls to the end if AutoScroll).</summary>
     public event EventHandler? LinesAppended;
 
+    /// <summary>Adds an info line (any thread). Used to show MCP client actions in the log.</summary>
+    public void Note(string message) =>
+        _pending.Enqueue(new TrafficEntry(DateTime.Now, TrafficKind.Info, Message: message));
+
+    /// <summary>The newest <paramref name="count"/> lines (UI thread).</summary>
+    public TrafficLine[] Snapshot(int count, bool problemsOnly)
+    {
+        Drain();
+        var src = problemsOnly ? Lines.Where(l => l.IsProblem) : Lines;
+        return src.TakeLast(Math.Clamp(count, 1, MaxLines)).ToArray();
+    }
+
     [RelayCommand]
     private void Clear()
     {

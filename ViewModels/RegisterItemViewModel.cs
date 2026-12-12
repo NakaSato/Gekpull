@@ -52,6 +52,9 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     [ObservableProperty] public partial bool IsAlarm { get; set; }
     [ObservableProperty] public partial bool IsContinuation { get; set; }
 
+    /// <summary>Last engineering value (scaled), or null for continuation/undecodable rows and bit-pattern formats.</summary>
+    public double? Value { get; private set; }
+
     public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? $"Reg {Address}" : Alias;
     public string RawHex => $"0x{Raw:X4}";
     public bool IsMultiWord => RegisterDecoder.WordCount(Format) > 1;
@@ -86,6 +89,7 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     public void ShowDecoded(ReadOnlySpan<ushort> words)
     {
         IsContinuation = false;
+        Value = null;
         if (!RegisterDecoder.TryDecode(words, Format, ByteOrder, out var raw, out var exact))
         {
             Display = $"(needs {RegisterDecoder.WordCount(Format)} registers)";
@@ -109,6 +113,7 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
         }
 
         double eng = raw * Scale + Offset;
+        Value = eng;
         string text = DecimalsIndex > 0
             ? eng.ToString("F" + (DecimalsIndex - 1), inv)
             : Scale == 1 && Offset == 0 ? exact : eng.ToString("0.####", inv);
@@ -120,6 +125,7 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     {
         IsContinuation = true;
         IsAlarm = false;
+        Value = null;
         Display = $"↳ part of {owner.Address} ({owner.Format})";
     }
 }

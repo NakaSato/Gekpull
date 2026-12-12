@@ -41,11 +41,25 @@
                     <NativeMenuItem Header="Clear Traffic Log" Command="{Binding Traffic.ClearCommand}" />
                 </NativeMenu>
             </NativeMenuItem>
+            <NativeMenuItem Header="Tools">
+                <NativeMenu>
+                    <NativeMenuItem Header="MCP Server (AI access)" ToggleType="CheckBox"
+                                    IsChecked="{Binding McpRunning, Mode=OneWay}" Command="{Binding ToggleMcpCommand}" />
+                </NativeMenu>
+            </NativeMenuItem>
         </NativeMenu>
     </NativeMenu.Menu>
 
     <DockPanel>
     <NativeMenuBar DockPanel.Dock="Top" />
+    <Border DockPanel.Dock="Bottom" Padding="12,4"
+            BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="0,1,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+            <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                     Fill="{Binding McpRunning, Converter={x:Static views:StatusBrushes.OnOff}}" />
+            <SelectableTextBlock Text="{Binding McpStatus}" FontSize="12" Opacity="0.8" VerticalAlignment="Center" />
+        </StackPanel>
+    </Border>
     <TabControl Padding="0" SelectedIndex="{Binding SelectedTabIndex}">
         <TabItem Header="Modbus Poll">
             <views:ModbusPollView DataContext="{Binding Poll}" />

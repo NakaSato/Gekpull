@@ -19,6 +19,7 @@ public partial class App : Application
         {
             var vm = new MainViewModel();
             desktop.MainWindow = new MainWindow { DataContext = vm };
+            _ = vm.StartMcpAsync(); // in-app MCP server on 127.0.0.1 (see Mcp/)
             // Stop polling and close the serial port on exit.
             desktop.Exit += (_, _) => vm.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }

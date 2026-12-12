@@ -17,7 +17,7 @@ dotnet run some-test.cs       # file-based script; first line `#:project <path-t
 
 ## Architecture: how data flows
 
-One `ModbusPollingService` (owned by `MainViewModel`) runs the only polling loop: `Task.Run` → open `SerialPort` → NModbus RTU master → `ReadHoldingRegistersAsync` (FC03) on a `PeriodicTimer`. The serial stream is wrapped in `TrafficStreamResource` (an NModbus `IStreamResource` decorator) to capture raw frames. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction.
+One `ModbusPollingService` (owned by `MainViewModel`, together with the MCP server host) runs the only polling loop: `Task.Run` → open `SerialPort` → NModbus RTU master → `ReadHoldingRegistersAsync` (FC03) on a `PeriodicTimer`. The serial stream is wrapped in `TrafficStreamResource` (an NModbus `IStreamResource` decorator) to capture raw frames. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction.
 
 The service publishes events, and each of the three pages takes them onto the UI thread **in a different way, on purpose**:
 
@@ -36,6 +36,16 @@ All of these events fire on the polling thread, **except `Started`**, which `Sta
 `ByteOrder` applies only to multi-word formats; ABCD is big-endian. Rows are cached by address in `_rowCache`, so settings survive range changes. Don't recreate rows.
 
 **Views.** `MainWindow` wires each page explicitly (`<views:ChartView DataContext="{Binding Chart}"/>`). The template's `ViewLocator` is still registered in `App.axaml`, but nothing relies on it. `AvaPlot` can't be bound, so `ChartView.axaml.cs` drives ScottPlot directly: one `DataLogger` per series with `ManageAxisLimits = false`, and the axes are set centrally in `Render()`. Menus use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that actually work.
+
+## MCP server (Mcp/)
+
+The running app hosts an MCP server (Streamable HTTP, official `ModelContextProtocol.AspNetCore` SDK) at `http://127.0.0.1:5020/mcp`. The port can be overridden with `GEKPULL_MCP_PORT`. It starts with the app and can be toggled under **Tools > MCP Server**. `.mcp.json` registers it for Claude Code.
+
+- `McpServerHost` runs Kestrel inside the app on loopback only, and rejects requests with a non-loopback `Origin` header (403).
+- `GekpullTools` runs every tool through `Dispatcher.UIThread.InvokeAsync` and the **same view models and commands the UI uses**, so the screen always shows what the AI did. Control actions are also logged in the Traffic tab as `[MCP] ...`.
+- Tools: `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling`, `stop_polling`, `configure_register` (control and display settings). **No tool writes to device registers.** Keep it that way unless a write feature with user confirmation is designed.
+- Throw `McpException` for errors meant for the client. The SDK replaces any other exception's message with "An error occurred invoking ...".
+- To test by hand: POST JSON-RPC with `Accept: application/json, text/event-stream`, send `initialize` first and reuse the returned `Mcp-Session-Id` header.
 
 ## Conventions
 

@@ -8,12 +8,14 @@ Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the
 (**Tools → Bus Monitor**, Ctrl+9): one receive-only port, RTU or ASCII, content-based framing with resync (FR-1 to
 FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
 direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
-workspace, baud/format auto-detect (MON-3), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
+workspace, baud/format auto-detect (MON-3), capture files that can be decoded again (SE-1), CSV and PCAP export of
+the frames shown (SE-3, SE-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
 says which.
 
 Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
 `Services/BusMonitorService` (the receive loop; `SerialBusSource` has no write path and keeps RTS/DTR off),
-`ViewModels/BusMonitorViewModel` (list capped at 20 000 frames, filters, statistics).
+`ViewModels/BusMonitorViewModel` (list capped at 20 000 frames, filters, statistics), `Services/BusCapture` (capture file,
+re-splitting, PCAP and CSV writers).
 
 ## 1. Capture methods
 
@@ -144,3 +146,6 @@ These apply to Gekpull's own master connections and use the same calculations.
 | V-1 | Time, direction (REQ / RSP / ? / ERR), response time, hex and the analyzer's decoding with CRC/LRC verdict. Last 20 000 frames. |
 | V-5 | Per slave: requests, responses, exceptions, bad frames, no response, response min/avg/max. Bus totals: frames, bad frames, no responses, garbage bytes. Utilisation and frames per second are planned. |
 | FL-1, FL-5 | Direction (all / requests / responses), slaves ("1, 3-5"), problems only (bad checksums, exceptions, garbage). The filter is spelled out above the list with "showing N of M". Function-code filters and presets (FL-3) are planned. |
+| SE-1 | Done. A `.gekpull-capture` file (JSON) holds the port settings, the start time and every **raw chunk** with its time in microseconds, not the decoded frames. Opening one splits and decodes it again, so it matches the live session exactly (response times included); **Decode again** re-splits it with the Framing now chosen, e.g. ASCII instead of RTU. The last 32 MB of raw bytes are kept for saving. |
+| SE-3 | CSV of the frames shown (filters apply): wall-clock time, seconds since start, direction, slave, function, response ms, problem, hex, decoding; cells that a spreadsheet would run as formulas start with `'`. TXT and HTML are planned. |
+| SE-4 | PCAP (classic, microsecond timestamps), link type DLT_USER0 (147), one record per frame shown; garbage is left out, bad-checksum frames are kept. In Wireshark, map it once: Preferences → Protocols → DLT_USER → User 0 (DLT=147) → payload protocol `mbrtu`. ASCII captures are written as their characters; Wireshark has no Modbus ASCII dissector. |

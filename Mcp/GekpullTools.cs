@@ -567,6 +567,8 @@ public sealed class GekpullTools(MainViewModel main)
                 };
             if (string.IsNullOrWhiteSpace(m.PortName))
                 throw new McpException($"No port chosen. Available: {string.Join(", ", m.Ports)}");
+            if (m.IsDetecting)
+                throw new McpException("Auto-detect is using the port: wait for it to finish (get_monitor) and try again.");
             main.Open(m);
             m.Start();
             // the port opens on the monitor's task: give it a moment so the status says Listening or why not

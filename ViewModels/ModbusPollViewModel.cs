@@ -290,7 +290,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         ErrorCount++;
         // one failure after successes is a warning; repeated failures with no success are an error
         Health = OkCount > 0 && Health == Health.Ok ? Health.Warning : Health.Error;
-        Status = $"Error: {ex.Message}";
+        Status = $"Error: {Gekpull.Services.ModbusFrameDecoder.ErrorText(ex)}";
     }
 
     public void OnConnectionClosed()

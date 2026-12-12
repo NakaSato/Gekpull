@@ -3,6 +3,7 @@ using System.IO.Ports;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using Gekpull.Simulator;
 
 namespace Gekpull.Models;
 
@@ -11,7 +12,7 @@ namespace Gekpull.Models;
 /// Live state (values, counters, open/closed) is not saved; a loaded workspace starts disconnected.
 /// Bump <see cref="CurrentVersion"/> when the format changes incompatibly.
 /// </summary>
-public sealed record Workspace(int Version, WorkspaceConnection[] Connections)
+public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -49,6 +50,21 @@ public sealed record WorkspaceRegister(
     ushort Address, string? Alias = null, string? Unit = null, DataFormat Format = DataFormat.UInt16,
     ByteOrder ByteOrder = ByteOrder.ABCD, double Scale = 1, double Offset = 0, int? Decimals = null,
     double? AlarmLow = null, double? AlarmHigh = null);
+
+/// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
+public sealed record WorkspaceSimulator(
+    SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
+    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves);
+
+/// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
+public sealed record WorkspaceSimSlave(
+    byte UnitId, int RegisterCount, WorkspaceSimRegister[] Holding, WorkspaceSimRegister[] Input,
+    int[]? Coils = null, int[]? DiscreteInputs = null);
+
+/// <summary>A simulator register that isn't all defaults: its raw word, how it's shown, and its generator.</summary>
+public sealed record WorkspaceSimRegister(
+    ushort Address, ushort Raw = 0, string? Name = null, DataFormat Format = DataFormat.UInt16,
+    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null);
 
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

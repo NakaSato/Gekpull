@@ -147,6 +147,15 @@ public sealed class ModbusConnection : IDisposable
         static ushort[] ToWords(bool[] bits) => bits.Select(b => b ? (ushort)1 : (ushort)0).ToArray();
     }
 
+    /// <summary>Writes registers or coils with FC05/06/15/16 (see <see cref="WriteRequest.FunctionCode"/>).</summary>
+    public Task WriteAsync(WriteRequest w) => w.FunctionCode switch
+    {
+        5 => _master.WriteSingleCoilAsync(w.SlaveId, w.Address, w.Values[0] != 0),
+        15 => _master.WriteMultipleCoilsAsync(w.SlaveId, w.Address, w.Values.Select(v => v != 0).ToArray()),
+        6 => _master.WriteSingleRegisterAsync(w.SlaveId, w.Address, w.Values[0]),
+        _ => _master.WriteMultipleRegistersAsync(w.SlaveId, w.Address, w.Values),
+    };
+
     /// <summary>Emit the collected Rx bytes as one Traffic entry.</summary>
     public void Flush() => _stream.Flush();
 

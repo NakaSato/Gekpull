@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Gekpull.Models;
 using Gekpull.Simulator;
@@ -154,6 +155,55 @@ public partial class SimSlaveViewModel : ViewModelBase
         }
         Relayout(row.Table); // show the stored value (or put the old one back)
         return error.Length == 0;
+    }
+
+    // ---------- workspace ----------
+
+    public WorkspaceSimSlave ToModel() => new(UnitId, RegisterCount,
+        Saved(SimTable.HoldingRegisters), Saved(SimTable.InputRegisters),
+        OnAddresses(Store.Coils), OnAddresses(Store.DiscreteInputs));
+
+    private WorkspaceSimRegister[] Saved(SimTable table)
+    {
+        var rows = RowsOf(table);
+        var words = Store.Registers(table).Snapshot(0, rows.Count);
+        return [.. rows.Take(words.Length).Select(r => r.ToModel(words[r.Address])).OfType<WorkspaceSimRegister>()];
+    }
+
+    private int[]? OnAddresses(SimPointSource<bool> bits)
+    {
+        var on = bits.Snapshot(0, bits.Count).Select((b, i) => b ? i : -1).Where(i => i >= 0).ToArray();
+        return on.Length == 0 ? null : on;
+    }
+
+    /// <summary>Restores saved registers (the slave was just created with the saved register count).</summary>
+    public void Apply(WorkspaceSimSlave m)
+    {
+        Apply(SimTable.HoldingRegisters, m.Holding);
+        Apply(SimTable.InputRegisters, m.Input);
+        foreach (var a in m.Coils ?? [])
+            if (a >= 0 && a < Store.Coils.Count)
+                Store.Coils.Set(a, [true]);
+        foreach (var a in m.DiscreteInputs ?? [])
+            if (a >= 0 && a < Store.DiscreteInputs.Count)
+                Store.DiscreteInputs.Set(a, [true]);
+    }
+
+    private void Apply(SimTable table, WorkspaceSimRegister[] saved)
+    {
+        var store = Store.Registers(table);
+        foreach (var r in saved)
+        {
+            if (Row(table, r.Address) is not { } row)
+                continue;
+            store.Set(r.Address, [r.Raw]);
+            row.Name = r.Name;
+            row.Format = r.Format;
+            row.ByteOrder = r.ByteOrder;
+            if (r.Generator is { IsActive: true } g)
+                SetGenerator(row, g);
+        }
+        Relayout(table);
     }
 
     public SimRegisterViewModel? Row(SimTable table, int address)

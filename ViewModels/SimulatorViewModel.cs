@@ -276,6 +276,46 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
         return result;
     }
 
+    // ---------- workspace ----------
+
+    public WorkspaceSimulator ToModel() => new(Transport, BindAddress, TcpPort, PortName, BaudRate, Parity, DataBits, StopBits,
+        IsRunning, [.. Slaves.Select(s => s.ToModel())]);
+
+    /// <summary>Replaces the simulator's settings and slaves with saved ones; starts it if it was running when saved.</summary>
+    public async Task ApplyAsync(WorkspaceSimulator m)
+    {
+        if (IsRunning)
+        {
+            await Service.StopAsync();
+            OnStopped(null);
+        }
+        Slaves.Clear();
+        Transport = m.Transport;
+        BindAddress = m.BindAddress;
+        TcpPort = m.TcpPort;
+        BaudRate = m.BaudRate;
+        Parity = m.Parity;
+        DataBits = m.DataBits;
+        StopBits = m.StopBits;
+        if (m.PortName is { } port)
+        {
+            if (!Ports.Contains(port))
+                Ports.Add(port);
+            PortName = port;
+        }
+        foreach (var saved in m.Slaves)
+        {
+            if (saved.UnitId is < 1 or > 247 || FindSlave(saved.UnitId) is not null)
+                continue;
+            AddSlaveCore(saved.UnitId, saved.RegisterCount).Apply(saved);
+        }
+        SelectedSlave = Slaves.FirstOrDefault();
+        NewUnitId = Enumerable.Range(1, 247).FirstOrDefault(id => FindSlave(id) is null, 1);
+        Status = "Stopped";
+        if (m.Running && Slaves.Count > 0)
+            Start();
+    }
+
     private void TickGenerators()
     {
         long now = Stopwatch.GetTimestamp();

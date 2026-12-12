@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gekpull.ViewModels"
+        x:Class="Gekpull.Views.WriteValueDialog"
+        x:DataType="vm:WriteValueViewModel"
+        Title="Write Value"
+        Width="480" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20" Spacing="12">
+        <Border Padding="10,8" CornerRadius="4" Background="#26D97706" BorderBrush="#D97706" BorderThickness="1">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Writes to a real device" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Target}" TextWrapping="Wrap" FontSize="12" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Spacing="2">
+            <TextBlock Text="{Binding What}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock FontSize="12" Opacity="0.75">
+                <Run Text="Current value:" />
+                <Run Text="{Binding Current}" />
+            </TextBlock>
+        </StackPanel>
+
+        <StackPanel Spacing="4" IsVisible="{Binding IsWritable}">
+            <TextBlock Text="New value" FontSize="12" Opacity="0.75" />
+            <TextBox x:Name="ValueBox" Text="{Binding ValueText}" IsVisible="{Binding IsRegister}" FontFamily="monospace" />
+            <ToggleSwitch IsChecked="{Binding CoilOn}" OnContent="ON" OffContent="OFF" IsVisible="{Binding Coils}" />
+            <CheckBox IsChecked="{Binding ForceMultiple}" Content="Always use FC16 / FC15 (write multiple)" FontSize="12" />
+        </StackPanel>
+
+        <Border Padding="10,8" CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+            <SelectableTextBlock Text="{Binding Preview}" FontFamily="monospace" FontSize="12" TextWrapping="Wrap" />
+        </Border>
+        <TextBlock Text="{Binding Warning}" Foreground="#D97706" TextWrapping="Wrap" FontSize="12"
+                   IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Text="{Binding Result}" TextWrapping="Wrap" FontSize="12"
+                   Classes.ok="{Binding ResultOk}"
+                   IsVisible="{Binding Result, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock.Styles>
+                <Style Selector="TextBlock"><Setter Property="Foreground" Value="#E5484D" /></Style>
+                <Style Selector="TextBlock.ok"><Setter Property="Foreground" Value="#16A34A" /></Style>
+            </TextBlock.Styles>
+        </TextBlock>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Write to device" Classes="accent" Command="{Binding WriteCommand}" IsVisible="{Binding IsWritable}" />
+            <Button Content="Close" IsCancel="True" Click="OnClose" />
+        </StackPanel>
+    </StackPanel>
+</Window>

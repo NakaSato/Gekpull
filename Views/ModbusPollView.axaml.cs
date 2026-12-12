@@ -33,4 +33,19 @@ public partial class ModbusPollView : UserControl
         if (file?.TryGetLocalPath() is { } path)
             vm.StartCsvLog(path);
     }
+
+    /// <summary>Opens the write dialog for the selected row (double-click or the row editor's button).</summary>
+    private async void OnWriteValue(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ModbusPollViewModel vm || vm.SelectedRow is not { } row || TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        if (row.IsContinuation)
+        {
+            int i = vm.Registers.IndexOf(row);
+            while (i > 0 && vm.Registers[i].IsContinuation)
+                i--;
+            row = vm.Registers[i]; // write the value this word belongs to
+        }
+        await new WriteValueDialog { DataContext = new WriteValueViewModel(vm, row) }.ShowDialog(owner);
+    }
 }

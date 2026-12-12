@@ -25,12 +25,26 @@ namespace Gekpull.Services;
 /// </summary>
 public sealed class ModbusPollingService : IAsyncDisposable
 {
-    private sealed record RawRequest(byte[] Wire, int TimeoutMs, TaskCompletionSource<RawExchangeResult> Done);
+    /// <summary>Work queued for the loop between polls.</summary>
+    private abstract record LoopRequest
+    {
+        public abstract void Fail(string error);
+    }
+
+    private sealed record RawRequest(byte[] Wire, int TimeoutMs, TaskCompletionSource<RawExchangeResult> Done) : LoopRequest
+    {
+        public override void Fail(string error) => Done.TrySetResult(new RawExchangeResult(Wire, null, TimeSpan.Zero, error));
+    }
+
+    private sealed record WriteJob(WriteRequest Request, TaskCompletionSource<string?> Done) : LoopRequest
+    {
+        public override void Fail(string error) => Done.TrySetResult(error);
+    }
 
     private readonly SemaphoreSlim _wake = new(0);
     private CancellationTokenSource? _cts;
     private Task? _loop;
-    private volatile Channel<RawRequest>? _raw;
+    private volatile Channel<LoopRequest>? _raw;
     private volatile ConnectionSettings? _active;
     private volatile PollRequest[] _polls = [];
 
@@ -69,7 +83,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         _active = settings;
-        _raw = Channel.CreateUnbounded<RawRequest>(new UnboundedChannelOptions { SingleReader = true });
+        _raw = Channel.CreateUnbounded<LoopRequest>(new UnboundedChannelOptions { SingleReader = true });
         Started?.Invoke(this, settings);
         _loop = Task.Run(() => RunAsync(settings, timeoutMs, token), token);
     }
@@ -111,6 +125,21 @@ public sealed class ModbusPollingService : IAsyncDisposable
         return tcs.Task;
     }
 
+    /// <summary>
+    /// Queues a write (FC05/06/15/16) to the open connection; the loop runs it before the next poll and then
+    /// re-reads every poll at once so the tables show the result. Completes with null on success, else the error
+    /// (timeout, slave exception, not connected). Any thread.
+    /// </summary>
+    public Task<string?> WriteAsync(WriteRequest w)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_raw is not { } channel || !IsRunning || !channel.Writer.TryWrite(new WriteJob(w, tcs)))
+            tcs.SetResult("Not connected: connect first.");
+        else
+            Wake();
+        return tcs.Task;
+    }
+
     private void Wake()
     {
         if (_wake.CurrentCount == 0)
@@ -131,7 +160,8 @@ public sealed class ModbusPollingService : IAsyncDisposable
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                conn = ServeRawRequests(conn, raw.Reader);
+                if (await ServeRequestsAsync(conn, raw.Reader).ConfigureAwait(false))
+                    next.Clear(); // something was written: re-read every poll now
 
                 // Pick the poll that is most overdue. New polls are due immediately.
                 var polls = _polls;
@@ -179,7 +209,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
             _active = null;
             raw.Writer.TryComplete();
             while (raw.Reader.TryRead(out var r))
-                r.Done.TrySetResult(new RawExchangeResult(r.Wire, null, TimeSpan.Zero, "Connection closed."));
+                r.Fail("Connection closed.");
             conn?.Dispose();
             Log(TrafficKind.Info, "Closed");
             Stopped?.Invoke(this, fatal);
@@ -201,7 +231,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
         catch (Exception ex) when (IsCommError(ex))
         {
             conn.Flush(); // log partial/garbled responses before the error line
-            Log(TrafficKind.Error, ex is TimeoutException ? $"Timeout: no (complete) response ({p.Describe()})" : ex.Message);
+            Log(TrafficKind.Error, ex is TimeoutException ? $"Timeout: no (complete) response ({p.Describe()})" : $"{ModbusFrameDecoder.ErrorText(ex)} ({p.Describe()})");
             conn.DiscardInBuffer(); // late bytes would spoil the next request
             PollFailed?.Invoke(this, new PollFailure(p.Id, ex));
         }
@@ -231,28 +261,54 @@ public sealed class ModbusPollingService : IAsyncDisposable
         }
     }
 
-    private ModbusConnection? ServeRawRequests(ModbusConnection? conn, ChannelReader<RawRequest> reader)
+    /// <summary>Serves queued raw packets and writes. Returns true when a write succeeded.</summary>
+    private async Task<bool> ServeRequestsAsync(ModbusConnection? conn, ChannelReader<LoopRequest> reader)
     {
-        while (reader.TryRead(out var r))
+        bool wrote = false;
+        while (reader.TryRead(out var request))
         {
             if (conn is null or { IsBroken: true })
             {
-                r.Done.TrySetResult(new RawExchangeResult(r.Wire, null, TimeSpan.Zero, "Connection is down."));
+                request.Fail("Connection is down.");
                 continue;
             }
-            try
+            switch (request)
             {
-                Log(TrafficKind.Info, $"Send Packet: {r.Wire.Length} bytes");
-                r.Done.TrySetResult(conn.ExchangeRaw(r.Wire, r.TimeoutMs));
-            }
-            catch (Exception ex) when (IsCommError(ex))
-            {
-                conn.Flush();
-                Log(TrafficKind.Error, $"Send Packet: {ex.Message}");
-                r.Done.TrySetResult(new RawExchangeResult(r.Wire, null, TimeSpan.Zero, ex.Message));
+                case RawRequest r:
+                    try
+                    {
+                        Log(TrafficKind.Info, $"Send Packet: {r.Wire.Length} bytes");
+                        r.Done.TrySetResult(conn.ExchangeRaw(r.Wire, r.TimeoutMs));
+                    }
+                    catch (Exception ex) when (IsCommError(ex))
+                    {
+                        conn.Flush();
+                        Log(TrafficKind.Error, $"Send Packet: {ex.Message}");
+                        r.Fail(ex.Message);
+                    }
+                    break;
+
+                case WriteJob w:
+                    try
+                    {
+                        Log(TrafficKind.Info, $"Write {w.Request.Describe()}");
+                        await conn.WriteAsync(w.Request).ConfigureAwait(false);
+                        conn.Flush();
+                        w.Done.TrySetResult(null);
+                        wrote = true;
+                    }
+                    catch (Exception ex) when (IsCommError(ex))
+                    {
+                        conn.Flush();
+                        var message = ex is TimeoutException ? "Timeout: no response to the write" : ModbusFrameDecoder.ErrorText(ex);
+                        Log(TrafficKind.Error, $"Write failed: {message}");
+                        conn.DiscardInBuffer();
+                        w.Fail(message);
+                    }
+                    break;
             }
         }
-        return conn;
+        return wrote;
     }
 
     private static bool IsCommError(Exception ex) =>

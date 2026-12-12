@@ -137,6 +137,8 @@
               <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding AlarmHigh}" PlaceholderText="none" />
             </Grid>
           </StackPanel>
+          <Button Content="Write value…" Click="OnWriteValue" HorizontalAlignment="Stretch"
+                  ToolTip.Tip="Write this register or coil to the device (FC05/06/15/16). Double-click a row does the same." />
           <Button Content="Apply format to all rows" Command="{Binding ApplyFormatToAllCommand}"
                   HorizontalAlignment="Stretch" Margin="0,6,0,0"
                   ToolTip.Tip="Copies format, byte order, scale, offset and decimals. With a 32-bit format, every other row becomes its second register." />
@@ -156,7 +158,7 @@
         <TextBlock Grid.Column="4" Text="Format" FontWeight="SemiBold" />
       </Grid>
       <ListBox x:Name="Table" ItemsSource="{Binding Registers}" SelectedItem="{Binding SelectedRow}"
-               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged">
+               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged" DoubleTapped="OnWriteValue">
         <ListBox.Styles>
           <Style Selector="ListBoxItem">
             <Setter Property="Padding" Value="0" />

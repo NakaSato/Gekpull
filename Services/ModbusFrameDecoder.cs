@@ -77,6 +77,11 @@ public static class ModbusFrameDecoder
         var f => $"FC{f:D2}",
     };
 
+    /// <summary>One-line error text; NModbus slave exceptions become "Slave exception 2: Illegal Data Address".</summary>
+    public static string ErrorText(Exception ex) => ex is NModbus.SlaveException se
+        ? $"Slave exception {se.SlaveExceptionCode}: {ExceptionName(se.SlaveExceptionCode)}"
+        : ex.Message.ReplaceLineEndings(" ");
+
     public static string ExceptionName(byte code) => code switch
     {
         1 => "Illegal function",

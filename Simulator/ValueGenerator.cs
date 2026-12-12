@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System;
 using System.Globalization;
 
@@ -90,7 +91,7 @@ public sealed record GeneratorSettings
     public EndBehavior End { get; init; } = EndBehavior.Repeat;
     public EasingFunction Function { get; init; } = EasingFunction.EaseInOutCubic;
 
-    public bool IsActive => Kind != GeneratorKind.None;
+    [JsonIgnore] public bool IsActive => Kind != GeneratorKind.None;
 
     /// <summary>Value at <paramref name="t"/> seconds after the generator started.</summary>
     public double Evaluate(double t, Random rng)
@@ -112,6 +113,7 @@ public sealed record GeneratorSettings
     }
 
     /// <summary>Lowest and highest value the generator is meant to produce (Back/Elastic may overshoot).</summary>
+    [JsonIgnore]
     public (double Low, double High) Range => Kind == GeneratorKind.Sine
         ? (Offset - Math.Abs(Amplitude), Offset + Math.Abs(Amplitude))
         : (Math.Min(Min, Max), Math.Max(Min, Max));
@@ -136,6 +138,7 @@ public sealed record GeneratorSettings
         }
     }
 
+    [JsonIgnore]
     public string Summary
     {
         get

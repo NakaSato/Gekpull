@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 
 namespace Gekpull.Models;
@@ -26,3 +27,18 @@ public sealed record PollResult(Guid PollId, DateTime Timestamp, ushort StartAdd
 
 /// <summary>A failed read (timeout, CRC, exception response). PollId is null when the connection itself failed.</summary>
 public sealed record PollFailure(Guid? PollId, Exception Error);
+
+/// <summary>
+/// A write to the device: <paramref name="Values"/> are register words, or 0/1 per coil. One value uses FC06/FC05
+/// unless <paramref name="ForceMultiple"/>; several use FC16/FC15.
+/// </summary>
+public sealed record WriteRequest(byte SlaveId, bool Coils, ushort Address, ushort[] Values, bool ForceMultiple = false)
+{
+    public byte FunctionCode => Coils
+        ? (Values.Length == 1 && !ForceMultiple ? (byte)5 : (byte)15)
+        : (Values.Length == 1 && !ForceMultiple ? (byte)6 : (byte)16);
+
+    public string Describe() =>
+        $"FC{FunctionCode:D2} slave {SlaveId} @{Address} = " +
+        (Coils ? string.Join(' ', Values.Select(v => v != 0 ? "ON" : "OFF")) : string.Join(' ', Values.Select(v => $"0x{v:X4}")));
+}

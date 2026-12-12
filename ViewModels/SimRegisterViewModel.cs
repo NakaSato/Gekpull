@@ -54,6 +54,15 @@ public partial class SimRegisterViewModel(SimTable table, ushort address) : View
     /// <summary>Stopwatch timestamp when the generator was set: its t = 0.</summary>
     public long GeneratorStart { get; set; }
 
+    /// <summary>The saved form of this row, or null when it is all defaults (raw 0, no name, UInt16 ABCD, no generator).</summary>
+    /// <param name="raw">The word in the store (the row's <see cref="Raw"/> can lag behind until the next relayout).</param>
+    public WorkspaceSimRegister? ToModel(ushort raw)
+    {
+        var m = new WorkspaceSimRegister(Address, raw, string.IsNullOrWhiteSpace(Name) ? null : Name, Format, ByteOrder,
+            HasGenerator ? Generator : null);
+        return m == new WorkspaceSimRegister(Address) ? null : m;
+    }
+
     public string TableText => Table == SimTable.InputRegisters ? "Input register (3x)" : "Holding register (4x)";
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {Address}" : Name;
     public string RawHex => $"0x{Raw:X4}";

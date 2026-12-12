@@ -268,7 +268,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Notice = null;
     }
 
-    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())]);
+    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel());
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -301,6 +301,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
 
         await ClearAsync();
+        // simulator first: a saved setup that polls the simulator then finds it listening
+        if (ws.Simulator is { } sim)
+            await Simulator.ApplyAsync(sim);
         foreach (var m in ws.Connections)
             AddConnection(m.Name).Apply(m);
         if (Connections.Count == 0)

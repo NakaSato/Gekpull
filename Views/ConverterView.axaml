@@ -41,16 +41,16 @@
           <WrapPanel>
             <StackPanel Spacing="4" Margin="0,0,12,0">
               <TextBlock Classes="k" Text="Value" />
-              <TextBox Text="{Binding ValueText}" Width="220" FontFamily="monospace"
+              <TextBox AutomationProperties.Name="Value" Text="{Binding ValueText}" Width="220" FontFamily="monospace"
                        ToolTip.Tip="A decimal number, or 0x… for the raw bits" />
             </StackPanel>
             <StackPanel Spacing="4" Margin="0,0,12,0">
               <TextBlock Classes="k" Text="Format" />
-              <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" MinWidth="130" />
+              <ComboBox AutomationProperties.Name="Format" ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" MinWidth="130" />
             </StackPanel>
             <StackPanel Spacing="4">
               <TextBlock Classes="k" Text="Byte order (32/64-bit)" />
-              <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" MinWidth="100" />
+              <ComboBox AutomationProperties.Name="Byte order (32/64-bit)" ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" MinWidth="100" />
             </StackPanel>
           </WrapPanel>
           <TextBlock Classes="err" Text="{Binding EncodeError}" IsVisible="{Binding EncodeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -72,11 +72,11 @@
           <WrapPanel>
             <StackPanel Spacing="4" Margin="0,0,12,0">
               <TextBlock Classes="k" Text="Registers (hex, 1-4)" />
-              <TextBox Text="{Binding WordsText}" Width="260" FontFamily="monospace" PlaceholderText="4366 8000" />
+              <TextBox AutomationProperties.Name="Registers (hex, 1-4)" Text="{Binding WordsText}" Width="260" FontFamily="monospace" PlaceholderText="4366 8000" />
             </StackPanel>
             <StackPanel Spacing="4">
               <TextBlock Classes="k" Text="Byte order" />
-              <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding DecodeOrder}" MinWidth="100" />
+              <ComboBox AutomationProperties.Name="Byte order" ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding DecodeOrder}" MinWidth="100" />
             </StackPanel>
           </WrapPanel>
           <TextBlock Classes="err" Text="{Binding DecodeError}" IsVisible="{Binding DecodeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -100,7 +100,7 @@
           <DockPanel>
             <CheckBox DockPanel.Dock="Right" Content="Input is text" IsChecked="{Binding ChecksumIsText}" Margin="12,0,0,0"
                       ToolTip.Tip="Checksum the characters you type instead of reading them as hex bytes" />
-            <TextBox Text="{Binding ChecksumInput}" FontFamily="monospace" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60"
+            <TextBox AutomationProperties.Name="Frame or text to check" Text="{Binding ChecksumInput}" FontFamily="monospace" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60"
                      PlaceholderText="01 03 00 00 00 0A   or an ASCII frame :01030000000AF2" />
           </DockPanel>
           <TextBlock Classes="err" Text="{Binding ChecksumError}" IsVisible="{Binding ChecksumError, Converter={x:Static ObjectConverters.IsNotNull}}" />

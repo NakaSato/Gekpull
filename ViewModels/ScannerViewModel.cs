@@ -29,6 +29,9 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
 
     public string DocTitle => "Bus Scanner";
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
+
     public ObservableCollection<ConnectionViewModel> Connections => _main.Connections;
     public PollFunction[] Functions { get; } = Enum.GetValues<PollFunction>();
 

@@ -111,6 +111,9 @@ public partial class RegisterItemViewModel : ViewModelBase
     public double? Value { get; private set; }
 
     public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? $"Reg {AddressText}" : Alias;
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => IsContinuation ? $"Register {AddressText}, part of the value before it" : $"{DisplayName}, {(Display.Length == 0 ? "no value yet" : Display)}";
     public string RawHex => $"0x{Raw:X4}";
     public short RawSigned => unchecked((short)Raw);
     /// <summary>16 bits in groups of 4, e.g. "0000 0000 0000 1100".</summary>

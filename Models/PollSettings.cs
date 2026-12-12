@@ -60,4 +60,7 @@ public sealed record ProbeResult(byte SlaveId, ProbeOutcome Outcome, string Deta
     string? Identity = null)
 {
     public bool Found => Outcome is ProbeOutcome.Response or ProbeOutcome.Exception;
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => $"Slave {SlaveId}, {Outcome}, {Detail}{(Identity is null ? "" : ", " + Identity)}";
 }

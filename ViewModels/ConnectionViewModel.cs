@@ -102,6 +102,19 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>e.g. "RTU /dev/cu.usbserial 9600 8N1", with " · read-only" when writes are blocked.</summary>
     public string Description => CurrentSettings.Describe() + (IsReadOnly ? " · read-only" : "");
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => AccessibleName;
+
+    /// <summary>The tree item's screen-reader name; raised again whenever anything about the connection changes.</summary>
+    public string AccessibleName => $"{Name}, {Description}, {Status}";
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName != nameof(AccessibleName))
+            OnPropertyChanged(nameof(AccessibleName));
+    }
+
     partial void OnConnectionKindChanged(ConnectionKind value)
     {
         TimingChanged();

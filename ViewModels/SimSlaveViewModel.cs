@@ -35,6 +35,9 @@ public partial class SimSlaveViewModel : ViewModelBase
     public SlaveDataStore Store { get; }
     public byte UnitId { get; }
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => $"Unit {UnitId}, {RegisterCount} registers";
+
     // ---- identity (FC43/14 objects, FC17) ----
     [ObservableProperty] public partial string VendorName { get; set; } = new SlaveIdentity().VendorName;
     [ObservableProperty] public partial string ProductCode { get; set; } = new SlaveIdentity().ProductCode;

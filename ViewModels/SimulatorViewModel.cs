@@ -24,6 +24,9 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
 
     public string DocTitle => Name;
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
+
     /// <summary>The network's name: its tab title, and how MCP picks it.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DocTitle))]

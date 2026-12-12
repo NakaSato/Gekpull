@@ -24,8 +24,8 @@
 
         <StackPanel Spacing="4" IsVisible="{Binding IsWritable}">
             <TextBlock Text="New value" FontSize="12" Opacity="0.75" />
-            <TextBox x:Name="ValueBox" Text="{Binding ValueText}" IsVisible="{Binding IsRegister}" FontFamily="monospace" />
-            <ToggleSwitch IsChecked="{Binding CoilOn}" OnContent="ON" OffContent="OFF" IsVisible="{Binding Coils}" />
+            <TextBox AutomationProperties.Name="New value" x:Name="ValueBox" Text="{Binding ValueText}" IsVisible="{Binding IsRegister}" FontFamily="monospace" />
+            <ToggleSwitch AutomationProperties.Name="Coil state" IsChecked="{Binding CoilOn}" OnContent="ON" OffContent="OFF" IsVisible="{Binding Coils}" />
             <CheckBox IsChecked="{Binding ForceMultiple}" Content="Always use FC16 / FC15 (write multiple)" FontSize="12" />
         </StackPanel>
 

@@ -20,6 +20,9 @@ public partial class ConverterViewModel : ViewModelBase, IDocument
 {
     public string DocTitle => "Converter";
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
+
     public DataFormat[] Formats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
 

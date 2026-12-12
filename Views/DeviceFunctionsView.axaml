@@ -45,7 +45,7 @@
       <WrapPanel>
         <StackPanel Spacing="4" Margin="0,0,12,0">
           <TextBlock Classes="k" Text="Connection" />
-          <ComboBox ItemsSource="{Binding Connections}" SelectedItem="{Binding Connection}" MinWidth="240">
+          <ComboBox AutomationProperties.Name="Connection" ItemsSource="{Binding Connections}" SelectedItem="{Binding Connection}" MinWidth="240">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ConnectionViewModel">
                 <TextBlock>
@@ -58,7 +58,7 @@
         </StackPanel>
         <StackPanel Spacing="4">
           <TextBlock Classes="k" Text="Slave ID" />
-          <NumericUpDown Value="{Binding SlaveId}" Minimum="1" Maximum="255" Increment="1" FormatString="0" Width="110" />
+          <NumericUpDown AutomationProperties.Name="Slave ID" Value="{Binding SlaveId}" Minimum="1" Maximum="255" Increment="1" FormatString="0" Width="110" />
         </StackPanel>
       </WrapPanel>
       <Border Classes="warn" IsVisible="{Binding SerialOnlyNote, Converter={x:Static ObjectConverters.IsNotNull}}" HorizontalAlignment="Left">
@@ -88,12 +88,12 @@
             <TextBlock Classes="h" Text="Read Device Identification · FC43/14" />
             <TextBlock Classes="sub" Text="Vendor, product code, revision and more, as the device reports them." />
             <WrapPanel>
-              <ComboBox ItemsSource="{Binding DeviceIdCodes}" SelectedItem="{Binding DeviceIdCode}" MinWidth="220" Margin="0,0,8,0">
+              <ComboBox AutomationProperties.Name="Read device ID code" ItemsSource="{Binding DeviceIdCodes}" SelectedItem="{Binding DeviceIdCode}" MinWidth="220" Margin="0,0,8,0">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:DeviceIdChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <NumericUpDown Value="{Binding DeviceIdObject}" Minimum="0" Maximum="255" FormatString="0" Width="110" Margin="0,0,8,0"
+              <NumericUpDown AutomationProperties.Name="Object ID" Value="{Binding DeviceIdObject}" Minimum="0" Maximum="255" FormatString="0" Width="110" Margin="0,0,8,0"
                              ToolTip.Tip="Object ID for 'One object' (0 VendorName … 6 UserApplicationName)" />
               <Button Content="Read" Command="{Binding ReadDeviceIdCommand}" Classes="accent" />
             </WrapPanel>
@@ -138,7 +138,7 @@
             <TextBlock Classes="sub" Text="The register at the pointer holds the queue length (0-31); the queued values follow." />
             <StackPanel Orientation="Horizontal" Spacing="8">
               <TextBlock Classes="k" Text="Pointer address" VerticalAlignment="Center" />
-              <TextBox Text="{Binding FifoAddress}" Width="100" />
+              <TextBox AutomationProperties.Name="Pointer address" Text="{Binding FifoAddress}" Width="100" />
               <Button Content="Read" Command="{Binding ReadFifoCommand}" />
             </StackPanel>
             <SelectableTextBlock Classes="result" Text="{Binding FifoText}" />
@@ -154,14 +154,14 @@
               <TextBlock Classes="k" Text="File" />
               <TextBlock Classes="k" Grid.Column="2" Text="First record" />
               <TextBlock Classes="k" Grid.Column="4" Text="Records to read" />
-              <NumericUpDown Grid.Row="1" Value="{Binding FileNumber}" Minimum="1" Maximum="65535" FormatString="0" />
-              <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding FileRecord}" Minimum="0" Maximum="9999" FormatString="0" />
-              <NumericUpDown Grid.Row="1" Grid.Column="4" Value="{Binding FileLength}" Minimum="1" Maximum="124" FormatString="0" />
+              <NumericUpDown AutomationProperties.Name="File" Grid.Row="1" Value="{Binding FileNumber}" Minimum="1" Maximum="65535" FormatString="0" />
+              <NumericUpDown AutomationProperties.Name="First record" Grid.Row="1" Grid.Column="2" Value="{Binding FileRecord}" Minimum="0" Maximum="9999" FormatString="0" />
+              <NumericUpDown AutomationProperties.Name="Records to read" Grid.Row="1" Grid.Column="4" Value="{Binding FileLength}" Minimum="1" Maximum="124" FormatString="0" />
             </Grid>
             <Button Content="Read (FC20)" Command="{Binding ReadFileCommand}" />
             <StackPanel Spacing="4">
               <TextBlock Classes="k" Text="Values to write from the first record (decimal or 0x…)" />
-              <TextBox Text="{Binding FileValues}" FontFamily="monospace" PlaceholderText="1 2 3 0x0A" />
+              <TextBox AutomationProperties.Name="Values to write from the first record (decimal or 0x…)" Text="{Binding FileValues}" FontFamily="monospace" PlaceholderText="1 2 3 0x0A" />
             </StackPanel>
             <Button Content="Write to device (FC21)" Command="{Binding WriteFileCommand}" Classes="accent" />
             <SelectableTextBlock Classes="result" Text="{Binding FileResult}" />
@@ -173,14 +173,14 @@
           <StackPanel Spacing="8">
             <TextBlock Classes="h" Text="Diagnostics · FC08" />
             <TextBlock Classes="sub" Text="Echo test and the device's bus counters. Some sub-functions change the device." />
-            <ComboBox ItemsSource="{Binding Diagnostics}" SelectedItem="{Binding SelectedDiagnostic}" HorizontalAlignment="Stretch">
+            <ComboBox AutomationProperties.Name="Diagnostic sub-function" ItemsSource="{Binding Diagnostics}" SelectedItem="{Binding SelectedDiagnostic}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:DiagnosticChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
             <StackPanel Orientation="Horizontal" Spacing="8">
               <TextBlock Classes="k" Text="Data (hex)" VerticalAlignment="Center" />
-              <TextBox Text="{Binding DiagnosticData}" Width="90" FontFamily="monospace" />
+              <TextBox AutomationProperties.Name="Data (hex)" Text="{Binding DiagnosticData}" Width="90" FontFamily="monospace" />
             </StackPanel>
             <CheckBox IsChecked="{Binding ConfirmDeviceChange}" IsVisible="{Binding DiagnosticChangesDevice}"
                       Content="I understand this changes the device (listen-only stops it answering until it is restarted)" />
@@ -198,9 +198,9 @@
               <TextBlock Classes="k" Text="Address" />
               <TextBlock Classes="k" Grid.Column="2" Text="AND mask (hex)" />
               <TextBlock Classes="k" Grid.Column="4" Text="OR mask (hex)" />
-              <TextBox Grid.Row="1" Text="{Binding MaskAddress}" />
-              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding AndMask}" FontFamily="monospace" />
-              <TextBox Grid.Row="1" Grid.Column="4" Text="{Binding OrMask}" FontFamily="monospace" />
+              <TextBox AutomationProperties.Name="Address" Grid.Row="1" Text="{Binding MaskAddress}" />
+              <TextBox AutomationProperties.Name="AND mask (hex)" Grid.Row="1" Grid.Column="2" Text="{Binding AndMask}" FontFamily="monospace" />
+              <TextBox AutomationProperties.Name="OR mask (hex)" Grid.Row="1" Grid.Column="4" Text="{Binding OrMask}" FontFamily="monospace" />
             </Grid>
             <TextBlock Classes="sub" Text="{Binding MaskPreview}" />
             <Button Content="Write to device" Command="{Binding MaskWriteCommand}" Classes="accent" />
@@ -216,12 +216,12 @@
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto,Auto,Auto">
               <TextBlock Classes="k" Text="Write at" />
               <TextBlock Classes="k" Grid.Column="2" Text="Values (decimal or 0x…)" />
-              <TextBox Grid.Row="1" Text="{Binding WriteAddress}" />
-              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding WriteValues}" FontFamily="monospace" PlaceholderText="100 200 0x0A" />
+              <TextBox AutomationProperties.Name="Write at" Grid.Row="1" Text="{Binding WriteAddress}" />
+              <TextBox AutomationProperties.Name="Values (decimal or 0x…)" Grid.Row="1" Grid.Column="2" Text="{Binding WriteValues}" FontFamily="monospace" PlaceholderText="100 200 0x0A" />
               <TextBlock Classes="k" Grid.Row="2" Text="Read from" Margin="0,6,0,0" />
               <TextBlock Classes="k" Grid.Row="2" Grid.Column="2" Text="Read count" Margin="0,6,0,0" />
-              <TextBox Grid.Row="3" Text="{Binding ReadAddress}" />
-              <NumericUpDown Grid.Row="3" Grid.Column="2" Value="{Binding ReadCount}" Minimum="1" Maximum="125" FormatString="0" />
+              <TextBox AutomationProperties.Name="Read from" Grid.Row="3" Text="{Binding ReadAddress}" />
+              <NumericUpDown AutomationProperties.Name="Read count" Grid.Row="3" Grid.Column="2" Value="{Binding ReadCount}" Minimum="1" Maximum="125" FormatString="0" />
             </Grid>
             <Button Content="Write to device and read" Command="{Binding ReadWriteCommand}" Classes="accent" />
             <SelectableTextBlock Classes="result" Text="{Binding ReadWriteResult}" />

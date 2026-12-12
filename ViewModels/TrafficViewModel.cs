@@ -20,6 +20,9 @@ public partial class TrafficViewModel : ViewModelBase, IDocument
 {
     public string DocTitle => "Traffic";
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
+
     private const int MaxLines = 2000;
     private readonly ConcurrentQueue<TrafficEntry> _pending = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -185,6 +188,9 @@ public sealed partial class TrafficLine : ObservableObject
     public bool HasData => Check is not null;
     public string? Source { get; }
     public string KindText => Source is null ? Kind.ToString().ToUpperInvariant() : $"{Source} {Kind.ToString().ToUpperInvariant()}";
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => $"{Time} {KindText} {Text}{(Note is null ? "" : ", " + Note)}";
 
     public string? Note => (Check, Summary) switch
     {

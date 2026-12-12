@@ -488,6 +488,25 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     }
 
     [RelayCommand]
+    private void CloseActiveDocument()
+    {
+        if (ActiveDocument is { } d)
+            Close(d);
+    }
+
+    [RelayCommand] private void NextDocument() => CycleDocument(1);
+    [RelayCommand] private void PreviousDocument() => CycleDocument(-1);
+
+    /// <summary>Selects the next (or, with -1, previous) tab, wrapping around.</summary>
+    private void CycleDocument(int step)
+    {
+        if (Documents.Count < 2)
+            return;
+        int i = ActiveDocument is { } d ? Documents.IndexOf(d) : -1;
+        ActiveDocument = Documents[((i + step) % Documents.Count + Documents.Count) % Documents.Count];
+    }
+
+    [RelayCommand]
     private void CloseDocument(IDocument? doc)
     {
         if (doc is not null)

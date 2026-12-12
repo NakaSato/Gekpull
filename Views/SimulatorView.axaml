@@ -41,7 +41,7 @@
     <!-- Which network: several can run at once, each in its own tab -->
     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
       <TextBlock Text="Network" VerticalAlignment="Center" Opacity="0.8" />
-      <ComboBox ItemsSource="{Binding Networks}" SelectedItem="{Binding SwitchTo}" MinWidth="180"
+      <ComboBox AutomationProperties.Name="Network" ItemsSource="{Binding Networks}" SelectedItem="{Binding SwitchTo}" MinWidth="180"
                 ToolTip.Tip="Open another simulator network">
         <ComboBox.ItemTemplate>
           <DataTemplate x:DataType="vm:SimulatorViewModel">
@@ -53,7 +53,7 @@
         </ComboBox.ItemTemplate>
       </ComboBox>
       <TextBlock Text="Name" VerticalAlignment="Center" Opacity="0.8" Margin="8,0,0,0" />
-      <TextBox Text="{Binding Name}" Width="170" />
+      <TextBox AutomationProperties.Name="Name" Text="{Binding Name}" Width="170" />
       <Button Content="+ New network" Command="{Binding NewNetworkCommand}"
               ToolTip.Tip="Another simulator with its own transport, port and slaves, in its own tab" />
       <Button Content="Remove network" Command="{Binding RemoveNetworkCommand}"
@@ -64,48 +64,48 @@
     <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
       <StackPanel Classes="field">
         <TextBlock Text="Transport" />
-        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="150"
+        <ComboBox AutomationProperties.Name="Transport" ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="150"
                   ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
       <!-- TCP / UDP -->
       <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Bind address" />
-        <TextBox Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding !IsRunning}"
+        <TextBox AutomationProperties.Name="Bind address" Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding !IsRunning}"
                  ToolTip.Tip="127.0.0.1 = this computer only, 0.0.0.0 = all network interfaces" />
       </StackPanel>
       <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Port" />
-        <TextBox Text="{Binding TcpPort}" Width="80" IsEnabled="{Binding !IsRunning}" />
+        <TextBox AutomationProperties.Name="Port" Text="{Binding TcpPort}" Width="80" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
       <!-- Serial RTU / ASCII -->
       <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Serial port" />
         <StackPanel Orientation="Horizontal" Spacing="4">
-          <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
+          <ComboBox AutomationProperties.Name="Serial port" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
                     IsEnabled="{Binding !IsRunning}" />
-          <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsRunning}" />
+          <Button AutomationProperties.Name="Refresh port list" ToolTip.Tip="Refresh port list" Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsRunning}" />
         </StackPanel>
       </StackPanel>
       <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Baud" />
-        <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
+        <ComboBox AutomationProperties.Name="Baud" ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
       <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Parity" />
-        <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80"
+        <ComboBox AutomationProperties.Name="Parity" ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
       <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Data bits" />
-        <ComboBox ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70"
+        <ComboBox AutomationProperties.Name="Data bits" ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
       <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Stop bits" />
-        <ComboBox ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
+        <ComboBox AutomationProperties.Name="Stop bits" ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
@@ -136,8 +136,8 @@
           <Grid ColumnDefinitions="*,6,*" RowDefinitions="Auto,Auto" RowSpacing="4">
             <TextBlock Text="Unit ID" FontSize="12" Opacity="0.8" />
             <TextBlock Grid.Column="2" Text="Registers" FontSize="12" Opacity="0.8" />
-            <TextBox Grid.Row="1" Text="{Binding NewUnitId}" ToolTip.Tip="1-247" />
-            <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding NewRegisterCount}" />
+            <TextBox AutomationProperties.Name="Unit ID" Grid.Row="1" Text="{Binding NewUnitId}" ToolTip.Tip="1-247" />
+            <TextBox AutomationProperties.Name="Registers" Grid.Row="1" Grid.Column="2" Text="{Binding NewRegisterCount}" />
           </Grid>
           <Grid ColumnDefinitions="*,6,*">
             <Button Content="Add" Command="{Binding AddSlaveCommand}" HorizontalAlignment="Stretch"
@@ -146,14 +146,14 @@
                     HorizontalContentAlignment="Center" />
           </Grid>
           <TextBlock Text="Adding or removing while running restarts the network." TextWrapping="Wrap"
-                     FontSize="11" Opacity="0.55" IsVisible="{Binding IsRunning}" />
+                     FontSize="11" Opacity="0.7" IsVisible="{Binding IsRunning}" />
         </StackPanel>
         <ListBox ItemsSource="{Binding Slaves}" SelectedItem="{Binding SelectedSlave}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:SimSlaveViewModel">
               <StackPanel Spacing="1">
                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.6" />
+                <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.7" />
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -162,7 +162,7 @@
     </Border>
 
     <Panel>
-      <TextBlock Text="Add a slave to simulate." Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center"
+      <TextBlock Text="Add a slave to simulate." Opacity="0.7" HorizontalAlignment="Center" VerticalAlignment="Center"
                  IsVisible="{Binding SelectedSlave, Converter={x:Static ObjectConverters.IsNull}}" />
 
       <Panel IsVisible="{Binding SelectedSlave, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -185,25 +185,25 @@
                 <Flyout Placement="BottomEdgeAlignedRight">
                   <Grid ColumnDefinitions="150,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
                     <TextBlock Text="VendorName (0)" VerticalAlignment="Center" />
-                    <TextBox Grid.Column="1" Text="{Binding VendorName}" />
+                    <TextBox AutomationProperties.Name="VendorName (0)" Grid.Column="1" Text="{Binding VendorName}" />
                     <TextBlock Grid.Row="1" Text="ProductCode (1)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProductCode}" />
+                    <TextBox AutomationProperties.Name="ProductCode (1)" Grid.Row="1" Grid.Column="1" Text="{Binding ProductCode}" />
                     <TextBlock Grid.Row="2" Text="Revision (2)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Revision}" />
+                    <TextBox AutomationProperties.Name="Revision (2)" Grid.Row="2" Grid.Column="1" Text="{Binding Revision}" />
                     <TextBlock Grid.Row="3" Text="VendorUrl (3)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding VendorUrl}" />
+                    <TextBox AutomationProperties.Name="VendorUrl (3)" Grid.Row="3" Grid.Column="1" Text="{Binding VendorUrl}" />
                     <TextBlock Grid.Row="4" Text="ProductName (4)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ProductName}" />
+                    <TextBox AutomationProperties.Name="ProductName (4)" Grid.Row="4" Grid.Column="1" Text="{Binding ProductName}" />
                     <TextBlock Grid.Row="5" Text="ModelName (5)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ModelName}" />
+                    <TextBox AutomationProperties.Name="ModelName (5)" Grid.Row="5" Grid.Column="1" Text="{Binding ModelName}" />
                     <TextBlock Grid.Row="6" Text="UserApplication (6)" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding UserApplicationName}" />
+                    <TextBox AutomationProperties.Name="UserApplication (6)" Grid.Row="6" Grid.Column="1" Text="{Binding UserApplicationName}" />
                     <TextBlock Grid.Row="7" Text="Server ID (FC17)" VerticalAlignment="Center" />
-                    <NumericUpDown Grid.Row="7" Grid.Column="1" Value="{Binding ServerId}" Minimum="0" Maximum="255" FormatString="0"
+                    <NumericUpDown AutomationProperties.Name="Server ID (FC17)" Grid.Row="7" Grid.Column="1" Value="{Binding ServerId}" Minimum="0" Maximum="255" FormatString="0"
                                    PlaceholderText="unit ID" />
                     <CheckBox Grid.Row="8" Grid.Column="1" Content="Run indicator ON" IsChecked="{Binding RunIndicator}" />
                     <TextBlock Grid.Row="9" Text="Exception status (FC07)" VerticalAlignment="Center" />
-                    <NumericUpDown Grid.Row="9" Grid.Column="1" Value="{Binding ExceptionStatus}" Minimum="0" Maximum="255" FormatString="0"
+                    <NumericUpDown AutomationProperties.Name="Exception status (FC07)" Grid.Row="9" Grid.Column="1" Value="{Binding ExceptionStatus}" Minimum="0" Maximum="255" FormatString="0"
                                    ToolTip.Tip="Eight device-specific bits, 0-255" />
                   </Grid>
                 </Flyout>
@@ -218,21 +218,21 @@
                 <Flyout Placement="BottomEdgeAlignedRight">
                   <Grid ColumnDefinitions="170,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
                     <TextBlock Text="Response delay (ms)" VerticalAlignment="Center" />
-                    <NumericUpDown Grid.Column="1" Value="{Binding FaultDelayMs}" Minimum="0" Maximum="10000" Increment="50" FormatString="0" />
+                    <NumericUpDown AutomationProperties.Name="Response delay (ms)" Grid.Column="1" Value="{Binding FaultDelayMs}" Minimum="0" Maximum="10000" Increment="50" FormatString="0" />
                     <TextBlock Grid.Row="1" Text="Drop 1 request in N" VerticalAlignment="Center" />
-                    <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding FaultDropEvery}" Minimum="0" Maximum="1000" FormatString="0"
+                    <NumericUpDown AutomationProperties.Name="Drop 1 request in N" Grid.Row="1" Grid.Column="1" Value="{Binding FaultDropEvery}" Minimum="0" Maximum="1000" FormatString="0"
                                    ToolTip.Tip="0 = never, 1 = every request, 3 = every third request" />
                     <TextBlock Grid.Row="2" Text="Forced exception" VerticalAlignment="Center" />
-                    <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:SimSlaveViewModel.ExceptionChoices}"
+                    <ComboBox AutomationProperties.Name="Forced exception" Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:SimSlaveViewModel.ExceptionChoices}"
                               SelectedItem="{Binding FaultException}" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="3" Text="… for addresses" VerticalAlignment="Center" />
                     <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                      <NumericUpDown Value="{Binding FaultFrom}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="from"
+                      <NumericUpDown AutomationProperties.Name="Forced exception from address" Value="{Binding FaultFrom}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="from"
                                      ShowButtonSpinner="False" />
-                      <NumericUpDown Value="{Binding FaultTo}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="to"
+                      <NumericUpDown AutomationProperties.Name="Forced exception to address" Value="{Binding FaultTo}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="to"
                                      ShowButtonSpinner="False" />
                     </StackPanel>
-                    <TextBlock Grid.Row="4" Grid.Column="1" Text="Both empty: every request." FontSize="12" Opacity="0.6" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="Both empty: every request." FontSize="12" Opacity="0.7" />
                     <CheckBox Grid.Row="5" Grid.Column="1" Content="Corrupt the CRC/LRC of answers" IsChecked="{Binding FaultCorrupt}" />
                     <Button Grid.Row="6" Grid.Column="1" Content="Clear faults" Command="{Binding ClearFaultsCommand}" />
                   </Grid>
@@ -249,7 +249,7 @@
               </Button.Flyout>
             </Button>
             <TextBlock Text="Registers" VerticalAlignment="Center" Opacity="0.8" />
-            <TextBox Text="{Binding RegisterCount}" Width="80"
+            <TextBox AutomationProperties.Name="Registers" Text="{Binding RegisterCount}" Width="80"
                      ToolTip.Tip="Addresses 0 to count-1. Reads past the end get exception 02 (illegal data address)." />
           </StackPanel>
         </Grid>
@@ -258,16 +258,16 @@
         <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10" IsVisible="{Binding IsRegisterTable}">
           <Panel>
             <TextBlock Text="Select a register to name it, set its format and value, or attach a generator."
-                       TextWrapping="Wrap" Opacity="0.6"
+                       TextWrapping="Wrap" Opacity="0.7"
                        IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
             <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
               <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:SimRegisterViewModel">
                 <TextBlock Text="{Binding AddressText, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
-                <TextBlock Text="{Binding TableText}" Opacity="0.6" FontSize="12" />
+                <TextBlock Text="{Binding TableText}" Opacity="0.7" FontSize="12" />
                 <TextBlock Text="Name" />
-                <TextBox Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
+                <TextBox AutomationProperties.Name="Name" Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
                 <TextBlock Text="Comment" />
-                <TextBox Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
+                <TextBox AutomationProperties.Name="Comment" Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
                 <TextBlock Text="Text colour · background" />
                 <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.TextColors}">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -296,20 +296,20 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <TextBlock Text="Format" />
-                <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch"
+                <ComboBox AutomationProperties.Name="Format" ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch"
                           IsEnabled="{Binding !IsContinuation}" />
                 <StackPanel Spacing="4" IsVisible="{Binding IsString}">
                   <TextBlock Text="Length (registers, 2 characters each)" />
-                  <NumericUpDown Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
+                  <NumericUpDown AutomationProperties.Name="Length (registers, 2 characters each)" Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
                 </StackPanel>
                 <TextBlock Text="Byte order (32/64-bit, string byte swap)" />
-                <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
+                <ComboBox AutomationProperties.Name="Byte order (32/64-bit, string byte swap)" ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
                           IsEnabled="{Binding UsesByteOrder}" />
                 <TextBlock Text="Value" />
-                <TextBox Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}" FontFamily="monospace"
+                <TextBox AutomationProperties.Name="Value" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}" FontFamily="monospace"
                          IsReadOnly="{Binding !IsEditable}" KeyDown="OnValueKeyDown"
                          ToolTip.Tip="Press Enter to write. Hex16 accepts 0x1A2B, Binary16 accepts 0101..." />
-                <TextBlock Text="{Binding RawHex, StringFormat='Raw word: {0}'}" FontSize="12" Opacity="0.6" />
+                <TextBlock Text="{Binding RawHex, StringFormat='Raw word: {0}'}" FontSize="12" Opacity="0.7" />
 
                 <Border Classes="panel" Padding="8" Margin="0,8,0,0" IsVisible="{Binding !IsContinuation}">
                   <StackPanel Spacing="6">
@@ -386,7 +386,7 @@
                   <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 </Style>
                 <Style Selector="Border.row.continuation">
-                  <Setter Property="Opacity" Value="0.45" />
+                  <Setter Property="Opacity" Value="0.65" />
                 </Style>
                 <Style Selector="TextBox.cell">
                   <Setter Property="MinHeight" Value="26" />
@@ -411,11 +411,11 @@
                           TextElement.Foreground="{Binding Foreground, Converter={x:Static views:ColorBrushes.FromHex}}">
                       <TextBlock Grid.Column="0" Text="{Binding AddressText}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.6" VerticalAlignment="Center" />
-                      <TextBox Grid.Column="3" Classes="cell" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}"
+                      <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.7" VerticalAlignment="Center" />
+                      <TextBox AutomationProperties.Name="{Binding DisplayName, StringFormat='Value of {0}'}" Grid.Column="3" Classes="cell" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}"
                                IsReadOnly="{Binding !IsEditable}" KeyDown="OnValueKeyDown" GotFocus="OnCellGotFocus" />
                       <TextBlock Grid.Column="4" Classes="generator" Classes.active="{Binding HasGenerator}"
-                                 Text="{Binding GeneratorSummary}" Opacity="0.5"
+                                 Text="{Binding GeneratorSummary}" Opacity="0.7"
                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                  ToolTip.Tip="Double-click a row to edit its generator" />
                       <TextBlock Grid.Column="5" Text="{Binding Comment}" Opacity="0.75" TextTrimming="CharacterEllipsis"

@@ -575,6 +575,40 @@ public sealed class IntegrationTests : IAsyncDisposable
         Assert.Null(Poll.TimingWarning); // no wire time to check on TCP
     }
 
+    [AvaloniaTheory]
+    [InlineData(SimTransport.Udp, ConnectionKind.Udp)]
+    [InlineData(SimTransport.RtuOverTcp, ConnectionKind.RtuOverTcp)]
+    [InlineData(SimTransport.RtuOverUdp, ConnectionKind.RtuOverUdp)]
+    public async Task Simulator_serves_every_network_transport(SimTransport transport, ConnectionKind kind)
+    {
+        int port = FreePort(); // free for TCP; on loopback, also free for UDP in practice
+        var sim = _vm.Simulator;
+        sim.Transport = transport;
+        sim.TcpPort = port;
+        Unit1.Store.Holding.Set(0, [(ushort)1234, 5678]);
+        sim.Start();
+        await Until(() => sim.IsListening, "simulator listening");
+        Assert.Contains(port.ToString(), sim.Status);
+
+        Conn.ConnectionKind = kind;
+        Conn.Host = "127.0.0.1";
+        Conn.TcpPort = port;
+        Poll.IntervalMs = 100;
+        Poll.Count = 2;
+        Conn.ConnectCommand.Execute(null);
+        await Until(() => Poll.OkCount > 1, "reads over " + transport);
+        Assert.Equal((ushort)5678, Poll.Registers[1].Raw);
+
+        // writes, device functions and exceptions in this framing
+        Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, false, 2, [99])));
+        Assert.Equal((ushort)99, Unit1.Store.Holding.Snapshot(2, 1)[0]);
+        var id = await Conn.Service.ExchangePduAsync(1, Gekpull.Services.ModbusFunctions.ReportServerId(), changesDevice: false);
+        Assert.True(id.Ok, id.Error);
+        var bad = await Conn.Service.ExchangePduAsync(1, [3, 0xFF, 0x00, 0, 1], changesDevice: false);
+        Assert.Contains("Illegal data address", bad.Error);
+        Assert.Equal(0, Poll.ErrorCount);
+    }
+
     /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
     private sealed class RtuGateway : IAsyncDisposable
     {

@@ -32,9 +32,9 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
     [Description("Start the slave simulator so a Modbus master can connect to it. Omitted arguments keep their current values " +
                  "(defaults: TCP on 127.0.0.1:1502). If it's already running it is restarted with the new settings.")]
     public Task<SimStatusDto> Start(
-        [Description("tcp or rtu.")] string? transport = null,
-        [Description("TCP port to listen on, 1-65535.")] int? port = null,
-        [Description("TCP bind address: 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces).")] string? bindAddress = null,
+        [Description("tcp, udp, rtu (serial), ascii (serial), rtu-over-tcp or rtu-over-udp.")] string? transport = null,
+        [Description("TCP/UDP port to listen on, 1-65535.")] int? port = null,
+        [Description("TCP/UDP bind address: 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces).")] string? bindAddress = null,
         [Description("RTU: serial port, e.g. /dev/cu.usbserial-110 or COM3.")] string? serialPort = null,
         [Description("RTU: baud rate, e.g. 9600, 19200, 115200.")] int? baudRate = null,
         [Description("RTU: None, Even or Odd.")] string? parity = null,
@@ -49,8 +49,12 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                 sim.Transport = transport.Trim().ToLowerInvariant() switch
                 {
                     "tcp" => SimTransport.Tcp,
+                    "udp" => SimTransport.Udp,
                     "rtu" or "serial" => SimTransport.Rtu,
-                    _ => throw new McpException($"Unknown transport '{transport}': use tcp or rtu."),
+                    "ascii" => SimTransport.Ascii,
+                    "rtu-over-tcp" or "rtuovertcp" => SimTransport.RtuOverTcp,
+                    "rtu-over-udp" or "rtuoverudp" => SimTransport.RtuOverUdp,
+                    _ => throw new McpException($"Unknown transport '{transport}': use tcp, udp, rtu, ascii, rtu-over-tcp or rtu-over-udp."),
                 };
             if (port is { } p)
                 sim.TcpPort = p is > 0 and < 65536 ? p : throw new McpException("port must be 1-65535");
@@ -214,7 +218,7 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
 
     private SimStatusDto Status() => new(
         sim.IsRunning, sim.IsListening, sim.StateText, sim.Status, sim.Transport.ToString(),
-        sim.Transport == SimTransport.Tcp
+        sim.IsNetwork
             ? $"{sim.BindAddress}:{sim.TcpPort}"
             : $"{sim.PortName} {sim.BaudRate} {sim.DataBits}{sim.Parity.ToString()[0]}{(sim.StopBits == StopBits.Two ? 2 : 1)}",
         sim.Slaves.Select(s => new SimSlaveDto(s.UnitId, s.RegisterCount,

@@ -7,22 +7,26 @@ hardware.
 
 | Property | Values | Status |
 |----------|--------|--------|
-| Transport | TCP, RTU (serial) | Implemented |
-| | ASCII (serial), UDP, RTU over TCP, RTU over UDP | Planned (phase 4) |
+| Transport | Modbus TCP, Modbus UDP, RTU over TCP, RTU over UDP, RTU (serial), ASCII (serial) | Implemented |
 | | Modbus/TCP Security (TLS) | Planned (phase 6) |
-| TCP bind address | 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces) | Implemented |
-| TCP port | 1–65535, default 1502 | Implemented |
+| Bind address (network) | 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces) | Implemented |
+| Port (network) | 1–65535, default 1502 | Implemented |
 | Serial settings | port, baud, data bits, parity, stop bits | Implemented |
 | Networks | one | Several in parallel: planned (phase 4) |
 
-- **Start:** a TCP port that is already in use fails at once with an error, at bind time.
+- **Start:** a TCP or UDP port that is already in use fails at once with an error, at bind time.
 - **Stop:** closes the listener or port. Register values are kept.
 - **Adding or removing a slave while running** restarts the network.
 - **TCP:** any number of masters can connect at once; each is logged in Traffic when it connects and disconnects.
-- **RTU:**
-  - Frames are split by function-code length, or by silence.
-  - A bad CRC counts as a comm error and gets no answer.
-  - Unknown unit IDs get no answer, as a real bus would.
+- **RTU over TCP:** same as TCP for connections; frames on the stream are split by function-code length, or by
+  50 ms with nothing more arriving.
+- **UDP and RTU over UDP:** one request per datagram; the answer goes to the sender.
+- **RTU (serial):** frames are split by function-code length, or by silence (3.5 characters, at least 20 ms).
+- **ASCII (serial):** a frame runs from `:` to CR LF; a new `:` restarts the frame, and bytes before `:` are dropped.
+  Choosing ASCII sets 7E1 if the line was 8N1. The 1 s inter-character timeout is not enforced.
+- On every serial framing (RTU, ASCII, RTU over TCP/UDP), a bad CRC/LRC counts as a comm error and gets no answer.
+  A bad MBAP frame is logged and ignored.
+- Unknown unit IDs get no answer, as a real bus would.
 
 ## 2. Slave engine
 

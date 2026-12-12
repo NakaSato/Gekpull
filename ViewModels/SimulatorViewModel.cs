@@ -72,7 +72,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
 
     // ---------- transport settings ----------
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTcp), nameof(IsRtu))]
+    [NotifyPropertyChangedFor(nameof(IsNetwork), nameof(IsSerial))]
     public partial SimTransport Transport { get; set; } = SimTransport.Tcp;
 
     [ObservableProperty] public partial string BindAddress { get; set; } = "127.0.0.1";
@@ -83,8 +83,17 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
     [ObservableProperty] public partial int DataBits { get; set; } = 8;
     [ObservableProperty] public partial StopBits StopBits { get; set; } = StopBits.One;
 
-    public bool IsTcp => Transport == SimTransport.Tcp;
-    public bool IsRtu => Transport == SimTransport.Rtu;
+    public bool IsSerial => SimulatorSettings.IsSerialTransport(Transport);
+    public bool IsNetwork => !IsSerial;
+
+    partial void OnTransportChanged(SimTransport value)
+    {
+        // ASCII lines usually run 7E1, RTU 8N1
+        if (value == SimTransport.Ascii && DataBits == 8 && Parity == Parity.None)
+            (DataBits, Parity) = (7, Parity.Even);
+        else if (value == SimTransport.Rtu && DataBits == 7)
+            (DataBits, Parity) = (8, Parity.None);
+    }
 
     // ---------- state ----------
     [ObservableProperty]
@@ -168,12 +177,12 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
     {
         if (Slaves.Count == 0)
             return "Add at least one slave.";
-        if (Transport == SimTransport.Tcp)
+        if (IsNetwork)
         {
             if (!IPAddress.TryParse(BindAddress?.Trim(), out _))
                 return $"'{BindAddress}' is not an IP address (use 127.0.0.1, or 0.0.0.0 for all interfaces).";
             if (TcpPort is < 1 or > 65535)
-                return "TCP port must be 1-65535.";
+                return "Port must be 1-65535.";
         }
         else if (string.IsNullOrEmpty(PortName))
         {

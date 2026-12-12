@@ -13,7 +13,8 @@ using System.Runtime.InteropServices;
 
 namespace Gekpull.Simulator;
 
-public enum SimTransport { Tcp, Rtu }
+/// <summary>How the simulator is reached. Names are saved in workspaces: don't rename them.</summary>
+public enum SimTransport { Tcp, Rtu, Ascii, Udp, RtuOverTcp, RtuOverUdp }
 
 /// <summary>A slave to serve: its unit ID and its data.</summary>
 public sealed record SimSlave(byte UnitId, SlaveDataStore Store);
@@ -30,13 +31,31 @@ public sealed record SimulatorSettings
     public StopBits StopBits { get; init; } = StopBits.One;
     public IReadOnlyList<SimSlave> Slaves { get; init; } = [];
 
-    public string Describe() => Transport == SimTransport.Tcp
-        ? $"TCP {BindAddress}:{TcpPort}"
-        : $"RTU {PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}{(StopBits == StopBits.OnePointFive ? "1.5" : ((int)StopBits).ToString())}";
+    public bool IsSerial => IsSerialTransport(Transport);
+
+    public static bool IsSerialTransport(SimTransport t) => t is SimTransport.Rtu or SimTransport.Ascii;
+
+    /// <summary>The framing on the wire: MBAP for Modbus TCP/UDP, RTU for RTU and RTU over TCP/UDP, ASCII.</summary>
+    public FrameProtocol Framing => Transport switch
+    {
+        SimTransport.Tcp or SimTransport.Udp => FrameProtocol.Tcp,
+        SimTransport.Ascii => FrameProtocol.Ascii,
+        _ => FrameProtocol.Rtu,
+    };
+
+    public string Describe() => Transport switch
+    {
+        SimTransport.Tcp => $"TCP {BindAddress}:{TcpPort}",
+        SimTransport.Udp => $"UDP {BindAddress}:{TcpPort}",
+        SimTransport.RtuOverTcp => $"RTU over TCP {BindAddress}:{TcpPort}",
+        SimTransport.RtuOverUdp => $"RTU over UDP {BindAddress}:{TcpPort}",
+        _ => $"{(Transport == SimTransport.Ascii ? "ASCII" : "RTU")} {PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}" +
+             (StopBits == StopBits.OnePointFive ? "1.5" : ((int)StopBits).ToString()),
+    };
 }
 
 /// <summary>
-/// Serves several simulated slaves over Modbus TCP or serial RTU, on a background task (Task.Run), like
+/// Serves several simulated slaves over Modbus TCP/UDP, RTU over TCP/UDP or serial RTU/ASCII, on a background task (Task.Run), like
 /// <see cref="ModbusPollingService"/>. The slave logic is <see cref="ModbusSlaveEngine"/> (NModbus's slave can't
 /// serve FC11/FC17: it rejects PDUs without data); this class only frames requests and responses.
 /// Each TCP master gets its own task; they share the thread-safe <see cref="SlaveDataStore"/>s. Events are raised on background threads, except <see cref="Started"/>,
@@ -104,10 +123,18 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         try
         {
             var slaves = s.Slaves.ToDictionary(x => x.UnitId, x => x.Store);
-            if (s.Transport == SimTransport.Tcp)
-                await RunTcpAsync(slaves, s, ct).ConfigureAwait(false);
-            else
-                await Task.Run(() => RunRtu(slaves, s, ct), CancellationToken.None).ConfigureAwait(false);
+            switch (s.Transport)
+            {
+                case SimTransport.Tcp or SimTransport.RtuOverTcp:
+                    await RunTcpAsync(slaves, s, ct).ConfigureAwait(false);
+                    break;
+                case SimTransport.Udp or SimTransport.RtuOverUdp:
+                    await RunUdpAsync(slaves, s, ct).ConfigureAwait(false);
+                    break;
+                default:
+                    await Task.Run(() => RunSerial(slaves, s, ct), CancellationToken.None).ConfigureAwait(false);
+                    break;
+            }
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
@@ -144,7 +171,9 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                 lock (clients)
                 {
                     clients.RemoveAll(c => c.Task.IsCompleted);
-                    clients.Add((client, ServeTcpClientAsync(client, slaves, ct)));
+                    clients.Add((client, s.Transport == SimTransport.Tcp
+                        ? ServeTcpClientAsync(client, slaves, ct)
+                        : ServeRtuStreamAsync(client, slaves, ct)));
                 }
             }
         }
@@ -206,6 +235,121 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// RTU over TCP (a transparent serial gateway): RTU frames back to back on the stream. A frame ends when its function
+    /// code says it is complete, or when nothing more arrives for 50 ms (unknown functions, garbage).
+    /// </summary>
+    private async Task ServeRtuStreamAsync(TcpClient client, Dictionary<byte, SlaveDataStore> slaves, CancellationToken ct)
+    {
+        string who = client.Client.RemoteEndPoint?.ToString() ?? "master";
+        Log(TrafficKind.Info, $"Master {who} connected");
+        try
+        {
+            var stream = client.GetStream();
+            var rx = new List<byte>();
+            var buf = new byte[512];
+            while (!ct.IsCancellationRequested)
+            {
+                int n;
+                if (rx.Count == 0)
+                {
+                    n = await stream.ReadAsync(buf, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    quiet.CancelAfter(50);
+                    try
+                    {
+                        n = await stream.ReadAsync(buf, quiet.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        await AnswerAsync(FrameProtocol.Rtu, [.. rx], slaves, async r => await stream.WriteAsync(r, ct)).ConfigureAwait(false);
+                        rx.Clear();
+                        continue;
+                    }
+                }
+                if (n == 0)
+                    break;
+                rx.AddRange(buf.AsSpan(0, n));
+                while (ModbusFrameDecoder.ExpectedRequestLength(CollectionsMarshal.AsSpan(rx)) is { } len && rx.Count >= len)
+                {
+                    var frame = rx.GetRange(0, len).ToArray();
+                    rx.RemoveRange(0, len);
+                    await AnswerAsync(FrameProtocol.Rtu, frame, slaves, async r => await stream.WriteAsync(r, ct)).ConfigureAwait(false);
+                }
+                if (rx.Count > 512)
+                    rx.Clear();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
+        }
+        finally
+        {
+            client.Dispose();
+            if (!ct.IsCancellationRequested)
+                Log(TrafficKind.Info, $"Master {who} disconnected");
+        }
+    }
+
+    // ---------- Modbus UDP / RTU over UDP ----------
+
+    /// <summary>One request per datagram (MBAP or RTU frame); the answer goes back to the sender.</summary>
+    private async Task RunUdpAsync(Dictionary<byte, SlaveDataStore> slaves, SimulatorSettings s, CancellationToken ct)
+    {
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Parse(s.BindAddress), s.TcpPort));
+        Log(TrafficKind.Info, $"Simulator listening on {s.Describe()}, unit IDs {UnitList(s)}");
+        Listening?.Invoke(this, EventArgs.Empty);
+        while (true)
+        {
+            var d = await udp.ReceiveAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await AnswerAsync(s.Framing, d.Buffer, slaves, async r => await udp.SendAsync(r, d.RemoteEndPoint, ct)).ConfigureAwait(false);
+            }
+            catch (SocketException)
+            {
+                // the master's port went away (ICMP unreachable): keep serving others
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks one request frame as it came off the wire (CRC, LRC or MBAP header), runs it on the engine and sends the
+    /// answer in the same framing. A frame that fails its check counts as a communication error and gets no answer.
+    /// </summary>
+    private async Task AnswerAsync(FrameProtocol p, byte[] wire, Dictionary<byte, SlaveDataStore> slaves,
+        Func<byte[], Task> send)
+    {
+        if (Answer(p, wire, slaves) is { } reply)
+        {
+            await send(reply).ConfigureAwait(false);
+            Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: p));
+        }
+    }
+
+    /// <summary>The reply bytes for a request frame, or null when there is no answer (bad frame, broadcast, unknown unit).</summary>
+    private byte[]? Answer(FrameProtocol p, byte[] wire, Dictionary<byte, SlaveDataStore> slaves)
+    {
+        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, wire, Protocol: p));
+        if (!ModbusFrameDecoder.TryUnwrap(p, wire, out byte unit, out byte[] pdu, out string check, out bool problem, out ushort? tid)
+            || problem || pdu.Length == 0)
+        {
+            if (p != FrameProtocol.Tcp)
+                foreach (var store in slaves.Values)
+                    store.Counters.CommError();
+            else
+                Log(TrafficKind.Error, $"Bad MBAP frame ({check}); ignored");
+            return null;
+        }
+        var response = ModbusSlaveEngine.Dispatch(slaves, unit, pdu);
+        if (response is null)
+            return null;
+        return ModbusFrameBuilder.ToWire(p, ModbusFrameBuilder.Frame(p, unit, response, tid ?? 1));
+    }
+
     private static async Task<bool> ReadFullyAsync(NetworkStream s, Memory<byte> buffer, CancellationToken ct)
     {
         int got = 0;
@@ -219,18 +363,18 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         return true;
     }
 
-    // ---------- Modbus RTU (serial) ----------
+    // ---------- Modbus RTU / ASCII (serial) ----------
 
     /// <summary>
-    /// Reads requests off the serial line on this (background) thread. A frame ends when its function code says it
-    /// is complete, or when the line goes quiet (unknown functions, garbage). Frames with a bad CRC count as
-    /// communication errors and get no answer, as on a real bus.
+    /// Reads requests off the serial line on this (background) thread. An RTU frame ends when its function code says
+    /// it is complete, or when the line goes quiet (unknown functions, garbage); an ASCII frame runs from ':' to CRLF.
+    /// Frames with a bad CRC/LRC count as communication errors and get no answer, as on a real bus.
     /// </summary>
-    private void RunRtu(Dictionary<byte, SlaveDataStore> slaves, SimulatorSettings s, CancellationToken ct)
+    private void RunSerial(Dictionary<byte, SlaveDataStore> slaves, SimulatorSettings s, CancellationToken ct)
     {
         using var port = new SerialPort(s.PortName, s.BaudRate, s.Parity, s.DataBits, s.StopBits)
         {
-            ReadTimeout = SilenceMs(s.BaudRate),
+            ReadTimeout = s.Transport == SimTransport.Ascii ? 50 : SilenceMs(s.BaudRate),
             WriteTimeout = 1000,
         };
         port.Open();
@@ -250,44 +394,57 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             }
             catch (TimeoutException)
             {
-                // silence: whatever is buffered is one frame (of unknown length), or the remains of a broken one
-                if (rx.Count > 0)
+                // RTU silence: whatever is buffered is one frame (of unknown length), or the remains of a broken one.
+                // ASCII frames only end at CRLF (the 1 s inter-character timeout is not enforced).
+                if (rx.Count > 0 && s.Framing == FrameProtocol.Rtu)
                 {
-                    ServeRtuFrame(port, slaves, [.. rx]);
+                    ServeSerialFrame(port, FrameProtocol.Rtu, slaves, [.. rx]);
                     rx.Clear();
                 }
                 continue;
             }
             rx.AddRange(buf.AsSpan(0, n));
-            while (ModbusFrameDecoder.ExpectedRequestLength(CollectionsMarshal.AsSpan(rx)) is { } len && rx.Count >= len)
+            while (NextSerialFrame(s.Framing, rx) is { } len)
             {
                 var frame = rx.GetRange(0, len).ToArray();
                 rx.RemoveRange(0, len);
-                ServeRtuFrame(port, slaves, frame);
+                ServeSerialFrame(port, s.Framing, slaves, frame);
             }
-            if (rx.Count > 512)
+            if (rx.Count > 1024)
                 rx.Clear(); // noise
         }
+    }
+
+    /// <summary>The length of the complete frame at the start of <paramref name="rx"/>, if there is one.</summary>
+    private static int? NextSerialFrame(FrameProtocol p, List<byte> rx)
+    {
+        if (p == FrameProtocol.Rtu)
+            return ModbusFrameDecoder.ExpectedRequestLength(CollectionsMarshal.AsSpan(rx)) is { } len && rx.Count >= len ? len : null;
+        // ASCII: drop anything before ':' (a new ':' also restarts a frame), then up to CRLF
+        int colon = rx.LastIndexOf((byte)':');
+        if (colon > 0)
+        {
+            int crlfBefore = rx.FindIndex(b => b == '\n');
+            if (crlfBefore < 0 || crlfBefore > colon)
+                rx.RemoveRange(0, colon);
+        }
+        else if (colon < 0)
+        {
+            rx.Clear();
+            return null;
+        }
+        return ModbusFrameDecoder.ExpectedResponseLength(FrameProtocol.Ascii, CollectionsMarshal.AsSpan(rx));
     }
 
     /// <summary>3.5 characters of silence end a frame; at least 20 ms, since OS serial timeouts are coarse.</summary>
     private static int SilenceMs(int baud) => Math.Max(20, (int)Math.Ceiling(3.5 * 11 * 1000.0 / Math.Max(baud, 300)));
 
-    private void ServeRtuFrame(SerialPort port, Dictionary<byte, SlaveDataStore> slaves, byte[] frame)
+    private void ServeSerialFrame(SerialPort port, FrameProtocol p, Dictionary<byte, SlaveDataStore> slaves, byte[] frame)
     {
-        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Rx, frame, Protocol: FrameProtocol.Rtu));
-        if (frame.Length < 4 || ModbusFrameDecoder.Crc16(frame.AsSpan(0, frame.Length - 2)) != (ushort)(frame[^2] | frame[^1] << 8))
-        {
-            foreach (var store in slaves.Values)
-                store.Counters.CommError();
+        if (Answer(p, frame, slaves) is not { } reply)
             return;
-        }
-        var response = ModbusSlaveEngine.Dispatch(slaves, frame[0], frame[1..^2]);
-        if (response is null)
-            return;
-        var reply = ModbusFrameBuilder.Frame(FrameProtocol.Rtu, frame[0], response);
         port.Write(reply, 0, reply.Length);
-        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: FrameProtocol.Rtu));
+        Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: p));
     }
 
     private static void Quietly(Action a)

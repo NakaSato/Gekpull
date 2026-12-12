@@ -4,6 +4,11 @@
              xmlns:views="using:Gekpull.Views"
              x:Class="Gekpull.Views.SimulatorView"
              x:DataType="vm:SimulatorViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+      <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+    </DataTemplate>
+  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="StackPanel.field">
       <Setter Property="Margin" Value="0,0,12,8" />
@@ -21,23 +26,23 @@
     <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
       <StackPanel Classes="field">
         <TextBlock Text="Transport" />
-        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="90"
-                  IsEnabled="{Binding !IsRunning}" />
+        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="150"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
-      <!-- TCP -->
-      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+      <!-- TCP / UDP -->
+      <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Bind address" />
         <TextBox Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding !IsRunning}"
                  ToolTip.Tip="127.0.0.1 = this computer only, 0.0.0.0 = all network interfaces" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+      <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Port" />
         <TextBox Text="{Binding TcpPort}" Width="80" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
-      <!-- Serial RTU -->
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <!-- Serial RTU / ASCII -->
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Serial port" />
         <StackPanel Orientation="Horizontal" Spacing="4">
           <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
@@ -45,22 +50,22 @@
           <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsRunning}" />
         </StackPanel>
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Baud" />
         <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Parity" />
         <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Data bits" />
         <ComboBox ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Stop bits" />
         <ComboBox ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />

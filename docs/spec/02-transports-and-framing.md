@@ -5,11 +5,11 @@
 | Transport | Framing | Checksum | Master | Simulator | Default port |
 |-----------|---------|----------|--------|-----------|--------------|
 | Modbus RTU (serial) | address + PDU + CRC | CRC16 (poly 0xA001, init 0xFFFF, low byte first) | Implemented | Implemented | — |
-| Modbus ASCII (serial) | `:` + hex(address + PDU + LRC) + CR LF | LRC (two's complement of the byte sum) | Implemented | Planned (phase 4) | — |
+| Modbus ASCII (serial) | `:` + hex(address + PDU + LRC) + CR LF | LRC (two's complement of the byte sum) | Implemented | Implemented | — |
 | Modbus TCP | MBAP (7 bytes) + PDU | none (TCP) | Implemented | Implemented | 502 (simulator 1502) |
-| Modbus UDP | MBAP + PDU, one per datagram | none | Implemented | Planned (phase 4) | 502 |
-| RTU over TCP | RTU frame in a raw TCP stream | CRC16 | Implemented | Planned (phase 4) | 502 |
-| RTU over UDP | RTU frame per datagram | CRC16 | Implemented | Planned (phase 4) | 502 |
+| Modbus UDP | MBAP + PDU, one per datagram | none | Implemented | Implemented | 502 |
+| RTU over TCP | RTU frame in a raw TCP stream | CRC16 | Implemented | Implemented | 502 |
+| RTU over UDP | RTU frame per datagram | CRC16 | Implemented | Implemented | 502 |
 | Modbus/TCP Security | MBAP + PDU inside TLS | TLS record MAC | Planned (phase 6) | Planned (phase 6) | 802 |
 
 Every master transport is wrapped by one traffic-capture layer, so the Traffic analyzer sees the bytes on the wire

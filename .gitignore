@@ -16,6 +16,6 @@ artifacts/
 .claude/settings.local.json
 
 # Packaging output (scripts/publish-win.sh)
-publish/
-releases/
+/publish/
+/releases/
 .claude/worktrees/

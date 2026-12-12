@@ -1,0 +1,46 @@
+# Builds the Windows installer and publishes a GitHub Release.
+#   Release:  git tag v0.2.0 && git push origin v0.2.0
+#   Test run: Actions > Release > Run workflow (uploads the files as a build artifact, no release)
+# Release notes come from docs/releases/<tag>.md if present, otherwise GitHub generates them.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: ubuntu-latest   # vpk cross-packs Windows installers on Linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Install Velopack CLI
+        run: dotnet tool install -g vpk --version 1.2.161
+
+      - name: Build Setup.exe
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION=""; fi
+          scripts/publish-win.sh $VERSION
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gekpull-windows
+          path: releases/
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
+          if [[ -f "$NOTES" ]]; then NOTE_ARGS=(--notes-file "$NOTES"); else NOTE_ARGS=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" releases/* \
+            --title "Gekpull ${GITHUB_REF_NAME#v}" "${NOTE_ARGS[@]}"

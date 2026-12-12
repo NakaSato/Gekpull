@@ -59,6 +59,8 @@ public partial class ChartView : UserControl
     private void OnSeriesReset(object? sender, EventArgs e)
     {
         Plot.Plot.Clear();
+        // The Series panel is the legend (it hides the 2nd-4th words of 32/64-bit values); ScottPlot's own would list them all.
+        Plot.Plot.HideLegend();
         _loggers.Clear();
         _t0 = null;
 
@@ -90,6 +92,8 @@ public partial class ChartView : UserControl
             && _loggers.TryGetValue(_vm.Series.IndexOf(item), out var logger))
         {
             logger.IsVisible = item.IsVisible;
+            if (_vm.Follow)
+                FitY(Plot.Plot.Axes.GetLimits().Left);
             Plot.Refresh();
         }
     }
@@ -117,10 +121,35 @@ public partial class ChartView : UserControl
         if (_vm.Follow)
         {
             double w = _vm.WindowSeconds;
-            Plot.Plot.Axes.SetLimitsX(Math.Max(0, lastX - w), Math.Max(w, lastX));
-            Plot.Plot.Axes.AutoScaleY();
+            double x0 = Math.Max(0, lastX - w);
+            Plot.Plot.Axes.SetLimitsX(x0, Math.Max(w, lastX));
+            FitY(x0);
         }
         Plot.Refresh();
+    }
+
+    /// <summary>
+    /// Fits Y to the visible series inside the time window. (ScottPlot's AutoScaleY also counts hidden series,
+    /// so hiding a large value like an energy counter wouldn't zoom in on the rest.)
+    /// </summary>
+    private void FitY(double fromX)
+    {
+        double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+        foreach (var logger in _loggers.Values)
+        {
+            if (!logger.IsVisible)
+                continue;
+            foreach (var c in logger.Data.Coordinates)
+                if (c.X >= fromX)
+                {
+                    lo = Math.Min(lo, c.Y);
+                    hi = Math.Max(hi, c.Y);
+                }
+        }
+        if (!double.IsFinite(lo))
+            return;
+        double pad = hi > lo ? (hi - lo) * 0.08 : Math.Max(Math.Abs(hi) * 0.05, 1);
+        Plot.Plot.Axes.SetLimitsY(lo - pad, hi + pad);
     }
 
     private void OnFitAll(object? sender, RoutedEventArgs e)

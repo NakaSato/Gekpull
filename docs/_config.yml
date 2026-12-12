@@ -1,0 +1,27 @@
+# GitHub Pages site for Gekpull, built from docs/ by .github/workflows/pages.yml (actions/jekyll-build-pages,
+# which uses the github-pages gem: kramdown GFM, relative .md links rewritten, titles taken from the first heading).
+title: Gekpull
+description: Desktop Modbus master / poll tool with a slave simulator, protocol analyzer, bus scanner and scripting. Windows, macOS, Linux.
+repository: NakaSato/Gekpull
+url: https://nakasato.github.io
+baseurl: /Gekpull   # a project site lives under /<repo>/
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+  - jekyll-readme-index
+relative_links:
+  enabled: true
+  collections: false
+titles_from_headings:
+  strip_title: true
+defaults:
+  - scope: { path: "spec" }
+    values: { layout: doc }
+exclude:
+  - releases          # release notes live on GitHub Releases
+  - ui-ux-entry-redesign.md

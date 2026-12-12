@@ -67,3 +67,15 @@ Requirements:
 - Release notes go in `docs/releases/v<version>.md`.
 - The workspace format has its own version ([10](10-files-workspace-and-csv.md)), which changes only for incompatible
   changes.
+
+## 7. Website (GitHub Pages)
+
+- The site is built from `docs/` by `.github/workflows/pages.yml` on every push to `main` that touches `docs/`, using
+  GitHub's own Jekyll build (`actions/jekyll-build-pages`), and published at `https://nakasato.github.io/Gekpull/`.
+  One-time setup: repository **Settings > Pages > Source: GitHub Actions**.
+- `docs/index.html` is the landing page: features, screenshots (`docs/images/`) and download links. The links point
+  at `releases/latest/download/<file>`, so they follow each release as long as the installer names stay
+  `Gekpull-<rid>-Setup.exe|pkg`, `Gekpull-<rid>-Portable.zip` and `Gekpull-linux-<arch>.AppImage`.
+- Every file in `docs/spec/` becomes a page with a sidebar (`docs/_layouts/doc.html`). Links between spec files stay
+  `.md` (they work on GitHub too) and are rewritten by the build. `docs/releases/` and design notes aren't published.
+- To preview locally: `docker run --rm -v "$PWD/docs":/src -v "$PWD/_site":/out ruby:3.3 bash -c "gem install github-pages --no-document && github-pages build --source /src --destination /out/Gekpull"`, then serve `_site/` and open `/Gekpull/`.

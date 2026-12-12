@@ -19,3 +19,7 @@ artifacts/
 /publish/
 /releases/
 .claude/worktrees/
+
+# Jekyll site preview (docs/)
+_site/
+docs/.jekyll-cache/

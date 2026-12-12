@@ -11,7 +11,7 @@ still planned. Each file covers one area and can be read on its own.
 | 03 | [Master](03-master.md) | Connections, polls, scheduling, writes, device functions, bus scanner, Send Packet |
 | 04 | [Slave simulator](04-slave-simulator.md) | Slave engine, transports, data tables, identity, counters, value generators |
 | 05 | [Traffic and protocol analyzer](05-traffic-analyzer.md) | Frame capture, checksum checks, decoding, request/response pairing |
-| 06 | [Data formats and addressing](06-data-formats-and-addressing.md) | The 19 register formats, byte orders, scaling, protocol vs PLC addresses |
+| 06 | [Data formats and addressing](06-data-formats-and-addressing.md) | The 27 register formats, byte orders, scaling, protocol vs PLC addresses |
 | 07 | [User interface](07-user-interface.md) | Window layout, documents, register table, graph, converter, menus and shortcuts |
 | 08 | [Scripting](08-scripting.md) | The JavaScript API, threading, device-write guard |
 | 09 | [MCP server](09-mcp-server.md) | The in-app Model Context Protocol server and its tools |

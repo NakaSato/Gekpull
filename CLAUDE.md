@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, UDP, RTU over TCP/UDP), ScottPlot 5, Jint (scripts), an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
 
-The product specification (behaviour, Modbus conformance, requirements, roadmap) is in `docs/spec/`, one file per area; keep it in step when behaviour changes.
+The product specification (behaviour, Modbus conformance, requirements, roadmap) is in `docs/spec/`, one file per area; keep it in step when behaviour changes. `docs/` is also the GitHub Pages site (landing page `docs/index.html` plus the spec as pages; `.github/workflows/pages.yml`, see spec 12 §7): keep the landing page's feature list true when features change.
 
 ## Commands
 

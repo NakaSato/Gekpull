@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,15 +12,17 @@ using Gekpull.Services;
 namespace Gekpull.ViewModels;
 
 /// <summary>
-/// Communication traffic page: a hex dump of every Tx/Rx frame, with Rx frames checked for
-/// CRC and Modbus exception responses. Entries are queued from the polling thread and added
-/// in batches every 100 ms, so the UI keeps up even at fast poll rates.
+/// Communication traffic page and protocol analyzer: every Tx/Rx frame as hex next to its decoded meaning
+/// (RTU CRC, ASCII LRC, TCP MBAP; FC01-06/15/16 requests, responses and exceptions). Entries are queued from the
+/// polling thread and added in batches every 100 ms, so the UI keeps up even at fast poll rates.
 /// </summary>
 public partial class TrafficViewModel : ViewModelBase
 {
     private const int MaxLines = 2000;
     private readonly ConcurrentQueue<TrafficEntry> _pending = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private ModbusRequestInfo? _lastRequest;
+    private Regex? _highlight;
 
     public TrafficViewModel(ModbusPollingService poller)
     {
@@ -35,6 +38,56 @@ public partial class TrafficViewModel : ViewModelBase
     [ObservableProperty] public partial long TxCount { get; set; }
     [ObservableProperty] public partial long RxCount { get; set; }
     [ObservableProperty] public partial long ErrorCount { get; set; }
+
+    public TrafficViewMode[] ViewModes { get; } = Enum.GetValues<TrafficViewMode>();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowHex), nameof(ShowDecoded))]
+    public partial TrafficViewMode ViewMode { get; set; } = TrafficViewMode.Both;
+
+    public bool ShowHex => ViewMode != TrafficViewMode.Decoded;
+    public bool ShowDecoded => ViewMode != TrafficViewMode.Hex;
+
+    /// <summary>Regex; matching lines are highlighted. Invalid patterns set HighlightError.</summary>
+    [ObservableProperty] public partial string? HighlightPattern { get; set; }
+    [ObservableProperty] public partial string? HighlightError { get; set; }
+    [ObservableProperty] public partial int HighlightCount { get; set; }
+
+    partial void OnHighlightPatternChanged(string? value)
+    {
+        HighlightError = null;
+        _highlight = null;
+        if (!string.IsNullOrEmpty(value))
+        {
+            try
+            {
+                _highlight = new Regex(value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(20));
+            }
+            catch (ArgumentException ex)
+            {
+                HighlightError = ex.Message;
+            }
+        }
+        int count = 0;
+        foreach (var line in Lines)
+            if (line.IsHighlighted = Matches(line))
+                count++;
+        HighlightCount = count;
+    }
+
+    private bool Matches(TrafficLine line)
+    {
+        if (_highlight is null)
+            return false;
+        try
+        {
+            return _highlight.IsMatch(line.SearchText);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Raised after a batch was appended (the view scrolls to the end if AutoScroll).</summary>
     public event EventHandler? LinesAppended;
@@ -56,7 +109,8 @@ public partial class TrafficViewModel : ViewModelBase
     {
         _pending.Clear();
         Lines.Clear();
-        TxCount = RxCount = ErrorCount = 0;
+        _lastRequest = null;
+        TxCount = RxCount = ErrorCount = HighlightCount = 0;
     }
 
     private void Drain()
@@ -70,77 +124,84 @@ public partial class TrafficViewModel : ViewModelBase
                 case TrafficKind.Rx: RxCount++; break;
                 case TrafficKind.Error: ErrorCount++; break;
             }
-            Lines.Add(TrafficLine.From(e));
+            var line = TrafficLine.From(e, ref _lastRequest);
+            if (Matches(line))
+            {
+                line.IsHighlighted = true;
+                HighlightCount++;
+            }
+            Lines.Add(line);
             any = true;
         }
         if (!any)
             return;
         while (Lines.Count > MaxLines)
+        {
+            if (Lines[0].IsHighlighted)
+                HighlightCount--;
             Lines.RemoveAt(0);
+        }
         LinesAppended?.Invoke(this, EventArgs.Empty);
     }
 }
 
-public sealed record TrafficLine(string Time, TrafficKind Kind, string Text, string? Note, bool IsProblem)
+public enum TrafficViewMode { Both, Hex, Decoded }
+
+/// <summary>
+/// One log line. Text: hex dump of the frame (or the message). Check: checksum/header verdict. Summary: decoded PDU.
+/// Note: Check + Summary in one string (used by the MCP get_traffic tool).
+/// </summary>
+public sealed partial class TrafficLine : ObservableObject
 {
+    public TrafficLine(string time, TrafficKind kind, string text, string? check, string? summary, bool isProblem)
+    {
+        Time = time;
+        Kind = kind;
+        Text = text;
+        Check = check;
+        Summary = summary;
+        IsProblem = isProblem;
+    }
+
+    public string Time { get; }
+    public TrafficKind Kind { get; }
+    public string Text { get; }
+    public string? Check { get; }
+    public string? Summary { get; }
+    public bool IsProblem { get; }
+    public bool HasData => Check is not null;
     public string KindText => Kind.ToString().ToUpperInvariant();
 
-    public static TrafficLine From(TrafficEntry e)
+    public string? Note => (Check, Summary) switch
+    {
+        (null, _) => null,
+        (var c, null or "") => c,
+        var (c, sm) => $"{c} · {sm}",
+    };
+
+    /// <summary>Set when the line matches the highlight regex.</summary>
+    [ObservableProperty] public partial bool IsHighlighted { get; set; }
+
+    /// <summary>Text searched by the highlight regex.</summary>
+    public string SearchText => Note is null ? Text : $"{Text} {Note}";
+
+    /// <summary>
+    /// Builds a line, decoding frames with <see cref="ModbusFrameDecoder"/>. <paramref name="lastRequest"/> is the
+    /// last request seen (updated when this entry is a request) so the response can be interpreted.
+    /// </summary>
+    public static TrafficLine From(TrafficEntry e, ref ModbusRequestInfo? lastRequest)
     {
         string time = e.Timestamp.ToString("HH:mm:ss.fff");
         if (e.Data is not { } d)
-            return new(time, e.Kind, e.Message ?? "", null, e.Kind == TrafficKind.Error);
+            return new(time, e.Kind, e.Message ?? "", null, null, e.Kind == TrafficKind.Error);
 
-        string hex = string.Join(' ', d.Select(b => b.ToString("X2")));
-        string? note = null;
-        bool problem = false;
-        if (e.Kind == TrafficKind.Rx)
-            (note, problem) = Analyze(d);
-        return new(time, e.Kind, hex, note, problem);
+        bool isRequest = e.IsRequest ?? e.Kind == TrafficKind.Tx;
+        var decoded = ModbusFrameDecoder.Decode(e.Protocol, d, isRequest, isRequest ? null : lastRequest);
+        if (isRequest)
+            lastRequest = decoded.Request;
+        string hex = ModbusFrameDecoder.FormatBytes(d, decoded.Protocol);
+        return new(time, e.Kind, hex, decoded.Check, decoded.Summary, decoded.IsProblem);
     }
-
-    /// <summary>Checks an RTU response: length, CRC, and exception code.</summary>
-    private static (string note, bool problem) Analyze(byte[] d)
-    {
-        if (d.Length < 4)
-            return ($"short frame ({d.Length} bytes)", true);
-
-        ushort crc = Crc16(d.AsSpan(0, d.Length - 2));
-        ushort got = (ushort)(d[^2] | d[^1] << 8); // CRC is sent low byte first
-        if (crc != got)
-            return ($"CRC ERROR (expected {crc & 0xFF:X2} {crc >> 8:X2})", true);
-
-        if ((d[1] & 0x80) != 0)
-            return ($"CRC OK · EXCEPTION {d[2]:X2}: {ExceptionName(d[2])}", true);
-
-        return ($"CRC OK · slave {d[0]} · FC{d[1]:D2} · {d.Length} bytes", false);
-    }
-
-    private static ushort Crc16(ReadOnlySpan<byte> data)
-    {
-        ushort crc = 0xFFFF;
-        foreach (byte b in data)
-        {
-            crc ^= b;
-            for (int i = 0; i < 8; i++)
-                crc = (crc & 1) != 0 ? (ushort)(crc >> 1 ^ 0xA001) : (ushort)(crc >> 1);
-        }
-        return crc;
-    }
-
-    private static string ExceptionName(byte code) => code switch
-    {
-        1 => "Illegal function",
-        2 => "Illegal data address",
-        3 => "Illegal data value",
-        4 => "Slave device failure",
-        5 => "Acknowledge",
-        6 => "Slave device busy",
-        8 => "Memory parity error",
-        10 => "Gateway path unavailable",
-        11 => "Gateway target failed to respond",
-        _ => "Unknown",
-    };
 }
 
 public static class TrafficConverters

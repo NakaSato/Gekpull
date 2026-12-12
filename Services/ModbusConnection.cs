@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO.Ports;
+using System.Linq;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Gekpull.Models;
+using NModbus;
+using NModbus.Serial;
+
+namespace Gekpull.Services;
+
+/// <summary>Outcome of a raw request sent with <see cref="ModbusConnection.ExchangeRaw"/>.</summary>
+public sealed record RawExchangeResult(byte[] Sent, byte[]? Response, TimeSpan Elapsed, string? Error)
+{
+    public bool Ok => Error is null && Response is { Length: > 0 };
+}
+
+/// <summary>
+/// One open master connection, independent of any view model: the transport (serial, TCP or UDP) wrapped in a
+/// <see cref="TrafficStreamResource"/> for raw frame capture, plus an NModbus master with the matching framing
+/// (RTU, ASCII or TCP/MBAP). Not thread-safe: use it from a single thread (the polling loop).
+/// </summary>
+public sealed class ModbusConnection : IDisposable
+{
+    private readonly TrafficStreamResource _stream;
+    private readonly IModbusMaster _master;
+    private readonly Action<TrafficEntry> _sink;
+
+    private ModbusConnection(ConnectionSettings settings, TrafficStreamResource stream, IModbusMaster master, Action<TrafficEntry> sink)
+    {
+        Settings = settings;
+        _stream = stream;
+        _master = master;
+        _sink = sink;
+    }
+
+    public ConnectionSettings Settings { get; }
+    public FrameProtocol Framing => Settings.Framing;
+
+    /// <summary>True when a TCP connection was closed or reset; the owner should reopen it.</summary>
+    public bool IsBroken => _stream.Inner is TcpStreamResource { IsBroken: true };
+
+    /// <summary>
+    /// Opens the transport. Serial ports open synchronously; TCP connects with a timeout of max(timeoutMs, 3 s).
+    /// Every raw frame is passed to <paramref name="sink"/> on the calling thread.
+    /// </summary>
+    public static async Task<ModbusConnection> OpenAsync(ConnectionSettings s, int timeoutMs, Action<TrafficEntry> sink, CancellationToken ct)
+    {
+        NModbus.IO.IStreamResource raw;
+        switch (s.Kind)
+        {
+            case ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial:
+            {
+                if (string.IsNullOrWhiteSpace(s.PortName))
+                    throw new ArgumentException("No serial port selected.");
+                var port = new SerialPort(s.PortName, s.BaudRate, s.Parity, s.DataBits, s.StopBits);
+                try
+                {
+                    port.Open();
+                }
+                catch
+                {
+                    port.Dispose();
+                    throw;
+                }
+                raw = new SerialPortAdapter(port);
+                break;
+            }
+            case ConnectionKind.Tcp or ConnectionKind.RtuOverTcp:
+            {
+                if (string.IsNullOrWhiteSpace(s.Host))
+                    throw new ArgumentException("No host given.");
+                var client = new TcpClient { NoDelay = true };
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                connectCts.CancelAfter(Math.Max(timeoutMs, 3000));
+                try
+                {
+                    await client.ConnectAsync(s.Host, s.TcpPort, connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    client.Dispose();
+                    throw new TimeoutException($"Connecting to {s.Host}:{s.TcpPort} timed out.");
+                }
+                catch
+                {
+                    client.Dispose();
+                    throw;
+                }
+                raw = new TcpStreamResource(client);
+                break;
+            }
+            case ConnectionKind.RtuOverUdp:
+            {
+                if (string.IsNullOrWhiteSpace(s.Host))
+                    throw new ArgumentException("No host given.");
+                var udp = new UdpClient();
+                try
+                {
+                    udp.Connect(s.Host, s.TcpPort);
+                }
+                catch
+                {
+                    udp.Dispose();
+                    throw;
+                }
+                raw = new UdpStreamResource(udp);
+                break;
+            }
+            default:
+                throw new ArgumentOutOfRangeException(nameof(s), s.Kind, "Unknown connection kind");
+        }
+
+        var stream = new TrafficStreamResource(raw, s.Framing, sink);
+        var factory = new ModbusFactory();
+        IModbusMaster master = s.Framing switch
+        {
+            FrameProtocol.Ascii => factory.CreateAsciiMaster(stream),
+            FrameProtocol.Tcp => factory.CreateIpMaster(stream),
+            _ => factory.CreateRtuMaster(stream),
+        };
+        master.Transport.ReadTimeout = timeoutMs;
+        master.Transport.WriteTimeout = timeoutMs;
+        master.Transport.Retries = 0; // the next poll is the retry
+        return new ModbusConnection(s, stream, master, sink);
+    }
+
+    /// <summary>Reads Count values with the given function. Coils/inputs come back as 0 or 1 per address.</summary>
+    public async Task<ushort[]> ReadAsync(PollFunction function, byte slave, ushort start, ushort count)
+    {
+        switch (function)
+        {
+            case PollFunction.Coils:
+                return ToWords(await _master.ReadCoilsAsync(slave, start, count).ConfigureAwait(false));
+            case PollFunction.DiscreteInputs:
+                return ToWords(await _master.ReadInputsAsync(slave, start, count).ConfigureAwait(false));
+            case PollFunction.InputRegisters:
+                return await _master.ReadInputRegistersAsync(slave, start, count).ConfigureAwait(false);
+            default:
+                return await _master.ReadHoldingRegistersAsync(slave, start, count).ConfigureAwait(false);
+        }
+
+        static ushort[] ToWords(bool[] bits) => bits.Select(b => b ? (ushort)1 : (ushort)0).ToArray();
+    }
+
+    /// <summary>Emit the collected Rx bytes as one Traffic entry.</summary>
+    public void Flush() => _stream.Flush();
+
+    /// <summary>Logs pending Rx bytes, then drops whatever is still buffered (after errors, so late bytes don't spoil the next request).</summary>
+    public void DiscardInBuffer()
+    {
+        try
+        {
+            _stream.DiscardInBuffer();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException or SocketException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Sends <paramref name="wire"/> exactly as given (no checksum added, for error injection) and reads the reply:
+    /// until a complete frame for this connection's framing has arrived, or the line goes quiet after some bytes,
+    /// or <paramref name="timeoutMs"/> passes with no bytes. Tx/Rx are logged to Traffic like any other frame.
+    /// </summary>
+    public RawExchangeResult ExchangeRaw(byte[] wire, int timeoutMs)
+    {
+        DiscardInBuffer();
+        var sw = Stopwatch.StartNew();
+        _stream.Write(wire, 0, wire.Length);
+
+        var rx = new List<byte>();
+        var buf = new byte[512];
+        int oldTimeout = _stream.ReadTimeout;
+        int gapMs = Settings.IsSerial ? 50 : 150; // silence after the first bytes = end of an unknown frame
+        string? error = null;
+        try
+        {
+            while (true)
+            {
+                int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
+                if (rx.Count == 0 && remaining <= 0)
+                    break;
+                _stream.ReadTimeout = rx.Count == 0 ? Math.Max(1, remaining) : gapMs;
+                int n;
+                try
+                {
+                    n = _stream.Read(buf, 0, buf.Length);
+                }
+                catch (TimeoutException)
+                {
+                    break;
+                }
+                if (n == 0)
+                    break;
+                rx.AddRange(buf.AsSpan(0, n));
+                if (ModbusFrameDecoder.ExpectedResponseLength(Framing, CollectionsMarshal.AsSpan(rx)) is { } len && rx.Count >= len)
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException or SocketException)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            try { _stream.ReadTimeout = oldTimeout; } catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { }
+        }
+        sw.Stop();
+        _stream.Flush();
+
+        if (error is null && rx.Count == 0)
+            error = $"Timeout: no response within {timeoutMs} ms";
+        if (error is not null)
+            _sink(new TrafficEntry(DateTime.Now, TrafficKind.Error, Message: $"Send Packet: {error}"));
+        return new RawExchangeResult(wire, rx.Count > 0 ? [.. rx] : null, sw.Elapsed, error);
+    }
+
+    public void Dispose()
+    {
+        _master.Dispose(); // disposes the transport and normally the stream resource too
+        _stream.Dispose(); // in case it didn't; disposing twice is harmless for ports and sockets
+    }
+}

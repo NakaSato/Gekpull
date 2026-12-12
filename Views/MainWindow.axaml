@@ -43,6 +43,8 @@
             </NativeMenuItem>
             <NativeMenuItem Header="Tools">
                 <NativeMenu>
+                    <NativeMenuItem Header="Send Packet…" Click="OnSendPacketClick" Gesture="Ctrl+P" />
+                    <NativeMenuItemSeparator />
                     <NativeMenuItem Header="MCP Server (AI access)" ToggleType="CheckBox"
                                     IsChecked="{Binding McpRunning, Mode=OneWay}" Command="{Binding ToggleMcpCommand}" />
                 </NativeMenu>

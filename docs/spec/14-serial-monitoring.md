@@ -9,7 +9,7 @@ Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the
 FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
 direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
 workspace, baud/format auto-detect (MON-3), capture files that can be decoded again (SE-1), CSV and PCAP export of
-the frames shown (SE-3, SE-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
+the frames shown (SE-3, SE-4), the **TCP Pass-through** document (CAP-4, MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
 says which.
 
 Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
@@ -28,7 +28,7 @@ need neither.
 | CAP-1 | **Bus tap (listen-only port).** A second USB-RS485 adapter wired in parallel on the bus (A to A, B to B, no termination added), opened by Gekpull receive-only. | Every frame on the wire in both directions, **including device-to-device traffic** that never passes through a PC. | A spare adapter. Gekpull never transmits on this port. | **Implemented** (Bus Monitor) |
 | CAP-2 | **Two-port tap (RS-232 / full duplex).** Two receive-only ports, one on each signal direction (TX and RX lines, via a Y-cable or tap). | Both directions, each tagged with its direction for certain. | Two adapters or a dual-channel tap. | Planned (phase 5) |
 | CAP-3 | **Pass-through (man in the middle).** Gekpull opens the real port and one side of a virtual serial pair; the monitored application opens the other side. Bytes are forwarded both ways and logged. | Exactly what the application sends and receives, with direction known. | A virtual pair: com0com on Windows; a pty created by Gekpull on macOS/Linux, whose `/dev/ttysNNN` path the application opens. | Planned (phase 5) |
-| CAP-4 | **TCP pass-through** for Modbus TCP, RTU over TCP and serial-to-Ethernet gateways: Gekpull listens on a port and forwards to the real device. | Both directions, decoded with the right framing. | Point the application at Gekpull instead of the device. | Planned (phase 5), decision C |
+| CAP-4 | **TCP pass-through** for Modbus TCP, RTU over TCP and serial-to-Ethernet gateways: Gekpull listens on a port and forwards to the real device. | Both directions, decoded with the right framing. | Point the application at Gekpull instead of the device. | **Implemented** (TCP Pass-through) |
 | CAP-5 | Attach to a port already opened by another program, with no rewiring and no restart (kernel hook). | Application-level I/O, including IOCTLs (baud changes, control lines). | A signed Windows kernel driver and admin rights. | **Not planned**: Windows-only, needs driver signing, and a faulty filter driver can crash the host. CAP-3 covers the same need with an application restart. |
 
 Requirements:
@@ -149,3 +149,20 @@ These apply to Gekpull's own master connections and use the same calculations.
 | SE-1 | Done. A `.gekpull-capture` file (JSON) holds the port settings, the start time and every **raw chunk** with its time in microseconds, not the decoded frames. Opening one splits and decodes it again, so it matches the live session exactly (response times included); **Decode again** re-splits it with the Framing now chosen, e.g. ASCII instead of RTU. The last 32 MB of raw bytes are kept for saving. |
 | SE-3 | CSV of the frames shown (filters apply): wall-clock time, seconds since start, direction, slave, function, response ms, problem, hex, decoding; cells that a spreadsheet would run as formulas start with `'`. TXT and HTML are planned. |
 | SE-4 | PCAP (classic, microsecond timestamps), link type DLT_USER0 (147), one record per frame shown; garbage is left out, bad-checksum frames are kept. In Wireshark, map it once: Preferences → Protocols → DLT_USER → User 0 (DLT=147) → payload protocol `mbrtu`. ASCII captures are written as their characters; Wireshark has no Modbus ASCII dissector. |
+
+### 9.1 TCP Pass-through (CAP-4)
+
+**Tools → TCP Pass-through**: Gekpull listens on a port (default 127.0.0.1:1503) and relays every byte unchanged to
+the device or gateway; the application connects to Gekpull instead of the device. `Services/TcpPassThroughService`,
+`ViewModels/PassThroughViewModel`.
+
+| Requirement | As implemented |
+|-------------|----------------|
+| Framing | Modbus TCP (frames split by the MBAP length) or RTU over TCP (`BusFrameSplitter`). Bytes that don't fit the framing show as ERR, which usually means the wrong framing is chosen. |
+| Direction | Known for certain: from the application = request, from the device = response. |
+| Pairing | Modbus TCP by transaction ID, RTU over TCP in order, per application connection; the response time is device-side (from the end of the request to the start of the response, as Gekpull relays them). |
+| Several applications | Each application connection gets its own device connection; lines are tagged `#1`, `#2`, … |
+| MON-4 | Done. When an application disconnects, its device connection stays open and the next application connection uses it. When the device drops or can't be reached, the application stays connected, the request is lost (as on a dead link) and the device is dialled again on the next request. The document shows how many applications and device links are connected, and logs each change. |
+| Safety | Gekpull only relays: it adds no bytes of its own, so it can't write to the device by itself. Bind to 127.0.0.1 unless other computers must reach it. |
+| Workspace | The settings are saved; the relayed frames are not. Capture files and MCP tools for the pass-through are planned. |
+

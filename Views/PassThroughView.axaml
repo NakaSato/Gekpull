@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             xmlns:views="using:Gekpull.Views"
+             x:Class="Gekpull.Views.PassThroughView"
+             x:DataType="vm:PassThroughViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+      <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <DockPanel Margin="12">
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
+      <WrapPanel.Styles>
+        <Style Selector="StackPanel.field">
+          <Setter Property="Spacing" Value="3" />
+          <Setter Property="Margin" Value="0,0,12,6" />
+        </Style>
+        <Style Selector="StackPanel.field > TextBlock">
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="Opacity" Value="0.8" />
+        </Style>
+      </WrapPanel.Styles>
+      <StackPanel Classes="field">
+        <TextBlock Text="Listen address" />
+        <TextBox AutomationProperties.Name="Listen address" Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding IsStopped}"
+                 ToolTip.Tip="127.0.0.1: only applications on this computer; 0.0.0.0: also other computers" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Listen port" />
+        <TextBox AutomationProperties.Name="Listen port" Text="{Binding ListenPort}" Width="80" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <TextBlock Text="→" VerticalAlignment="Center" FontSize="18" Margin="0,10,12,0" />
+      <StackPanel Classes="field">
+        <TextBlock Text="Device host" />
+        <TextBox AutomationProperties.Name="Device host" Text="{Binding TargetHost}" Width="170" PlaceholderText="192.168.1.10" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Device port" />
+        <TextBox AutomationProperties.Name="Device port" Text="{Binding TargetPort}" Width="80" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Framing" />
+        <ComboBox AutomationProperties.Name="Framing" ItemsSource="{Binding Framings}" SelectedItem="{Binding Framing}" MinWidth="160"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding IsStopped}"
+                  ToolTip.Tip="Modbus TCP (MBAP header), or RTU frames inside TCP (serial-to-Ethernet gateways in transparent mode)" />
+      </StackPanel>
+      <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
+        <Button Content="Start relaying" Classes="accent" Command="{Binding StartCommand}" />
+        <Button Content="Stop" Command="{Binding StopCommand}" />
+      </StackPanel>
+    </WrapPanel>
+
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" FontSize="12" Opacity="0.8" Margin="0,0,0,2" TextWrapping="Wrap" />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" Margin="0,0,0,8">
+      <Run Text="Applications connected:" /> <Run Text="{Binding Applications}" FontWeight="SemiBold" />
+      <Run Text="   Device links open:" /> <Run Text="{Binding DeviceLinks}" FontWeight="SemiBold" />
+    </TextBlock>
+
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+      <WrapPanel.Styles>
+        <Style Selector="WrapPanel > :is(Control)">
+          <Setter Property="Margin" Value="0,0,12,4" />
+          <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+      </WrapPanel.Styles>
+      <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
+      <Button Content="Clear" Command="{Binding ClearCommand}" />
+      <TextBlock Text="{Binding Frames, StringFormat='Frames: {0}'}" />
+      <TextBlock Text="{Binding Problems, StringFormat='Problems: {0}'}" />
+    </WrapPanel>
+
+    <Grid ColumnDefinitions="*,8,330">
+      <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
+        <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="8,1" />
+              <Setter Property="MinHeight" Value="0" />
+            </Style>
+            <Style Selector="TextBlock.dir"><Setter Property="FontWeight" Value="Bold" /></Style>
+            <Style Selector="TextBlock.dir.req"><Setter Property="Foreground" Value="#3B82F6" /></Style>
+            <Style Selector="TextBlock.dir.rsp"><Setter Property="Foreground" Value="#16A34A" /></Style>
+            <Style Selector="TextBlock.problem"><Setter Property="Foreground" Value="#E5484D" /></Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:MonitorLine">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding Time}" Opacity="0.7" Width="80" TextAlignment="Right" />
+                <TextBlock Classes="dir" Classes.req="{Binding IsRequest}" Classes.rsp="{Binding IsResponse}" Classes.problem="{Binding IsProblem}"
+                           Text="{Binding Dir}" Width="30" />
+                <TextBlock Text="{Binding ResponseText}" Opacity="0.7" Width="64" TextAlignment="Right" />
+                <TextBlock Text="{Binding Hex}" />
+                <TextBlock Classes.problem="{Binding IsProblem}" Text="{Binding Decoded}" Opacity="0.85" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <Grid Grid.Column="2" RowDefinitions="*,8,*">
+        <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Per unit ID" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
+                       Text="Req · Rsp · Exc · Bad; response min / avg / max" />
+            <ScrollViewer>
+              <ItemsControl ItemsSource="{Binding UnitStats}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MonitorSlaveStats">
+                    <StackPanel Margin="0,0,0,8" AutomationProperties.Name="{Binding}">
+                      <TextBlock FontWeight="SemiBold" Text="{Binding Slave, StringFormat='Unit {0}'}" />
+                      <TextBlock FontSize="12" FontFamily="monospace">
+                        <Run Text="{Binding Requests}" /><Run Text=" · " /><Run Text="{Binding Responses}" /><Run Text=" · " />
+                        <Run Text="{Binding Exceptions}" /><Run Text=" · " /><Run Text="{Binding BadFrames}" />
+                      </TextBlock>
+                      <TextBlock FontSize="12" Opacity="0.75" Text="{Binding Timing}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+        <Border Grid.Row="2" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Connections" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ScrollViewer>
+              <ItemsControl ItemsSource="{Binding Log}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,3" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

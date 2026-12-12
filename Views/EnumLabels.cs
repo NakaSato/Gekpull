@@ -35,7 +35,7 @@ public static class EnumLabels
         MonitorDirectionFilter.Responses => "Responses",
         FrameProtocol.Rtu => "RTU (CRC16)",
         FrameProtocol.Ascii => "ASCII (LRC)",
-        FrameProtocol.Tcp => "TCP (MBAP)",
+        FrameProtocol.Tcp => "Modbus TCP (MBAP)",
         null => "",
         _ => value.ToString() ?? "",
     };

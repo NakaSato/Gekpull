@@ -14,7 +14,8 @@ namespace Gekpull.Models;
 /// so older files still load and older versions ignore what they don't know.
 /// </summary>
 public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
-    AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null)
+    AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null,
+    WorkspaceSimulator[]? MoreSimulators = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -58,7 +59,7 @@ public sealed record WorkspaceRegister(
 /// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
 public sealed record WorkspaceSimulator(
     SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
-    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves);
+    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(

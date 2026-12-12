@@ -12,8 +12,13 @@ hardware.
 | Bind address (network) | 127.0.0.1 (this computer only) or 0.0.0.0 (all interfaces) | Implemented |
 | Port (network) | 1–65535, default 1502 | Implemented |
 | Serial settings | port, baud, data bits, parity, stop bits | Implemented |
-| Networks | one | Several in parallel: planned (phase 4) |
+| Networks | several in parallel, each in its own tab with its own name, transport, port and slaves | Implemented |
 
+- **Networks:** the toolbar's Simulator button opens the first network. **+ New network** adds one (named
+  "Simulator N", on the next port no other network uses) and opens its tab; the **Network** list opens another
+  network's tab; **Remove network** stops and removes one (never the last). Each network's lines in Traffic are
+  tagged `SIM`, `SIM2`, `SIM3`, … so requests and answers pair within a network. Loading a workspace replaces all
+  networks with the file's. Scripts' `sim.*` calls use the first network.
 - **Start:** a TCP or UDP port that is already in use fails at once with an error, at bind time.
 - **Stop:** closes the listener or port. Register values are kept.
 - **Adding or removing a slave while running** restarts the network.
@@ -136,4 +141,3 @@ The counters are not saved.
 
 ## 8. Planned (phase 4)
 
-- **Several networks**, each with its own transport and slaves.

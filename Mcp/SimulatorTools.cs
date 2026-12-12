@@ -19,7 +19,7 @@ namespace Gekpull.Mcp;
 /// simulator's own registers (a local test device), never a real device's. Errors are thrown as McpException.
 /// </summary>
 [McpServerToolType]
-public sealed class SimulatorTools(SimulatorViewModel sim)
+public sealed class SimulatorTools(MainViewModel main)
 {
     private static Task<T> Ui<T>(Func<T> f) => Dispatcher.UIThread.InvokeAsync(f).GetTask();
     private static Task<T> Ui<T>(Func<Task<T>> f) => Dispatcher.UIThread.InvokeAsync(f);
@@ -27,7 +27,7 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
     [McpServerTool(Name = "sim_get_status", ReadOnly = true, Idempotent = true)]
     [Description("Slave simulator state: running/listening, transport and endpoint (TCP bind:port or serial settings), status message, " +
                  "and the simulated slaves (unit ID, register count, active generators).")]
-    public Task<SimStatusDto> GetStatus() => Ui(Status);
+    public Task<SimStatusDto> GetStatus([Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() => Status(Net(network)));
 
     [McpServerTool(Name = "sim_start")]
     [Description("Start the slave simulator so a Modbus master can connect to it. Omitted arguments keep their current values " +
@@ -40,9 +40,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("RTU: baud rate, e.g. 9600, 19200, 115200.")] int? baudRate = null,
         [Description("RTU: None, Even or Odd.")] string? parity = null,
         [Description("RTU: 7 or 8.")] int? dataBits = null,
-        [Description("RTU: 1 or 2.")] int? stopBits = null) =>
+        [Description("RTU: 1 or 2.")] int? stopBits = null,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(async () =>
         {
+            var sim = Net(network);
             if (sim.IsRunning)
                 await sim.StopCommand.ExecuteAsync(null);
 
@@ -85,16 +87,17 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                 await Task.Delay(50);
             if (!sim.IsRunning)
                 throw new McpException($"Simulator stopped: {sim.Status}");
-            return Status();
+            return Status(sim);
         });
 
     [McpServerTool(Name = "sim_stop", Idempotent = true)]
     [Description("Stop the slave simulator (closes the TCP listener or serial port; register values are kept).")]
-    public Task<SimStatusDto> Stop() => Ui(async () =>
+    public Task<SimStatusDto> Stop([Description("Simulator network name (default: the first network).")] string? network = null) => Ui(async () =>
     {
+        var sim = Net(network);
         if (sim.IsRunning)
             await sim.StopCommand.ExecuteAsync(null);
-        return Status();
+        return Status(sim);
     });
 
     [McpServerTool(Name = "sim_add_slave")]
@@ -102,9 +105,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                  "If the simulator is running it restarts (connected masters must reconnect).")]
     public Task<SimStatusDto> AddSlave(
         [Description("Unit ID 1-247, unique.")] int unitId,
-        [Description("Number of registers per table, 1-10000 (default 100).")] int registerCount = 100) =>
+        [Description("Number of registers per table, 1-10000 (default 100).")] int registerCount = 100,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(async () =>
         {
+            var sim = Net(network);
             try
             {
                 var slave = await sim.AddSlaveAsync(unitId, registerCount);
@@ -115,7 +120,7 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                 throw new McpException(ex.Message);
             }
             sim.Status = $"[MCP] added unit {unitId} ({registerCount} registers)";
-            return Status();
+            return Status(sim);
         });
 
     [McpServerTool(Name = "sim_read_registers", ReadOnly = true, Idempotent = true)]
@@ -126,10 +131,12 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("holding (4x, default) or input (3x).")] string table = "holding",
         [Description("First address (default 0).")] int start = 0,
         [Description("Number of rows, 1-500 (default 20).")] int count = 20,
-        [Description("Include continuation rows.")] bool includeContinuation = false) =>
+        [Description("Include continuation rows.")] bool includeContinuation = false,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(() =>
         {
-            var slave = Slave(unitId);
+            var sim = Net(network);
+            var slave = Slave(sim, unitId);
             var t = ParseTable(table);
             if (count is < 1 or > 500) throw new McpException("count must be 1-500");
             return slave.RowsOf(t).Skip(Math.Max(start, 0)).Take(count)
@@ -148,10 +155,12 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("Length in registers for the String format (1-64).")] int? stringLength = null,
         [Description("ABCD (big-endian, default), CDAB, BADC or DCBA. Only for 32/64-bit formats.")] string? byteOrder = null,
         [Description("holding (4x, default) or input (3x).")] string table = "holding",
-        [Description("Optional display name for the register.")] string? name = null) =>
+        [Description("Optional display name for the register.")] string? name = null,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(() =>
         {
-            var slave = Slave(unitId);
+            var sim = Net(network);
+            var slave = Slave(sim, unitId);
             var row = Row(slave, table, address);
             if (stringLength is { } sl)
                 row.StringLength = sl is >= 1 and <= RegisterDecoder.MaxStringLength ? sl : throw new McpException("stringLength must be 1-64.");
@@ -188,10 +197,12 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("Sine: offset (centre value).")] double? offset = null,
         [Description("Ramp/Easing: Increment (Min→Max) or Decrement (Max→Min).")] string? direction = null,
         [Description("Ramp/Easing: Stay (hold last value), Repeat or PingPong.")] string? end = null,
-        [Description("Easing: Linear, EaseIn/EaseOut/EaseInOut + Quad, Cubic, Sine, Back, Bounce or Elastic (e.g. EaseOutElastic).")] string? function = null) =>
+        [Description("Easing: Linear, EaseIn/EaseOut/EaseInOut + Quad, Cubic, Sine, Back, Bounce or Elastic (e.g. EaseOutElastic).")] string? function = null,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(() =>
         {
-            var slave = Slave(unitId);
+            var sim = Net(network);
+            var slave = Slave(sim, unitId);
             var row = Row(slave, table, address);
             if (row.IsContinuation)
                 throw new McpException($"Address {address} is part of a multi-register value that starts earlier.");
@@ -217,13 +228,42 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
 
     // ---------- helpers (UI thread) ----------
 
-    private SimStatusDto Status() => new(
+    private SimStatusDto Status(SimulatorViewModel sim) => new(
         sim.IsRunning, sim.IsListening, sim.StateText, sim.Status, sim.Transport.ToString(),
         sim.IsNetwork
             ? $"{sim.BindAddress}:{sim.TcpPort}"
             : $"{sim.PortName} {sim.BaudRate} {sim.DataBits}{sim.Parity.ToString()[0]}{(sim.StopBits == StopBits.Two ? 2 : 1)}",
         sim.Slaves.Select(s => new SimSlaveDto(s.UnitId, s.RegisterCount,
-            s.HoldingRows.Concat(s.InputRows).Count(r => r.HasGenerator && !r.IsContinuation))).ToArray());
+            s.HoldingRows.Concat(s.InputRows).Count(r => r.HasGenerator && !r.IsContinuation))).ToArray(),
+        sim.Name, [.. main.Simulators.Select(n => n.Name)]);
+
+    private SimulatorViewModel Net(string? network) => main.FindSimulator(network)
+        ?? throw new McpException($"No simulator network named '{network}'. Networks: {string.Join(", ", main.Simulators.Select(n => n.Name))}");
+
+    [McpServerTool(Name = "sim_add_network")]
+    [Description("Add another simulator network: its own tab, transport, port and slaves (unit 1 with 100 registers), stopped. " +
+                 "Give it a name to address it with the other sim_* tools' network argument; the next free TCP port is chosen.")]
+    public Task<SimStatusDto> AddNetwork([Description("Name for the network (default: Simulator N).")] string? name = null) => Ui(() =>
+    {
+        if (name is not null && main.FindSimulator(name) is not null)
+            throw new McpException($"There is already a network named '{name}'.");
+        var sim = main.AddSimulatorNetwork(open: true);
+        if (!string.IsNullOrWhiteSpace(name))
+            sim.Name = name.Trim();
+        sim.Status = $"[MCP] network {sim.Name} added";
+        return Status(sim);
+    });
+
+    [McpServerTool(Name = "sim_remove_network")]
+    [Description("Stop and remove a simulator network and its slaves. The last network can't be removed.")]
+    public Task<string> RemoveNetwork([Description("Name of the network.")] string network) => Ui(async () =>
+    {
+        var sim = Net(network);
+        if (main.Simulators.Count <= 1)
+            throw new McpException("The last simulator network can't be removed.");
+        await main.RemoveSimulatorNetworkAsync(sim);
+        return $"Removed {sim.Name}. Networks: {string.Join(", ", main.Simulators.Select(n => n.Name))}";
+    });
 
     [McpServerTool(Name = "sim_set_identity")]
     [Description("Set what a simulated slave reports for FC43/14 Read Device Identification, FC17 Report Server ID and " +
@@ -239,9 +279,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("Object 6, UserApplicationName (empty = not reported).")] string? userApplicationName = null,
         [Description("FC17 server ID 0-255, or -1 to report the unit ID.")] int? serverId = null,
         [Description("FC17 run indicator: true = ON.")] bool? running = null,
-        [Description("FC07 exception status byte, 0-255.")] int? exceptionStatus = null) => Ui(() =>
+        [Description("FC07 exception status byte, 0-255.")] int? exceptionStatus = null,
+        [Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() =>
     {
-        var s = Slave(unitId);
+        var sim = Net(network);
+        var s = Slave(sim, unitId);
         foreach (var v in new[] { vendorName, productCode, revision, vendorUrl, productName, modelName, userApplicationName })
             if (v is { Length: > 245 })
                 throw new McpException("Identity texts are at most 245 characters.");
@@ -267,9 +309,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                  "name, format, byte order, length, value, comment, colours) and the coils/discrete inputs that are on.")]
     public Task<string> ExportExcel(
         [Description("Unit ID of the simulated slave.")] int unitId,
-        [Description("Absolute path of the .xlsx file to write.")] string path) => Ui(() =>
+        [Description("Absolute path of the .xlsx file to write.")] string path,
+        [Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() =>
     {
-        var s = Slave(unitId);
+        var sim = Net(network);
+        var s = Slave(sim, unitId);
         try
         {
             return s.ExportMap(FullPath(path));
@@ -286,9 +330,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
                  "switched; the rest is kept. If any row is invalid nothing changes and every problem is returned. Changes only the simulator.")]
     public Task<string> ImportExcel(
         [Description("Unit ID of the simulated slave.")] int unitId,
-        [Description("Absolute path of the .xlsx file.")] string path) => Ui(() =>
+        [Description("Absolute path of the .xlsx file.")] string path,
+        [Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() =>
     {
-        var s = Slave(unitId);
+        var sim = Net(network);
+        var s = Slave(sim, unitId);
         var r = s.ImportMap(FullPath(path));
         sim.SelectedSlave = s;
         sim.Status = "[MCP] " + r.Summary;
@@ -305,9 +351,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("Unit ID of the simulated slave.")] int unitId,
         [Description("coils or discrete.")] string table,
         [Description("First address (0-based).")] int address,
-        [Description("Values from that address on, e.g. [true, false, true].")] bool[] values) => Ui(() =>
+        [Description("Values from that address on, e.g. [true, false, true].")] bool[] values,
+        [Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() =>
     {
-        var s = Slave(unitId);
+        var sim = Net(network);
+        var s = Slave(sim, unitId);
         var bits = table.Trim().ToLowerInvariant() switch
         {
             "coils" or "coil" or "0x" => s.Store.Coils,
@@ -336,9 +384,11 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         [Description("Forced exception code (1-4, 5, 6, 8, 10, 11); 0 = off.")] int? exceptionCode = null,
         [Description("First address that gets the exception; -1 = no lower limit. With both limits unset, every request gets it.")] int? exceptionFrom = null,
         [Description("Last address that gets the exception; -1 = no upper limit.")] int? exceptionTo = null,
-        [Description("Corrupt the checksum of answers (MBAP framing: a wrong length field).")] bool? corruptChecksum = null) => Ui(() =>
+        [Description("Corrupt the checksum of answers (MBAP framing: a wrong length field).")] bool? corruptChecksum = null,
+        [Description("Simulator network name (default: the first network).")] string? network = null) => Ui(() =>
     {
-        var s = Slave(unitId);
+        var sim = Net(network);
+        var s = Slave(sim, unitId);
         if (delayMs is < 0 or > SlaveFaults.MaxDelayMs) throw new McpException("delayMs must be 0-10000");
         if (dropEvery is < 0) throw new McpException("dropEvery must be 0 or more");
         if (exceptionCode is < 0 or > 255) throw new McpException("exceptionCode must be 0-255");
@@ -361,8 +411,9 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
     [McpServerTool(Name = "sim_get_counters", ReadOnly = true)]
     [Description("A simulated slave's identity and its FC08/FC11 counters: bus messages, comm errors (bad CRC), exceptions, " +
                  "slave messages, no-response count, comm events, and whether it is in listen-only mode (after FC08/04).")]
-    public Task<SimIdentityDto> GetCounters([Description("Unit ID of the simulated slave.")] int unitId) =>
-        Ui(() => Identity(Slave(unitId)));
+    public Task<SimIdentityDto> GetCounters([Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("Simulator network name (default: the first network).")] string? network = null) =>
+        Ui(() => Identity(Slave(Net(network), unitId)));
 
     private static SimIdentityDto Identity(SimSlaveViewModel s)
     {
@@ -374,7 +425,7 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
             [.. s.Store.FileRecords.Files().Select(f => (int)f)]);
     }
 
-    private SimSlaveViewModel Slave(int unitId) => sim.FindSlave(unitId)
+    private static SimSlaveViewModel Slave(SimulatorViewModel sim, int unitId) => sim.FindSlave(unitId)
         ?? throw new McpException($"No simulated slave with unit ID {unitId}. Slaves: {string.Join(", ", sim.Slaves.Select(s => s.UnitId))}");
 
     private static SimRegisterViewModel Row(SimSlaveViewModel slave, string table, int address) =>
@@ -413,7 +464,8 @@ public sealed record SimIdentityDto(int UnitId, string VendorName, string Produc
     string ProductName, string ModelName, string UserApplicationName, int ServerId, bool Running, int ExceptionStatus,
     SimCountersDto Counters, int[] FilesWritten);
 
-public sealed record SimStatusDto(bool Running, bool Listening, string State, string Status, string Transport, string Endpoint, SimSlaveDto[] Slaves);
+public sealed record SimStatusDto(bool Running, bool Listening, string State, string Status, string Transport, string Endpoint, SimSlaveDto[] Slaves,
+    string Network, string[] Networks);
 
 public sealed record SimRegisterDto(int UnitId, string Table, int Address, string Name, string Format, string ByteOrder,
     string Value, int[] Words, string? Generator, bool Continuation);

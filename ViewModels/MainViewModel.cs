@@ -20,7 +20,7 @@ namespace Gekpull.ViewModels;
 /// the simulator and the MCP server. Every connection's traffic goes to the one Traffic log, tagged with the
 /// connection's name.
 /// </summary>
-public partial class MainViewModel : ViewModelBase, IAsyncDisposable
+public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulatorHost
 {
     private readonly McpServerHost _mcp;
 
@@ -28,18 +28,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         Traffic = new TrafficViewModel();
         Chart = new ChartViewModel(AllPolls);
-        Simulator = new SimulatorViewModel();
+        AddSimulatorNetwork(open: false);
         Scanner = new ScannerViewModel(this);
         Scripts = new ScriptsViewModel(this);
         Converter = new ConverterViewModel();
         DeviceFunctions = new DeviceFunctionsViewModel(this);
-        // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
-        Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
-        {
-            Source = "SIM",
-            IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
-        });
-        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(Simulator));
+        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this));
 
         // Start with one serial connection and one poll, opened as a document.
         var conn = AddConnection();
@@ -57,7 +51,59 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public TrafficViewModel Traffic { get; }
     public ChartViewModel Chart { get; }
-    public SimulatorViewModel Simulator { get; }
+    /// <summary>The first simulator network (the one the toolbar opens, and the default for scripts and MCP).</summary>
+    public SimulatorViewModel Simulator => Simulators[0];
+
+    /// <summary>Every simulator network, each a document with its own transport and slaves. Never empty.</summary>
+    public ObservableCollection<SimulatorViewModel> Simulators { get; } = [];
+
+    private int _simulatorTags;
+
+    /// <summary>Adds a simulator network with the next free name and port, wired to the Traffic log.</summary>
+    public SimulatorViewModel AddSimulatorNetwork(bool open)
+    {
+        int n = ++_simulatorTags;
+        var sim = new SimulatorViewModel { TrafficTag = n == 1 ? "SIM" : $"SIM{n}", Host = this };
+        if (Simulators.Count > 0)
+        {
+            int k = 2;
+            while (Simulators.Any(s => s.Name == $"Simulator {k}"))
+                k++;
+            sim.Name = $"Simulator {k}";
+            int port = 1502;
+            while (Simulators.Any(s => s.TcpPort == port))
+                port++;
+            sim.TcpPort = port;
+        }
+        // Simulator frames go to the same Traffic log, tagged per network. It receives requests (Rx) and sends responses (Tx).
+        sim.Service.Traffic += (_, e) => Traffic.Add(e with
+        {
+            Source = sim.TrafficTag,
+            IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
+        });
+        Simulators.Add(sim);
+        foreach (var s in Simulators)
+            s.NetworksChanged();
+        if (open)
+            Open(sim);
+        return sim;
+    }
+
+    /// <summary>Stops and removes a simulator network (never the last one).</summary>
+    public async Task RemoveSimulatorNetworkAsync(SimulatorViewModel sim)
+    {
+        if (Simulators.Count <= 1 || !Simulators.Contains(sim))
+            return;
+        Close(sim);
+        Simulators.Remove(sim);
+        await sim.DisposeAsync();
+        foreach (var s in Simulators)
+            s.NetworksChanged();
+        OnPropertyChanged(nameof(Simulator));
+    }
+
+    public SimulatorViewModel? FindSimulator(string? name) =>
+        name is null ? Simulator : Simulators.FirstOrDefault(s => string.Equals(s.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
     public ScannerViewModel Scanner { get; }
     public ScriptsViewModel Scripts { get; }
     public ConverterViewModel Converter { get; }
@@ -281,7 +327,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     }
 
     public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
-        AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null);
+        AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null,
+        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null);
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -317,7 +364,13 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         UsePlcAddresses = ws.AddressMode == AddressMode.Plc;
         // simulator first: a saved setup that polls the simulator then finds it listening
         if (ws.Simulator is { } sim)
+        {
+            foreach (var extra in Simulators.Skip(1).ToList())
+                await RemoveSimulatorNetworkAsync(extra);
             await Simulator.ApplyAsync(sim);
+            foreach (var more in ws.MoreSimulators ?? [])
+                await AddSimulatorNetwork(open: false).ApplyAsync(more);
+        }
         foreach (var m in ws.Connections)
             AddConnection(m.Name).Apply(m);
         if (ws.Scripts is { } scripts)
@@ -555,6 +608,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             p.StopCsvLog();
         foreach (var c in Connections)
             await c.DisposeAsync();
-        await Simulator.DisposeAsync();
+        foreach (var s in Simulators)
+            await s.DisposeAsync();
     }
 }

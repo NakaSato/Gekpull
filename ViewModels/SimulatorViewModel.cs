@@ -20,7 +20,64 @@ namespace Gekpull.ViewModels;
 /// </summary>
 public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDisposable
 {
-    public string DocTitle => "Slave Simulator";
+    public const string DefaultName = "Slave Simulator";
+
+    public string DocTitle => Name;
+
+    /// <summary>The network's name: its tab title, and how MCP picks it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DocTitle))]
+    public partial string Name { get; set; } = DefaultName;
+
+    partial void OnNameChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            Name = DefaultName;
+    }
+
+    /// <summary>Tag of this network's lines in the Traffic log ("SIM", "SIM2", …): requests and answers pair per tag.</summary>
+    public string TrafficTag { get; init; } = "SIM";
+
+    /// <summary>The app, for the network list and the New/Remove network buttons (null in tests that build one alone).</summary>
+    public ISimulatorHost? Host
+    {
+        get;
+        set
+        {
+            field = value;
+            OnPropertyChanged(nameof(Networks));
+            RemoveNetworkCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public ObservableCollection<SimulatorViewModel>? Networks => Host?.Simulators;
+
+    /// <summary>Picking another network in the list opens its tab.</summary>
+    public SimulatorViewModel? SwitchTo
+    {
+        get => this;
+        set
+        {
+            if (value is not null && value != this)
+                Host?.Open(value);
+            OnPropertyChanged();
+        }
+    }
+
+    [RelayCommand]
+    private void NewNetwork() => Host?.AddSimulatorNetwork(open: true);
+
+    private bool CanRemoveNetwork() => Host is { Simulators.Count: > 1 };
+
+    [RelayCommand(CanExecute = nameof(CanRemoveNetwork))]
+    private async Task RemoveNetwork()
+    {
+        if (Host is { } host)
+            await host.RemoveSimulatorNetworkAsync(this);
+    }
+
+    /// <summary>Re-checks whether this network can be removed (the list changed).</summary>
+    public void NetworksChanged() => RemoveNetworkCommand.NotifyCanExecuteChanged();
 
     private readonly DispatcherTimer _generatorTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
@@ -288,7 +345,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
     // ---------- workspace ----------
 
     public WorkspaceSimulator ToModel() => new(Transport, BindAddress, TcpPort, PortName, BaudRate, Parity, DataBits, StopBits,
-        IsRunning, [.. Slaves.Select(s => s.ToModel())]);
+        IsRunning, [.. Slaves.Select(s => s.ToModel())], Name == DefaultName ? null : Name);
 
     /// <summary>Replaces the simulator's settings and slaves with saved ones; starts it if it was running when saved.</summary>
     public async Task ApplyAsync(WorkspaceSimulator m)
@@ -299,6 +356,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
             OnStopped(null);
         }
         Slaves.Clear();
+        Name = m.Name ?? DefaultName;
         Transport = m.Transport;
         BindAddress = m.BindAddress;
         TcpPort = m.TcpPort;

@@ -8,7 +8,7 @@ the simulator, with its checksum verdict and decoded meaning.
 | Source | Captured | Tag |
 |--------|----------|-----|
 | Master connections | Tx and Rx, after each transaction, as whole frames | none |
-| Simulator | Rx (requests) and Tx (responses), per TCP client or serial frame | `SIM` |
+| Simulator | Rx (requests) and Tx (responses), per TCP client or serial frame | `SIM` for the first network, `SIM2`, `SIM3`, … for the others |
 | MCP actions | one Info line per control action | `[MCP] …` |
 | Errors and events | open, close, timeouts, masters connecting and disconnecting | Info / Error |
 

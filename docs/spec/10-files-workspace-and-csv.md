@@ -37,7 +37,8 @@ It never contains live values from devices, passwords or private keys.
 Workspace
   version: int
   connections: WorkspaceConnection[]
-  simulator?: WorkspaceSimulator            (absent in files before 0.3)
+  simulator?: WorkspaceSimulator            (the first simulator network; absent in files before 0.3)
+  moreSimulators?: WorkspaceSimulator[]     (the other networks; older versions ignore them)
   scripts?: WorkspaceScript[]
   addressMode: Protocol | Plc               (default Protocol)
   chart?: WorkspaceChartSeries[]            (absent = plot the first active poll)
@@ -56,8 +57,8 @@ WorkspaceRegister                           (only non-default settings)
   decimals?, alarmLow?, alarmHigh?, comment?, foreground?, background?, group?, length? (String only)
 
 WorkspaceSimulator
-  transport (Tcp|Rtu), bindAddress, tcpPort, portName?, baudRate, parity, dataBits, stopBits,
-  running, slaves: WorkspaceSimSlave[]
+  transport (Tcp|Udp|RtuOverTcp|RtuOverUdp|Rtu|Ascii), bindAddress, tcpPort, portName?, baudRate, parity,
+  dataBits, stopBits, running, slaves: WorkspaceSimSlave[], name? (absent = "Slave Simulator")
 
 WorkspaceSimSlave
   unitId, registerCount, holding: WorkspaceSimRegister[], input: WorkspaceSimRegister[],

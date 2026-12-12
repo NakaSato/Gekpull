@@ -55,7 +55,7 @@ Without `{ connection: 'name' }`, Modbus calls use the active poll's connection,
 - Every call marked **write** throws `Device writes are off` unless **Allow device writes** is ticked.
 - A connection set to read-only refuses writes even when the box is ticked.
 - The box is **never saved**: it starts unticked every session and after loading a workspace.
-- Simulator calls (`sim.*`) change only the simulator's memory and need no permission.
+- Simulator calls (`sim.*`) change only the simulator's memory and need no permission. They use the first simulator network.
 - There is deliberately **no MCP tool that runs scripts**, because it would give an AI client a way to write to devices.
 
 ## 5. Planned

@@ -47,9 +47,13 @@ always shows what the AI did**.
 
 ## 4. Simulator tools
 
+Every simulator tool takes an optional `network` argument (a network's name, case ignored); without it, the tool
+uses the first network.
+
 | Tool | Purpose |
 |------|---------|
-| `sim_get_status` | running state, transport, endpoint, slaves |
+| `sim_get_status` | running state, transport, endpoint, slaves, and the names of all networks |
+| `sim_add_network` / `sim_remove_network` | add a network (own tab, next free port, unit 1) or stop and remove one; the last one stays |
 | `sim_start` / `sim_stop` | start (with transport and settings) or stop the simulator |
 | `sim_add_slave` | add a unit with N registers |
 | `sim_read_registers` | rows of the simulator table |

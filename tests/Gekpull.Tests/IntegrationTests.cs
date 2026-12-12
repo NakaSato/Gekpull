@@ -703,6 +703,64 @@ public sealed class IntegrationTests : IAsyncDisposable
         Assert.True(copy.CoilRows[1].Bits[4].IsOn);
     }
 
+    [AvaloniaFact]
+    public async Task Several_simulator_networks_serve_at_once()
+    {
+        await StartBenchAsync(); // network 1: Modbus TCP, unit 1
+        var second = _vm.AddSimulatorNetwork(open: true);
+        Assert.Equal(("Simulator 2", "SIM2"), (second.Name, second.TrafficTag));
+        Assert.NotEqual(_vm.Simulator.TcpPort, second.TcpPort);
+        Assert.True(_vm.Simulator.RemoveNetworkCommand.CanExecute(null));
+        Assert.Same(second, _vm.ActiveDocument);
+
+        int port = FreePort();
+        second.Transport = SimTransport.RtuOverTcp;
+        second.TcpPort = port;
+        second.Name = "Line B";
+        second.Slaves[0].Store.Holding.Set(0, [(ushort)4242]);
+        second.Start();
+        await Until(() => second.IsListening, "second network listening");
+        Assert.True(_vm.Simulator.IsListening);
+
+        var b = _vm.AddConnection("B");
+        b.ConnectionKind = ConnectionKind.RtuOverTcp;
+        b.Host = "127.0.0.1";
+        b.TcpPort = port;
+        var pollB = b.AddPoll();
+        pollB.IntervalMs = 100;
+        b.ConnectCommand.Execute(null);
+        await Until(() => pollB.OkCount > 1 && Poll.OkCount > 1, "both masters reading their own network");
+        Assert.Equal((ushort)4242, pollB.Registers[0].Raw);
+        await Until(() => _vm.Traffic.Lines.Any(l => l.Source == "SIM2") && _vm.Traffic.Lines.Any(l => l.Source == "SIM"),
+            "each network tagged in Traffic");
+
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-it-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+            await _vm.RemoveSimulatorNetworkAsync(second);
+            Assert.Single(_vm.Simulators);
+            Assert.False(_vm.Simulator.RemoveNetworkCommand.CanExecute(null)); // the last one stays
+
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal(2, _vm.Simulators.Count);
+            var back = _vm.FindSimulator("line b")!;
+            Assert.Equal((SimTransport.RtuOverTcp, port), (back.Transport, back.TcpPort));
+            Assert.Equal((ushort)4242, back.Slaves[0].Store.Holding.Snapshot(0, 1)[0]);
+            await Until(() => back.IsListening && _vm.Simulator.IsListening, "both networks restarted from the workspace");
+
+            // a file with one network (or from an older version) leaves one network
+            var one = await Workspace.LoadAsync(path) with { MoreSimulators = null };
+            await one.SaveAsync(path);
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Single(_vm.Simulators);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
     private sealed class RtuGateway : IAsyncDisposable
     {

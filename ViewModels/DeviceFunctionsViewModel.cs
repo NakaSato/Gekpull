@@ -437,7 +437,7 @@ public partial class DeviceFunctionsViewModel : ViewModelBase, IDocument
         IsBusy = true;
         try
         {
-            return await conn.Service.ExchangePduAsync(SlaveId, pdu, changes, noResponse);
+            return await conn.Service.ExchangePduAsync(SlaveId, pdu, changes, noResponse, "Device Functions");
         }
         finally
         {

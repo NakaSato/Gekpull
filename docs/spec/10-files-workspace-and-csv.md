@@ -127,7 +127,31 @@ Rules:
   numbers, booleans, formula results); formatting is ignored. Gekpull writes plain numbers as numbers, everything
   else (hex, leading zeros) as text, with a bold, frozen header row.
 
-## 4. Planned file formats
+## 4. Write audit log (CSV)
+
+Turned on with **Tools > Log Device Writes to File…** (safety W-9). Lines are appended to the chosen file; a new or
+empty file gets the header first, so turning the log off and on again keeps one header.
+
+```
+Time,Connection,Endpoint,Origin,Slave,Function,Request,Result
+2026-12-13T09:30:00.125+07:00,Conn 1,TCP 10.0.0.5:502,Write Value dialog,1,FC06,10: 42,OK
+2026-12-13T09:30:04.002+07:00,Conn 1,TCP 10.0.0.5:502,Script 'Mine',1,FC22,16 00 0A 00 F0 00 01,OK
+2026-12-13T09:31:10.540+07:00,Conn 1,TCP 10.0.0.5:502,Send Packet,,raw frame,00 01 00 00 00 06 01 06 00 0B 00 07,OK (response 00 01 …)
+2026-12-13T09:32:00.001+07:00,Conn 1,TCP 10.0.0.5:502,Write Value dialog,1,FC06,10: 1,This connection is read-only: …
+```
+
+- **Time:** local time with its UTC offset, in milliseconds, when the write finished or was refused.
+- **Request:** `address: values` for FC05/06/15/16 (a single coil as ON/OFF; at most 16 values, then the count); the
+  request PDU in hex for FC08/21/22/23; the whole frame in hex for Send Packet (Slave empty).
+- **Result:** `OK`, `OK (broadcast, no response)`, `OK (no response expected)`, `OK (response …)` for raw frames, or
+  the error text.
+- Cells are CSV-quoted when needed, and text that a spreadsheet would treat as a formula starts with `'`.
+- Every line is flushed at once and the file stays readable by other programs. If a line can't be written, the log
+  turns itself off and the status bar says why.
+- The file chosen is remembered in the app's `settings.json` (in the user's application-data folder, `Gekpull/`), not
+  in the workspace, so opening another workspace doesn't stop it.
+
+## 5. Planned file formats
 
 | Format | Use | Phase |
 |--------|-----|-------|

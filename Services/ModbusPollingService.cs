@@ -76,6 +76,29 @@ public sealed class ModbusPollingService : IAsyncDisposable
     /// <summary>Raw Tx/Rx frames and connection messages. Raised on the background thread.</summary>
     public event EventHandler<TrafficEntry>? Traffic;
 
+    /// <summary>
+    /// Raised when a device write finished or was refused: FC05/06/15/16, writing PDUs (FC21/22/23, state-changing
+    /// FC08) and raw Send Packet frames. Any thread. Feeds the write audit log.
+    /// </summary>
+    public event EventHandler<WriteAttempt>? WriteAttempted;
+
+    /// <summary>
+    /// <paramref name="task"/>, completing only after <see cref="WriteAttempted"/> was raised for it, so whoever awaits
+    /// a write finds it already logged (and log lines keep the order of the writes).
+    /// </summary>
+    private async Task<T> Audited<T>(Task<T> task, string origin, byte? slave, string function, string request,
+        Func<T, (bool Ok, string Result)> outcome)
+    {
+        string endpoint = _settings.Describe();
+        var r = await task.ConfigureAwait(false);
+        if (WriteAttempted is { } handler)
+        {
+            var (ok, result) = outcome(r);
+            handler(this, new WriteAttempt(DateTimeOffset.Now, endpoint, origin, slave, function, request, result, ok));
+        }
+        return r;
+    }
+
     /// <summary>Raised once when the loop ends: stopped, or a fatal error such as the port failing to open.</summary>
     public event EventHandler<Exception?>? Stopped;
 
@@ -148,7 +171,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
     /// Queues raw wire bytes (sent exactly as given) to the open connection. The loop sends them between polls
     /// and completes the task with the response or an error. Tx/Rx and timeouts also appear in Traffic. Any thread.
     /// </summary>
-    public Task<RawExchangeResult> SendRawAsync(byte[] wire, int timeoutMs = 1000)
+    public Task<RawExchangeResult> SendRawAsync(byte[] wire, int timeoutMs = 1000, string origin = "Send Packet")
     {
         var tcs = new TaskCompletionSource<RawExchangeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (IsReadOnly)
@@ -157,7 +180,8 @@ public sealed class ModbusPollingService : IAsyncDisposable
             tcs.SetResult(new RawExchangeResult(wire, null, TimeSpan.Zero, "Not connected: connect first."));
         else
             Wake();
-        return tcs.Task;
+        return Audited(tcs.Task, origin, null, "raw frame", WriteAuditLog.Hex(wire), r =>
+            (r.Ok, r.Error ?? (r.Response is { Length: > 0 } resp ? $"OK (response {WriteAuditLog.Hex(resp, 32)})" : "no response")));
     }
 
     /// <summary>
@@ -165,7 +189,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
     /// re-reads every poll at once so the tables show the result. Completes with null on success, else the error
     /// (timeout, slave exception, not connected). Any thread.
     /// </summary>
-    public Task<string?> WriteAsync(WriteRequest w)
+    public Task<string?> WriteAsync(WriteRequest w, string origin = "")
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (IsReadOnly)
@@ -174,7 +198,8 @@ public sealed class ModbusPollingService : IAsyncDisposable
             tcs.SetResult("Not connected: connect first.");
         else
             Wake();
-        return tcs.Task;
+        return Audited(tcs.Task, origin, w.SlaveId, $"FC{w.FunctionCode:D2}", WriteAuditLog.DescribeValues(w.Coils, w.Address, w.Values),
+            error => (error is null, error ?? (_settings.IsBroadcast(w.SlaveId) ? "OK (broadcast, no response)" : "OK")));
     }
 
     /// <summary>
@@ -182,7 +207,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
     /// error. <paramref name="changesDevice"/> marks writes (FC22/23, state-changing FC08): afterwards every poll is
     /// re-read. <paramref name="noResponse"/>: the request gets no answer by design (FC08/04). Any thread.
     /// </summary>
-    public Task<PduExchangeResult> ExchangePduAsync(byte slaveId, byte[] pdu, bool changesDevice, bool noResponse = false)
+    public Task<PduExchangeResult> ExchangePduAsync(byte slaveId, byte[] pdu, bool changesDevice, bool noResponse = false, string origin = "")
     {
         var tcs = new TaskCompletionSource<PduExchangeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (changesDevice && IsReadOnly)
@@ -193,7 +218,9 @@ public sealed class ModbusPollingService : IAsyncDisposable
             tcs.SetResult(new PduExchangeResult(null, TimeSpan.Zero, "Not connected: connect first."));
         else
             Wake();
-        return tcs.Task;
+        return !changesDevice || pdu.Length == 0 ? tcs.Task
+            : Audited(tcs.Task, origin, slaveId, $"FC{pdu[0]:D2}", WriteAuditLog.Hex(pdu), r =>
+                (r.Error is null, r.Error ?? (r.Response is null ? "OK (no response expected)" : "OK")));
     }
 
     public const string BroadcastReadError = "Slave 0 is the broadcast address on a serial line: reads get no response.";

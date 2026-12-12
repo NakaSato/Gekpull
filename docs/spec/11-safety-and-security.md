@@ -15,7 +15,7 @@ with the request in front of them, writes to a device.**
 | W-6 | Input registers and discrete inputs can't be written from the UI (the Write dialog refuses). | Implemented |
 | W-7 | Loading a workspace never connects and never writes. Connections start disconnected; the simulator may restart, but it only serves. | Implemented |
 | W-8 | A per-connection **read-only mode** blocks every write path for that connection (Write dialog, Device Functions, scripts, Send Packet) before anything is queued. For commissioning on live plants. Saved in the workspace; can be switched on while connected. | Implemented |
-| W-9 | Planned: a write audit log (time, connection, slave, request, result) appended to a local file when enabled. | Planned (phase 4) |
+| W-9 | **Write audit log** (Tools > Log Device Writes to File…): while on, every device write (W-1), from any path, is appended to a CSV file with time, connection, endpoint, origin (Write Value dialog, Device Functions, `Script '<name>'`, Send Packet), slave, function, request and result. Writes refused before sending (read-only connection, not connected) are logged too. Each line is written before the write's caller continues. It's an app setting (it stays on across workspaces and restarts until turned off); the status bar shows it. See [10 §4](10-files-workspace-and-csv.md). | Implemented |
 | W-10 | Monitor ports are receive-only: Gekpull never transmits on a port opened for monitoring ([14](14-serial-monitoring.md) MON-2). | Planned (phase 5) |
 
 ## 2. MCP server exposure

@@ -26,6 +26,7 @@ public partial class MainWindow : Window
             _vm.SendPacketRequested -= OnSendPacket;
             _vm.OpenWorkspaceRequested -= OnOpenWorkspace;
             _vm.SaveWorkspaceAsRequested -= OnSaveWorkspaceAs;
+            _vm.StartWriteLogRequested -= OnChooseWriteLog;
         }
         _vm = DataContext as MainViewModel;
         if (_vm is not null)
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
             _vm.SendPacketRequested += OnSendPacket;
             _vm.OpenWorkspaceRequested += OnOpenWorkspace;
             _vm.SaveWorkspaceAsRequested += OnSaveWorkspaceAs;
+            _vm.StartWriteLogRequested += OnChooseWriteLog;
         }
     }
 
@@ -61,6 +63,21 @@ public partial class MainWindow : Window
         });
         if (file?.TryGetLocalPath() is { } path && _vm is not null)
             await _vm.SaveWorkspaceAsync(path);
+    }
+
+    /// <summary>Tools > Log Device Writes to File…: lines are appended, so an existing log is kept.</summary>
+    private async void OnChooseWriteLog(object? sender, EventArgs e)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Log device writes to (new lines are appended)",
+            SuggestedFileName = "gekpull-writes.csv",
+            DefaultExtension = "csv",
+            ShowOverwritePrompt = false,
+            FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }],
+        });
+        if (file?.TryGetLocalPath() is { } path && _vm is not null)
+            _vm.StartWriteLog(path);
     }
 
     /// <summary>Connection settings dialog (modal).</summary>

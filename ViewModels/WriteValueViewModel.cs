@@ -212,7 +212,7 @@ public partial class WriteValueViewModel : ViewModelBase
         IsBusy = true;
         Result = "Writing…";
         ResultOk = false;
-        string? error = await Poll.Connection.Service.WriteAsync(request);
+        string? error = await Poll.Connection.Service.WriteAsync(request, "Write Value dialog");
         IsBusy = false;
         ResultOk = error is null;
         Result = error is null

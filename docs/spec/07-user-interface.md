@@ -124,6 +124,7 @@ Ctrl means Cmd on macOS.
 | | Clear Graph · Clear Traffic Log | |
 | Tools | Send Packet… | Ctrl+P |
 | | Bus Scanner · Scripts · Converter and Checksum · Device Functions | Ctrl+5 · Ctrl+6 · Ctrl+7 · Ctrl+8 |
+| | Log Device Writes to File… · Stop Logging Device Writes | |
 | | MCP Server (AI access) | |
 | | Check for Updates… | |
 

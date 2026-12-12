@@ -27,6 +27,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     public MainViewModel()
     {
         Traffic = new TrafficViewModel();
+        WriteLog.Failed += OnWriteLogFailed;
         Chart = new ChartViewModel(AllPolls);
         AddSimulatorNetwork(open: false);
         Scanner = new ScannerViewModel(this);
@@ -184,6 +185,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     {
         var conn = new ConnectionViewModel(name ?? NextConnectionName());
         conn.Service.Traffic += (_, e) => Traffic.Add(e with { Source = conn.Name });
+        conn.Service.WriteAttempted += (_, a) => WriteLog.Record(conn.Name, a);
         conn.Polls.CollectionChanged += OnPollsChanged;
         Connections.Add(conn);
         return conn;
@@ -488,6 +490,62 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     [ObservableProperty] public partial bool McpRunning { get; set; }
     [ObservableProperty] public partial string McpStatus { get; set; } = "MCP: off";
 
+    // ---------- write audit log (safety W-9) ----------
+
+    /// <summary>Appends every device write (and refused write) to a CSV file while on. An app setting, not a workspace one.</summary>
+    public WriteAuditLog WriteLog { get; } = new();
+
+    /// <summary>"Write log: writes.csv" while on, else null (the status bar hides it).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWriteLogOn))]
+    [NotifyCanExecuteChangedFor(nameof(StopWriteLogCommand))]
+    public partial string? WriteLogStatus { get; set; }
+
+    public bool IsWriteLogOn => WriteLogStatus is not null;
+
+    /// <summary>Raised when the view should pick a file and call <see cref="StartWriteLog"/>.</summary>
+    public event EventHandler? StartWriteLogRequested;
+
+    /// <summary>Raised when the write log was turned on or off, with the file (or null), so the app can remember it.</summary>
+    public event EventHandler<string?>? WriteLogChanged;
+
+    [RelayCommand] private void ChooseWriteLog() => StartWriteLogRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Turns the write log on, appending to <paramref name="path"/>. Returns the error, or null.</summary>
+    public string? StartWriteLog(string path)
+    {
+        try
+        {
+            WriteLog.Start(path);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            WriteLogStatus = null;
+            Notice = $"Write log: can't open {System.IO.Path.GetFileName(path)}: {ex.Message}";
+            return Notice;
+        }
+        WriteLogStatus = $"Write log: {System.IO.Path.GetFileName(path)}";
+        Traffic.Note($"Write log on: every device write is appended to {path}");
+        WriteLogChanged?.Invoke(this, path);
+        return null;
+    }
+
+    [RelayCommand(CanExecute = nameof(IsWriteLogOn))]
+    public void StopWriteLog()
+    {
+        WriteLog.Stop();
+        WriteLogStatus = null;
+        Traffic.Note("Write log off");
+        WriteLogChanged?.Invoke(this, null);
+    }
+
+    private void OnWriteLogFailed(object? sender, string message) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        WriteLogStatus = null;
+        Notice = message;
+        Traffic.Note(message);
+    });
+
     /// <summary>Starts the MCP server on GEKPULL_MCP_PORT (default 5020). Errors such as a busy port show in the status bar.</summary>
     public async Task StartMcpAsync()
     {
@@ -604,6 +662,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     {
         await _mcp.DisposeAsync();
         Scripts.Stop();
+        WriteLog.Dispose();
         foreach (var p in AllPolls)
             p.StopCsvLog();
         foreach (var c in Connections)

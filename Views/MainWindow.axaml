@@ -126,6 +126,9 @@
                     <NativeMenuItem Header="Converter and Checksum" Command="{Binding OpenConverterCommand}" Gesture="Ctrl+D7" />
                     <NativeMenuItem Header="Device Functions (FC08/11/17/22/23/43)" Command="{Binding OpenDeviceFunctionsCommand}" Gesture="Ctrl+D8" />
                     <NativeMenuItemSeparator />
+                    <NativeMenuItem Header="Log Device Writes to File…" Command="{Binding ChooseWriteLogCommand}" />
+                    <NativeMenuItem Header="Stop Logging Device Writes" Command="{Binding StopWriteLogCommand}" />
+                    <NativeMenuItemSeparator />
                     <NativeMenuItem Header="MCP Server (AI access)" ToggleType="CheckBox"
                                     IsChecked="{Binding McpRunning, Mode=OneWay}" Command="{Binding ToggleMcpCommand}" />
                     <NativeMenuItemSeparator />
@@ -220,6 +223,9 @@
                                 ToolTip.Tip="Save your workspace first. If you don't restart now, the update installs the next time Gekpull starts." />
                     </StackPanel>
                     <TextBlock Text="{Binding Notice}" FontSize="12" Opacity="0.8" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBlock Text="{Binding WriteLogStatus}" IsVisible="{Binding IsWriteLogOn}" FontSize="12" Opacity="0.8"
+                               VerticalAlignment="Center" Margin="0,0,12,0"
+                               ToolTip.Tip="Every device write is appended to this CSV file (Tools > Stop Logging Device Writes)" />
                     <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="12" Opacity="0.5" VerticalAlignment="Center" Margin="0,0,12,0" />
                     <Ellipse Width="8" Height="8" VerticalAlignment="Center"
                              Fill="{Binding McpRunning, Converter={x:Static views:StatusBrushes.OnOff}}" />

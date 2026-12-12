@@ -30,7 +30,7 @@ internal sealed class ScriptExit : Exception;
 /// on top of the __-prefixed functions registered here.
 /// Device writes throw unless <paramref name="allowWrites"/> is set (the "Allow device writes" box).
 /// </summary>
-public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allowWrites)
+public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allowWrites, string origin = "Script")
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -117,7 +117,7 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
             var words = Words(values);
             if (words.Length is < 1 or > 123) throw new ScriptError("write 1-123 values at a time");
             var request = new WriteRequest(Byte(slave, "slave"), coils, Word(address, "address"), words, multiple);
-            if (Wait(c.Service.WriteAsync(request), ct) is { } error)
+            if (Wait(c.Service.WriteAsync(request, origin), ct) is { } error)
                 throw new ScriptError($"Write failed: {error}");
         }));
 
@@ -157,7 +157,7 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
             }
             if ((int)fc == 8)
                 silent = ModbusFunctions.ExpectsNoResponse(a[0]);
-            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes, silent), ct);
+            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes, silent, origin), ct);
             if (silent && r.Ok)
                 return JsValue.Undefined;
             if (r.Response is not { } reply)

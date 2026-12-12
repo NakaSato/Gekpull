@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using Avalonia.Headless.XUnit;
 using Gekpull.Models;
 using NModbus;
+using Gekpull.Services;
 using Gekpull.Simulator;
 using Gekpull.ViewModels;
 
@@ -268,6 +269,69 @@ public sealed class IntegrationTests : IAsyncDisposable
         Unit1.SetGenerator(r2, new GeneratorSettings { Kind = GeneratorKind.Script, Expression = "42" });
         var saved = _vm.Simulator.ToModel();
         Assert.Contains(saved.Slaves[0].Holding, r => r.Generator?.Expression == "42");
+    }
+
+    [AvaloniaFact]
+    public async Task Write_log_records_every_device_write_and_refusal()
+    {
+        await StartBenchAsync();
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-writes-{Guid.NewGuid():N}.csv");
+        try
+        {
+            Assert.Null(_vm.StartWriteLog(path));
+            Assert.True(_vm.IsWriteLogOn);
+            Assert.Equal("Write log: " + Path.GetFileName(path), _vm.WriteLogStatus);
+
+            Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, false, 10, [42]), "Write Value dialog"));
+            Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, true, 3, [1]), "Write Value dialog"));
+            _vm.Scripts.AllowWrites = true;
+            await _vm.Scripts.RunAsync(new ScriptItem("Mine", "modbus.maskWrite(1, 10, 0x00F0, 0x0001)"));
+            var bad = await Conn.Service.ExchangePduAsync(1, ModbusFunctions.MaskWrite(9000, 0, 0), changesDevice: true, origin: "Device Functions");
+            Assert.NotNull(bad.Error);
+            var wire = ModbusFrameBuilder.Frame(FrameProtocol.Tcp, 1, ModbusFrameBuilder.BuildPdu(6, 11, 1, [7]));
+            Assert.True((await Conn.Service.SendRawAsync(wire)).Ok);
+            await Conn.Service.ExchangePduAsync(1, ModbusFunctions.ReportServerId(), changesDevice: false); // a read: not logged
+            Conn.IsReadOnly = true;
+            Assert.Equal(ModbusPollingService.ReadOnlyError, await Conn.Service.WriteAsync(new WriteRequest(1, false, 10, [1]), "Write Value dialog"));
+            Conn.IsReadOnly = false;
+
+            _vm.StopWriteLog();
+            Assert.False(_vm.IsWriteLogOn);
+            Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, false, 10, [5]), "after")); // log off: not recorded
+
+            var lines = File.ReadAllLines(path);
+            Assert.Equal(WriteAuditLog.Header, lines[0]);
+            var rows = lines.Skip(1).Select(l => l.Split(',')).ToList();
+            Assert.Equal(6, rows.Count);
+            Assert.All(rows, r => Assert.Equal("Conn 1", r[1]));
+            Assert.All(rows, r => Assert.StartsWith("TCP 127.0.0.1:", r[2]));
+            Assert.Equal(["Write Value dialog", "1", "FC06", "10: 42", "OK"], rows[0][3..]);
+            Assert.Equal(["Write Value dialog", "1", "FC05", "3: ON", "OK"], rows[1][3..]);
+            Assert.Equal(["Script 'Mine'", "1", "FC22", "16 00 0A 00 F0 00 01", "OK"], rows[2][3..]);
+            Assert.Equal(["Device Functions", "1", "FC22"], rows[3][3..6]);
+            Assert.Contains("Illegal data address", lines[4]);
+            Assert.Equal(["Send Packet", "", "raw frame"], rows[4][3..6]);
+            Assert.Equal("OK (response 00 01 00 00 00 06 01 06 00 0B 00 07)", rows[4][7]);
+            Assert.Equal(["Write Value dialog", "1", "FC06", "10: 1"], rows[5][3..7]);
+            Assert.Contains("read-only", lines[6]);
+
+            // turning it on again appends under the same header
+            Assert.Null(_vm.StartWriteLog(path));
+            Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, false, 12, [1, 2, 3]), "again"));
+            _vm.StopWriteLog();
+            lines = File.ReadAllLines(path);
+            Assert.Equal(8, lines.Length);
+            Assert.Single(lines, l => l == WriteAuditLog.Header);
+            Assert.Contains(",FC16,12: 1 2 3,OK", lines[7]);
+
+            Assert.NotNull(_vm.StartWriteLog(Path.Combine(path, "not-a-folder", "x.csv")));
+            Assert.False(_vm.IsWriteLogOn);
+        }
+        finally
+        {
+            _vm.StopWriteLog();
+            File.Delete(path);
+        }
     }
 
     [AvaloniaFact]

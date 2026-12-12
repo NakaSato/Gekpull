@@ -132,7 +132,7 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         Status = $"Running {script.Name}…";
         Output.Clear();
         _pending.Clear();
-        var host = new ScriptHost(_main, line => _pending.Enqueue(line), AllowWrites);
+        var host = new ScriptHost(_main, line => _pending.Enqueue(line), AllowWrites, $"Script '{script.Name}'");
         var code = script.Code;
         var sw = Stopwatch.StartNew();
         _main.Traffic.Note($"Script '{script.Name}' started");

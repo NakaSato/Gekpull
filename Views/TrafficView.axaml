@@ -1,0 +1,48 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             x:Class="Gekpull.Views.TrafficView"
+             x:DataType="vm:TrafficViewModel">
+
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+            <CheckBox Content="Pause capture" IsChecked="{Binding IsPaused}" />
+            <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
+            <Button Content="Clear" Command="{Binding ClearCommand}" />
+            <TextBlock VerticalAlignment="Center" Text="{Binding TxCount, StringFormat='Tx: {0}'}" />
+            <TextBlock VerticalAlignment="Center" Text="{Binding RxCount, StringFormat='Rx: {0}'}" />
+            <TextBlock VerticalAlignment="Center" Text="{Binding ErrorCount, StringFormat='Err: {0}'}" />
+        </StackPanel>
+
+        <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+            <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                        <Setter Property="Padding" Value="8,1" />
+                        <Setter Property="MinHeight" Value="0" />
+                    </Style>
+                    <Style Selector="TextBlock.kind">
+                        <Setter Property="FontWeight" Value="Bold" />
+                    </Style>
+                    <Style Selector="TextBlock.kind.tx"><Setter Property="Foreground" Value="#3B82F6" /></Style>
+                    <Style Selector="TextBlock.kind.rx"><Setter Property="Foreground" Value="#16A34A" /></Style>
+                    <Style Selector="TextBlock.kind.err"><Setter Property="Foreground" Value="#E5484D" /></Style>
+                    <Style Selector="TextBlock.note.problem"><Setter Property="Foreground" Value="#E5484D" /></Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TrafficLine">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="{Binding Time}" Opacity="0.55" />
+                            <TextBlock Classes="kind" Width="44" Text="{Binding KindText}"
+                                       Classes.tx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsTx}}"
+                                       Classes.rx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsRx}}"
+                                       Classes.err="{Binding IsProblem}" />
+                            <TextBlock Text="{Binding Text}" />
+                            <TextBlock Classes="note" Classes.problem="{Binding IsProblem}" Text="{Binding Note}" Opacity="0.75" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+    </DockPanel>
+</UserControl>

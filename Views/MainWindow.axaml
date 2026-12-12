@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gekpull.ViewModels"
+        xmlns:views="using:Gekpull.Views"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="620"
+        x:Class="Gekpull.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/icon/gekpull.ico"
+        Title="Gekpull"
+        Width="1000" Height="620">
+
+    <Design.DataContext>
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <!-- macOS: shown in the system menu bar. Windows/Linux: rendered by NativeMenuBar below. -->
+    <NativeMenu.Menu>
+        <NativeMenu>
+            <NativeMenuItem Header="File">
+                <NativeMenu>
+                    <NativeMenuItem Header="Exit" Command="{Binding ExitCommand}" Gesture="Ctrl+Q" />
+                </NativeMenu>
+            </NativeMenuItem>
+            <NativeMenuItem Header="Connection">
+                <NativeMenu>
+                    <NativeMenuItem Header="Start Polling" Command="{Binding Poll.StartCommand}" Gesture="F5" />
+                    <NativeMenuItem Header="Stop Polling" Command="{Binding Poll.StopCommand}" Gesture="Shift+F5" />
+                    <NativeMenuItemSeparator />
+                    <NativeMenuItem Header="Refresh Serial Ports" Command="{Binding Poll.RefreshPortsCommand}" />
+                </NativeMenu>
+            </NativeMenuItem>
+            <NativeMenuItem Header="View">
+                <NativeMenu>
+                    <NativeMenuItem Header="Modbus Poll" Command="{Binding ShowTabCommand}" CommandParameter="0" Gesture="Ctrl+D1" />
+                    <NativeMenuItem Header="Real-time Graph" Command="{Binding ShowTabCommand}" CommandParameter="1" Gesture="Ctrl+D2" />
+                    <NativeMenuItem Header="Traffic (Tx/Rx)" Command="{Binding ShowTabCommand}" CommandParameter="2" Gesture="Ctrl+D3" />
+                    <NativeMenuItemSeparator />
+                    <NativeMenuItem Header="Clear Graph" Command="{Binding Chart.ClearCommand}" />
+                    <NativeMenuItem Header="Clear Traffic Log" Command="{Binding Traffic.ClearCommand}" />
+                </NativeMenu>
+            </NativeMenuItem>
+        </NativeMenu>
+    </NativeMenu.Menu>
+
+    <DockPanel>
+    <NativeMenuBar DockPanel.Dock="Top" />
+    <TabControl Padding="0" SelectedIndex="{Binding SelectedTabIndex}">
+        <TabItem Header="Modbus Poll">
+            <views:ModbusPollView DataContext="{Binding Poll}" />
+        </TabItem>
+        <TabItem Header="Real-time Graph">
+            <views:ChartView DataContext="{Binding Chart}" />
+        </TabItem>
+        <TabItem Header="Traffic">
+            <views:TrafficView DataContext="{Binding Traffic}" />
+        </TabItem>
+    </TabControl>
+    </DockPanel>
+</Window>

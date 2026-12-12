@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             xmlns:sp="clr-namespace:ScottPlot.Avalonia;assembly=ScottPlot.Avalonia"
+             x:Class="Gekpull.Views.ChartView"
+             x:DataType="vm:ChartViewModel">
+
+    <DockPanel Margin="12">
+        <!-- Toolbar -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+            <TextBlock Text="Window (s)" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding WindowOptions}" SelectedItem="{Binding WindowSeconds}" MinWidth="90" />
+            <CheckBox Content="Follow live data" IsChecked="{Binding Follow}" />
+            <Button Content="Fit all" Click="OnFitAll" />
+            <Button Content="Clear" Command="{Binding ClearCommand}" />
+        </StackPanel>
+
+        <!-- Series list: show/hide each register -->
+        <Border DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" Padding="8"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="4">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Series" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <TextBlock DockPanel.Dock="Top" Text="Start polling to see registers" TextWrapping="Wrap" Opacity="0.6"
+                           IsVisible="{Binding !Series.Count}" />
+                <ScrollViewer>
+                    <ItemsControl ItemsSource="{Binding Series}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SeriesItemViewModel">
+                                <CheckBox IsChecked="{Binding IsVisible}" IsVisible="{Binding !Row.IsContinuation}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Rectangle Width="14" Height="3" Fill="{Binding Brush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Row.DisplayName}" />
+                                    </StackPanel>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <sp:AvaPlot x:Name="Plot" />
+    </DockPanel>
+</UserControl>

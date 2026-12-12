@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+artifacts/
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json

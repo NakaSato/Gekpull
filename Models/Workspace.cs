@@ -15,7 +15,7 @@ namespace Gekpull.Models;
 /// </summary>
 public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
     AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null,
-    WorkspaceSimulator[]? MoreSimulators = null)
+    WorkspaceSimulator[]? MoreSimulators = null, WorkspaceLayout? Layout = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -42,7 +42,7 @@ public sealed record Workspace(int Version, WorkspaceConnection[] Connections, W
 
 public sealed record WorkspaceConnection(
     string Name, ConnectionKind Kind, string? PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits,
-    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false);
+    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false, RtsControl Rts = RtsControl.Off);
 
 public sealed record WorkspacePoll(
     string Name, byte SlaveId, PollFunction Function, ushort StartAddress, ushort Count, int IntervalMs, bool IsActive,
@@ -59,7 +59,7 @@ public sealed record WorkspaceRegister(
 /// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
 public sealed record WorkspaceSimulator(
     SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
-    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null);
+    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null, RtsControl Rts = RtsControl.Off);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(
@@ -74,6 +74,19 @@ public sealed record WorkspaceSimRegister(
 
 /// <summary>A register plotted on the Graph page, by connection and poll name.</summary>
 public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address, bool RightAxis = false);
+
+/// <summary>Open document tabs (in order), the active one, and the main window. Absent: open the first poll.</summary>
+public sealed record WorkspaceLayout(WorkspaceDocument[] Documents, int Active = 0, WorkspaceWindow? Window = null);
+
+/// <summary>
+/// One open tab. Kind: Poll (Connection + Name), Simulator (Name), Graph, Traffic, Scripts, Converter,
+/// DeviceFunctions and Scanner (Connection). Matched by names on load; a tab whose target is gone is skipped.
+/// </summary>
+public sealed record WorkspaceDocument(string Kind, string? Connection = null, string? Name = null);
+
+/// <summary>Main window size and place (device-independent pixels), and the width of the connection tree.</summary>
+public sealed record WorkspaceWindow(double Width, double Height, int? X = null, int? Y = null, bool Maximized = false,
+    double? TreeWidth = null);
 
 /// <summary>A JavaScript script from the Scripts tab.</summary>
 public sealed record WorkspaceScript(string Name, string Code);

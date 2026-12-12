@@ -68,14 +68,14 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     public event EventHandler? RowsRebuilt;
 
     // ---- request ----
-    [ObservableProperty][NotifyPropertyChangedFor(nameof(DocTitle))] public partial string Name { get; set; }
-    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial byte SlaveId { get; set; } = 1;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(DocTitle), nameof(AccessibleName))] public partial string Name { get; set; }
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(AccessibleName))] public partial byte SlaveId { get; set; } = 1;
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(MaxCount), nameof(StartAddressText))] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(StartAddressText))] public partial ushort StartAddress { get; set; }
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial ushort Count { get; set; } = 10;
     [ObservableProperty] public partial int IntervalMs { get; set; } = 500;
     /// <summary>When off, the connection skips this poll.</summary>
-    [ObservableProperty] public partial bool IsActive { get; set; } = true;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(AccessibleName))] public partial bool IsActive { get; set; } = true;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplyFormatToAllCommand))]
@@ -85,9 +85,16 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     [ObservableProperty] public partial string Status { get; set; } = "Not connected";
     [ObservableProperty] public partial long OkCount { get; set; }
     [ObservableProperty] public partial long ErrorCount { get; set; }
-    [ObservableProperty] public partial Health Health { get; set; } = Health.Idle;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(AccessibleName))] public partial Health Health { get; set; } = Health.Idle;
 
     public string DocTitle => Name;
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => AccessibleName;
+
+    /// <summary>The tab's and tree item's screen-reader name.</summary>
+    public string AccessibleName => $"{Name}, poll on {Connection.Name}, slave {SlaveId}{(IsActive ? "" : ", paused")}"
+        + Health switch { Health.Error => ", error", Health.Warning => ", warning", _ => "" };
 
     /// <summary>e.g. "ID 1 · FC03 · 0-9" (or "40001-40010" with PLC addresses), shown in the tree.</summary>
     public string Summary

@@ -71,13 +71,13 @@ public sealed class ModbusConnection : IDisposable
                 try
                 {
                     port.Open();
+                    raw = s.Rts == RtsControl.Off ? new SerialPortAdapter(port) : new RtsSerialResource(port, s.Rts);
                 }
                 catch
                 {
                     port.Dispose();
                     throw;
                 }
-                raw = new SerialPortAdapter(port);
                 break;
             }
             case ConnectionKind.Tcp or ConnectionKind.RtuOverTcp:

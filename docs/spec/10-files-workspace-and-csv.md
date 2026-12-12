@@ -42,6 +42,7 @@ Workspace
   scripts?: WorkspaceScript[]
   addressMode: Protocol | Plc               (default Protocol)
   chart?: WorkspaceChartSeries[]            (absent = plot the first active poll)
+  layout?: WorkspaceLayout                  (absent = keep open tabs and open the first poll, as before)
 
 WorkspaceConnection
   name, kind (RtuSerial|AsciiSerial|Tcp|Udp|RtuOverTcp|RtuOverUdp),
@@ -78,13 +79,34 @@ WorkspaceChartSeries
 
 WorkspaceScript
   name, code
+
+WorkspaceLayout
+  documents: WorkspaceDocument[]            (open tabs, in order)
+  active: int                               (index into documents)
+  window?: WorkspaceWindow
+
+WorkspaceDocument
+  kind: Poll | Simulator | Graph | Traffic | Scripts | Converter | DeviceFunctions | Scanner
+  connection?                               (Poll, DeviceFunctions, Scanner)
+  name?                                     (Poll, Simulator)
+
+WorkspaceWindow
+  width, height                             (device-independent pixels; the size it has when not maximized)
+  x?, y?, maximized (default false)
+  treeWidth?                                (the connection tree's width)
 ```
+
+**Layout on load.** Every open tab is closed, then the saved tabs are opened in order and the saved one is made
+active (a poll is also selected in the tree). A tab whose poll or network no longer exists, or whose kind a newer
+version added, is skipped; if none is left, the first poll opens. The window takes the saved size, but never more
+than the screen it is on; a size under 400 × 300 is ignored; the position is used only if the window's corner lands
+on one of the current screens; then it is maximized if it was.
 
 **Not saved, on purpose:**
 - **Allow device writes** (scripts);
 - live values and counters;
 - the Traffic log;
-- window layout (planned: open documents and window size, phase 4).
+- cursors on the Graph, the selected rows of a table, and scroll positions.
 
 ## 2. CSV logging
 

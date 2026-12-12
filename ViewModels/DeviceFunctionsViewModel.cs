@@ -16,12 +16,18 @@ public sealed record DiagnosticChoice(ushort Sub, string Name)
 {
     public bool ChangesDevice => ModbusFunctions.ChangesDevice(Sub);
     public string Label => $"0x{Sub:X2} {Name}{(ChangesDevice ? "  (changes the device)" : "")}";
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => Label;
 }
 
 /// <summary>An FC43/14 read device ID code in the picker.</summary>
 public sealed record DeviceIdChoice(byte Code, string Name)
 {
     public string Label => $"{Code} · {Name}";
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -46,6 +52,9 @@ public partial class DeviceFunctionsViewModel : ViewModelBase, IDocument
     }
 
     public string DocTitle => "Device Functions";
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
 
     public ObservableCollection<ConnectionViewModel> Connections => _main.Connections;
     public DiagnosticChoice[] Diagnostics { get; }

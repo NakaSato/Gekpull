@@ -32,7 +32,7 @@
                   <Button Content="Run" Classes="accent" Command="{Binding RunCommand}" MinWidth="70" />
                   <Button Content="Stop" Command="{Binding StopCommand}" MinWidth="70" />
               </StackPanel>
-              <TextBox Text="{Binding Selected.Name, FallbackValue=''}" IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}"
+              <TextBox AutomationProperties.Name="Script name" Text="{Binding Selected.Name, FallbackValue=''}" IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}"
                        Width="220" HorizontalAlignment="Left" PlaceholderText="Script name" />
           </DockPanel>
 
@@ -41,7 +41,7 @@
           </Expander>
 
           <!-- editor -->
-          <TextBox Grid.Row="2" Text="{Binding Selected.Code, FallbackValue=''}"
+          <TextBox AutomationProperties.Name="Script code" Grid.Row="2" Text="{Binding Selected.Code, FallbackValue=''}"
                    IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}"
                    AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap"
                    FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="13"

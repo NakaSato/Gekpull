@@ -22,7 +22,7 @@
         <!-- Header -->
         <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,12">
             <TextBlock Text="Value generator" FontSize="18" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding Target}" Opacity="0.6" />
+            <TextBlock Text="{Binding Target}" Opacity="0.7" />
         </StackPanel>
 
         <!-- Buttons -->
@@ -44,51 +44,51 @@
                 <StackPanel Spacing="10" Margin="0,0,14,0">
                     <StackPanel Classes="field">
                         <TextBlock Classes="label" Text="Generator" />
-                        <ComboBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" HorizontalAlignment="Stretch" />
-                        <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                        <ComboBox AutomationProperties.Name="Generator" ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" HorizontalAlignment="Stretch" />
+                        <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
                     </StackPanel>
 
                     <StackPanel Classes="field" IsVisible="{Binding UsesScript}">
                         <TextBlock Classes="label" Text="JavaScript" />
-                        <TextBox Text="{Binding Expression}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90"
+                        <TextBox AutomationProperties.Name="JavaScript" Text="{Binding Expression}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90"
                                  FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" />
-                        <TextBlock Text="{x:Static vm:GeneratorDialogViewModel.ScriptHelp}" TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                        <TextBlock Text="{x:Static vm:GeneratorDialogViewModel.ScriptHelp}" TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
                     </StackPanel>
 
                     <StackPanel Classes="field" IsVisible="{Binding UsesFunction}">
                         <TextBlock Classes="label" Text="Easing function" />
-                        <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" HorizontalAlignment="Stretch" />
+                        <ComboBox AutomationProperties.Name="Easing function" ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" HorizontalAlignment="Stretch" />
                     </StackPanel>
 
                     <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" RowSpacing="4" IsVisible="{Binding UsesMinMax}">
                         <TextBlock Classes="label" Text="Min" />
                         <TextBlock Classes="label" Grid.Column="2" Text="Max" />
-                        <TextBox Grid.Row="1" Text="{Binding Min}" />
-                        <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Max}" />
+                        <TextBox AutomationProperties.Name="Min" Grid.Row="1" Text="{Binding Min}" />
+                        <TextBox AutomationProperties.Name="Max" Grid.Row="1" Grid.Column="2" Text="{Binding Max}" />
                     </Grid>
 
                     <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" RowSpacing="4" IsVisible="{Binding UsesSine}">
                         <TextBlock Classes="label" Text="Amplitude" />
                         <TextBlock Classes="label" Grid.Column="2" Text="Offset" />
-                        <TextBox Grid.Row="1" Text="{Binding Amplitude}" />
-                        <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Offset}" />
+                        <TextBox AutomationProperties.Name="Amplitude" Grid.Row="1" Text="{Binding Amplitude}" />
+                        <TextBox AutomationProperties.Name="Offset" Grid.Row="1" Grid.Column="2" Text="{Binding Offset}" />
                     </Grid>
 
                     <StackPanel Classes="field" IsVisible="{Binding UsesDuration}">
                         <TextBlock Classes="label" Text="{Binding DurationLabel}" />
-                        <TextBox Text="{Binding Duration}" />
+                        <TextBox AutomationProperties.Name="{Binding DurationLabel}" Text="{Binding Duration}" />
                     </StackPanel>
 
                     <StackPanel Classes="field" IsVisible="{Binding UsesShape}">
                         <TextBlock Classes="label" Text="Direction" />
-                        <ComboBox ItemsSource="{Binding Directions}" SelectedItem="{Binding Direction}" HorizontalAlignment="Stretch" />
+                        <ComboBox AutomationProperties.Name="Direction" ItemsSource="{Binding Directions}" SelectedItem="{Binding Direction}" HorizontalAlignment="Stretch" />
                     </StackPanel>
 
                     <StackPanel Classes="field" IsVisible="{Binding UsesShape}">
                         <TextBlock Classes="label" Text="At the end" />
-                        <ComboBox ItemsSource="{Binding EndBehaviors}" SelectedItem="{Binding End}" HorizontalAlignment="Stretch" />
+                        <ComboBox AutomationProperties.Name="At the end" ItemsSource="{Binding EndBehaviors}" SelectedItem="{Binding End}" HorizontalAlignment="Stretch" />
                         <TextBlock Text="Stay = hold the last value · Repeat = start over · PingPong = run back and forth"
-                                   TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                                   TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
@@ -98,7 +98,7 @@
         <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <Panel>
                 <sp:AvaPlot x:Name="Plot" IsVisible="{Binding HasPreview}" />
-                <TextBlock Text="No generator: choose one to see its curve." Opacity="0.6"
+                <TextBlock Text="No generator: choose one to see its curve." Opacity="0.7"
                            HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasPreview}" />
             </Panel>
         </Border>

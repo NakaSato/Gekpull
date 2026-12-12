@@ -44,32 +44,32 @@
           </WrapPanel.Styles>
           <StackPanel Classes="field">
               <TextBlock Text="Name" />
-              <TextBox Text="{Binding Name}" Width="150" />
+              <TextBox AutomationProperties.Name="Name" Text="{Binding Name}" Width="150" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Slave ID" />
-              <NumericUpDown Value="{Binding SlaveId}" Minimum="0" Maximum="255" Increment="1" FormatString="0" Width="110" />
+              <NumericUpDown AutomationProperties.Name="Slave ID" Value="{Binding SlaveId}" Minimum="0" Maximum="255" Increment="1" FormatString="0" Width="110" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Function" />
-              <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" MinWidth="190"
+              <ComboBox AutomationProperties.Name="Function" ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" MinWidth="190"
                         ItemTemplate="{StaticResource EnumLabel}" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Start address" />
-              <TextBox Text="{Binding StartAddressText, UpdateSourceTrigger=LostFocus}" Width="120" KeyDown="OnStartAddressKeyDown"
+              <TextBox AutomationProperties.Name="Start address" Text="{Binding StartAddressText, UpdateSourceTrigger=LostFocus}" Width="120" KeyDown="OnStartAddressKeyDown"
                        ToolTip.Tip="Protocol address 0-65535, or with PLC addresses on (View menu) 40001 style or 1-based" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Quantity" />
-              <NumericUpDown Value="{Binding Count}" Minimum="1" Maximum="{Binding MaxCount}" Increment="1" FormatString="0" Width="110" />
+              <NumericUpDown AutomationProperties.Name="Quantity" Value="{Binding Count}" Minimum="1" Maximum="{Binding MaxCount}" Increment="1" FormatString="0" Width="110" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Interval (ms)" />
-              <NumericUpDown Value="{Binding IntervalMs}" Minimum="50" Maximum="60000" Increment="100" FormatString="0" Width="120" />
+              <NumericUpDown AutomationProperties.Name="Interval (ms)" Value="{Binding IntervalMs}" Minimum="50" Maximum="60000" Increment="100" FormatString="0" Width="120" />
           </StackPanel>
           <StackPanel Classes="field" VerticalAlignment="Bottom">
-              <ToggleSwitch IsChecked="{Binding IsActive}" OnContent="Active" OffContent="Paused"
+              <ToggleSwitch AutomationProperties.Name="Poll active" IsChecked="{Binding IsActive}" OnContent="Active" OffContent="Paused"
                             ToolTip.Tip="Paused polls are skipped by the connection" />
           </StackPanel>
           <StackPanel Classes="field" VerticalAlignment="Bottom">
@@ -125,7 +125,7 @@
                                   </DockPanel>
                                   <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
                                       <Grid.Styles>
-                                          <Style Selector="TextBlock.k"><Setter Property="Opacity" Value="0.6" /><Setter Property="FontSize" Value="12" /></Style>
+                                          <Style Selector="TextBlock.k"><Setter Property="Opacity" Value="0.7" /><Setter Property="FontSize" Value="12" /></Style>
                                           <Style Selector="SelectableTextBlock"><Setter Property="FontFamily" Value="monospace" /><Setter Property="FontSize" Value="12" /></Style>
                                       </Grid.Styles>
                                       <TextBlock Classes="k" Text="Signed" />
@@ -152,21 +152,21 @@
           BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
     <Panel>
       <TextBlock Text="Select a register to set its name, format, byte order, scaling and alarm limits."
-                 TextWrapping="Wrap" Opacity="0.6" IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
+                 TextWrapping="Wrap" Opacity="0.7" IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
       <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
         <StackPanel Spacing="6">
           <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:RegisterItemViewModel">
             <TextBlock Text="{Binding AddressText, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
             <TextBlock Text="Name" />
-            <TextBox Text="{Binding Alias}" PlaceholderText="e.g. Voltage L1" />
+            <TextBox AutomationProperties.Name="Name" Text="{Binding Alias}" PlaceholderText="e.g. Voltage L1" />
             <TextBlock Text="Unit" />
-            <TextBox Text="{Binding Unit}" PlaceholderText="e.g. V, A, kWh" />
+            <TextBox AutomationProperties.Name="Unit" Text="{Binding Unit}" PlaceholderText="e.g. V, A, kWh" />
             <TextBlock Text="Group" />
             <AutoCompleteBox Text="{Binding Group}" PlaceholderText="e.g. Energy, Alarms" FilterMode="ContainsOrdinal"
                              ItemsSource="{Binding $parent[UserControl].((vm:ModbusPollViewModel)DataContext).GroupNames}"
                              ToolTip.Tip="Tick 'Group rows' above to show the table by group" />
             <TextBlock Text="Comment" />
-            <TextBox Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
+            <TextBox AutomationProperties.Name="Comment" Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
             <TextBlock Text="Text colour" />
             <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.TextColors}" ItemsPanel="{StaticResource SwatchPanel}">
               <ItemsControl.ItemTemplate>
@@ -196,32 +196,32 @@
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
               <TextBlock Text="Text #RRGGBB" FontSize="11" Opacity="0.7" />
               <TextBlock Grid.Column="2" Text="Background" FontSize="11" Opacity="0.7" />
-              <TextBox Grid.Row="1" Text="{Binding Foreground}" PlaceholderText="default" FontFamily="monospace" />
-              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Background}" PlaceholderText="none" FontFamily="monospace" />
+              <TextBox AutomationProperties.Name="Text colour (#RRGGBB)" Grid.Row="1" Text="{Binding Foreground}" PlaceholderText="default" FontFamily="monospace" />
+              <TextBox AutomationProperties.Name="Background colour (#RRGGBB)" Grid.Row="1" Grid.Column="2" Text="{Binding Background}" PlaceholderText="none" FontFamily="monospace" />
             </Grid>
             <TextBlock Text="Format" />
-            <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch" />
+            <ComboBox AutomationProperties.Name="Format" ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch" />
             <StackPanel Spacing="4" IsVisible="{Binding IsString}">
               <TextBlock Text="Length (registers, 2 characters each)" />
-              <NumericUpDown Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
+              <NumericUpDown AutomationProperties.Name="Length (registers, 2 characters each)" Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
             </StackPanel>
             <TextBlock Text="Byte order (32/64-bit, string byte swap)" />
-            <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
+            <ComboBox AutomationProperties.Name="Byte order (32/64-bit, string byte swap)" ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
                       IsEnabled="{Binding UsesByteOrder}" />
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding SupportsScaling}">
               <TextBlock Text="Scale (×)" />
               <TextBlock Grid.Column="2" Text="Offset (+)" />
-              <TextBox Grid.Row="1" Text="{Binding Scale}" />
-              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Offset}" />
+              <TextBox AutomationProperties.Name="Scale (×)" Grid.Row="1" Text="{Binding Scale}" />
+              <TextBox AutomationProperties.Name="Offset (+)" Grid.Row="1" Grid.Column="2" Text="{Binding Offset}" />
             </Grid>
             <TextBlock Text="Decimals" />
-            <ComboBox ItemsSource="{Binding Decimals}" SelectedIndex="{Binding DecimalsIndex}" HorizontalAlignment="Stretch"
+            <ComboBox AutomationProperties.Name="Decimals" ItemsSource="{Binding Decimals}" SelectedIndex="{Binding DecimalsIndex}" HorizontalAlignment="Stretch"
                       IsEnabled="{Binding SupportsScaling}" />
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding SupportsScaling}">
               <TextBlock Text="Alarm low" />
               <TextBlock Grid.Column="2" Text="Alarm high" />
-              <TextBox Grid.Row="1" Text="{Binding AlarmLow}" PlaceholderText="none" />
-              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding AlarmHigh}" PlaceholderText="none" />
+              <TextBox AutomationProperties.Name="Alarm low" Grid.Row="1" Text="{Binding AlarmLow}" PlaceholderText="none" />
+              <TextBox AutomationProperties.Name="Alarm high" Grid.Row="1" Grid.Column="2" Text="{Binding AlarmHigh}" PlaceholderText="none" />
             </Grid>
           </StackPanel>
           <Button Content="Write value…" Click="OnWriteValue" HorizontalAlignment="Stretch"
@@ -246,7 +246,7 @@
         <TextBlock Grid.Column="5" Text="Comment" FontWeight="SemiBold" />
       </Grid>
       <ListBox x:Name="Table" ItemsSource="{Binding TableRows}"
-               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged" DoubleTapped="OnWriteValue"
+               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged" DoubleTapped="OnWriteValue" KeyDown="OnTableKeyDown"
                ContainerPrepared="OnTableContainerPrepared">
         <ListBox.Styles>
           <Style Selector="ListBoxItem">
@@ -262,7 +262,7 @@
             <Setter Property="Background" Value="#66E5484D" />
           </Style>
           <Style Selector="Border.row.continuation">
-            <Setter Property="Opacity" Value="0.45" />
+            <Setter Property="Opacity" Value="0.65" />
           </Style>
         </ListBox.Styles>
         <ListBox.DataTemplates>
@@ -276,7 +276,7 @@
                   <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="2" Text="{Binding RawHex}" FontFamily="monospace" />
                   <TextBlock Grid.Column="3" Text="{Binding Display}" FontFamily="monospace" />
-                  <TextBlock Grid.Column="4" Text="{Binding Format}" Opacity="0.6" />
+                  <TextBlock Grid.Column="4" Text="{Binding Format}" Opacity="0.7" />
                   <TextBlock Grid.Column="5" Text="{Binding Comment}" Opacity="0.75" TextTrimming="CharacterEllipsis"
                              ToolTip.Tip="{Binding Comment}" />
                 </Grid>

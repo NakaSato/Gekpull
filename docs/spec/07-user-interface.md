@@ -120,6 +120,7 @@ Ctrl means Cmd on macOS.
 | | Connection Settings… | Ctrl+, |
 | | Remove Selected | |
 | View | Graph · Traffic · Slave Simulator | Ctrl+2 · Ctrl+3 · Ctrl+4 |
+| | Next Tab · Previous Tab · Close Tab | Ctrl+Tab · Ctrl+Shift+Tab · Ctrl+W |
 | | PLC Addresses (40001) | |
 | | Clear Graph · Clear Traffic Log | |
 | Tools | Send Packet… | Ctrl+P |
@@ -139,5 +140,16 @@ Ctrl means Cmd on macOS.
 | UI-3 | Invalid input shows a validation message next to the field and changes nothing. |
 | UI-4 | Long lists (Traffic, script output) are capped and add items in batches. |
 | UI-5 | Light and dark themes follow the OS (Fluent 2 theme). |
-| UI-6 | Every control is reachable by keyboard; tooltips explain non-obvious fields. Planned: a full accessibility pass (screen-reader names, focus order) in phase 4. |
+| UI-6 | Every control is reachable by keyboard; tooltips explain non-obvious fields. See §7. |
 | UI-7 | All bindings are compiled (`x:DataType`). |
+
+## 7. Accessibility
+
+| # | Requirement |
+|---|-------------|
+| A11Y-1 | Every input, toggle and icon button has a screen-reader name: the visible label next to it (`AutomationProperties.Name`), or the tooltip for icon buttons ("Refresh port list", "Close Poll 1"). Fields whose label changes with the function (Send Packet's address and quantity, the generator's duration) take the same changing label. |
+| A11Y-2 | List rows, tree items, tabs and picker entries read as text, never as a type name: a poll row reads "Tank level, 230.5", a continuation row "Register 1, part of the value before it", a connection "Conn 1, TCP 127.0.0.1:502, Connected", a poll "Poll 1, poll on Conn 1, slave 1, error", a scanner row "Slave 3, Response, …", a Traffic line its time, kind, bytes and note. |
+| A11Y-3 | Status shown by colour alone (the tree's health dots and badges) is also in the item's spoken name (connection status; poll "paused", "warning", "error"). |
+| A11Y-4 | Keyboard: Tab moves through the fields in reading order; Enter on a poll row opens Write Value, like a double-click; Enter in a simulator value cell commits it; Ctrl+Tab / Ctrl+Shift+Tab switch tabs and Ctrl+W closes the active one. Focus is shown by the Fluent theme's focus ring. |
+| A11Y-5 | Secondary text (hints, timestamps, the version) is drawn at 70 % opacity or more, so it keeps enough contrast in light and dark themes; continuation rows in register tables at 65 %. |
+| A11Y-6 | `AccessibilityTests` opens the main window with every document and the dialogs, and fails on any reachable control without a name or any row or tab that reads as a type name. New views are covered as soon as they are opened there. |

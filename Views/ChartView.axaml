@@ -9,7 +9,7 @@
         <!-- Toolbar -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
             <TextBlock Text="Window (s)" VerticalAlignment="Center" />
-            <ComboBox ItemsSource="{Binding WindowOptions}" SelectedItem="{Binding WindowSeconds}" MinWidth="90" />
+            <ComboBox AutomationProperties.Name="Window (s)" ItemsSource="{Binding WindowOptions}" SelectedItem="{Binding WindowSeconds}" MinWidth="90" />
             <CheckBox Content="Follow live data" IsChecked="{Binding Follow}" />
             <Button Content="Fit all" Click="OnFitAll" />
             <Button Content="Clear" Command="{Binding ClearCommand}" ToolTip.Tip="Drop the plotted history (the series stay)" />
@@ -34,7 +34,7 @@
                     <TextBlock Text="{Binding CursorText}" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Button Content="Clear cursors" Command="{Binding ClearCursorsCommand}" Padding="8,2" />
                 </StackPanel>
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="240,110,110,110" Opacity="0.6">
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="240,110,110,110" Opacity="0.7">
                     <TextBlock Text="Series" />
                     <TextBlock Grid.Column="1" Text="at A" />
                     <TextBlock Grid.Column="2" Text="at B" />
@@ -66,7 +66,7 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="Series" FontWeight="SemiBold" Margin="0,0,0,2" />
                 <TextBlock DockPanel.Dock="Top" Text="Tick registers of any poll to plot them together."
-                           TextWrapping="Wrap" Opacity="0.6" FontSize="12" Margin="0,0,0,6" />
+                           TextWrapping="Wrap" Opacity="0.7" FontSize="12" Margin="0,0,0,6" />
                 <ScrollViewer>
                     <ItemsControl ItemsSource="{Binding Groups}">
                         <ItemsControl.ItemTemplate>

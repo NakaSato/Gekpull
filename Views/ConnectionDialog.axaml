@@ -29,53 +29,57 @@
 
         <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Name" />
-            <TextBox Grid.Column="1" Text="{Binding Name}" />
+            <TextBox AutomationProperties.Name="Name" Grid.Column="1" Text="{Binding Name}" />
             <TextBlock Grid.Row="1" Classes="label" Text="Protocol" />
-            <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding ConnectionKinds}"
+            <ComboBox AutomationProperties.Name="Protocol" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding ConnectionKinds}"
                       SelectedItem="{Binding ConnectionKind}" ItemTemplate="{StaticResource EnumLabel}" />
         </Grid>
 
         <!-- serial -->
-        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
               IsVisible="{Binding IsSerial}" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Serial port" />
             <DockPanel Grid.Column="1">
-                <Button DockPanel.Dock="Right" Content="↻" Margin="6,0,0,0" Command="{Binding RefreshPortsCommand}" ToolTip.Tip="Refresh port list" />
-                <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}"
+                <Button AutomationProperties.Name="Refresh port list" DockPanel.Dock="Right" Content="↻" Margin="6,0,0,0" Command="{Binding RefreshPortsCommand}" ToolTip.Tip="Refresh port list" />
+                <ComboBox AutomationProperties.Name="Serial port" HorizontalAlignment="Stretch" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}"
                           PlaceholderText="No serial ports found" />
             </DockPanel>
             <TextBlock Grid.Row="1" Classes="label" Text="Baud rate" />
-            <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" />
+            <ComboBox AutomationProperties.Name="Baud rate" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" />
             <TextBlock Grid.Row="2" Classes="label" Text="Data bits" />
-            <ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding DataBitsOptions}" SelectedItem="{Binding DataBits}" />
+            <ComboBox AutomationProperties.Name="Data bits" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding DataBitsOptions}" SelectedItem="{Binding DataBits}" />
             <TextBlock Grid.Row="3" Classes="label" Text="Parity" />
-            <ComboBox Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" />
+            <ComboBox AutomationProperties.Name="Parity" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" />
             <TextBlock Grid.Row="4" Classes="label" Text="Stop bits" />
-            <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}"
+            <ComboBox AutomationProperties.Name="Stop bits" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}"
                       ItemTemplate="{StaticResource EnumLabel}" />
+            <TextBlock Grid.Row="5" Classes="label" Text="RS-485 RTS" />
+            <ComboBox AutomationProperties.Name="RS-485 RTS" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding RtsChoices}" SelectedItem="{Binding Rts}"
+                      ItemTemplate="{StaticResource EnumLabel}"
+                      ToolTip.Tip="Direction control for RS-485 adapters that don't switch on their own: RTS is set to transmit while each request is sent, then back to receive. Leave Off for adapters with automatic direction control." />
         </Grid>
 
         <!-- network -->
         <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto"
               IsVisible="{Binding IsNetwork}" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Host" />
-            <TextBox Grid.Column="1" Text="{Binding Host}" PlaceholderText="192.168.1.10" />
+            <TextBox AutomationProperties.Name="Host" Grid.Column="1" Text="{Binding Host}" PlaceholderText="192.168.1.10" />
             <TextBlock Grid.Row="1" Classes="label" Text="Port" />
-            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TcpPort}" />
+            <TextBox AutomationProperties.Name="Port" Grid.Row="1" Grid.Column="1" Text="{Binding TcpPort}" />
         </Grid>
 
         <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Timeout (ms)" />
-            <TextBox Grid.Column="1" Text="{Binding TimeoutMs}" />
+            <TextBox AutomationProperties.Name="Timeout (ms)" Grid.Column="1" Text="{Binding TimeoutMs}" />
             <TextBlock Grid.Row="1" Classes="label" Text="Frame gap (ms)" />
-            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding InterFrameDelayMs}"
+            <TextBox AutomationProperties.Name="Frame gap (ms)" Grid.Row="1" Grid.Column="1" Text="{Binding InterFrameDelayMs}"
                      ToolTip.Tip="Minimum pause after each response or timeout before the next request (0-1000 ms), for slow devices and RS-485 turnaround" />
         </Grid>
 
         <CheckBox IsChecked="{Binding IsReadOnly}" Content="Read-only: block every write on this connection"
                   ToolTip.Tip="Blocks writes from the Write dialog, Device Functions, scripts and Send Packet. Polls and reads go on. Can be changed while connected." />
 
-        <TextBlock Text="{Binding Description}" Opacity="0.6" FontSize="12" />
+        <TextBlock Text="{Binding Description}" Opacity="0.7" FontSize="12" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
             <Button Content="Connect" Classes="accent" Click="OnConnect" IsVisible="{Binding IsClosed}" />

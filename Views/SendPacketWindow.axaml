@@ -34,37 +34,37 @@
             <WrapPanel>
                 <StackPanel Classes="field">
                     <TextBlock Text="Framing" />
-                    <ComboBox ItemsSource="{Binding Protocols}" SelectedItem="{Binding Protocol}" MinWidth="140"
+                    <ComboBox AutomationProperties.Name="Framing" ItemsSource="{Binding Protocols}" SelectedItem="{Binding Protocol}" MinWidth="140"
                               ItemTemplate="{StaticResource EnumLabel}" />
                 </StackPanel>
                 <StackPanel Classes="field">
                     <TextBlock Text="Slave ID" />
-                    <TextBox Text="{Binding SlaveId}" Width="70" />
+                    <TextBox AutomationProperties.Name="Slave ID" Text="{Binding SlaveId}" Width="70" />
                 </StackPanel>
                 <StackPanel Classes="field">
                     <TextBlock Text="Function" />
-                    <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding SelectedFunction}" MinWidth="220" />
+                    <ComboBox AutomationProperties.Name="Function" ItemsSource="{Binding Functions}" SelectedItem="{Binding SelectedFunction}" MinWidth="220" />
                 </StackPanel>
                 <StackPanel Classes="field" IsVisible="{Binding UsesAddress}">
                     <TextBlock Text="{Binding AddressLabel}" />
-                    <TextBox Text="{Binding Address}" Width="80" />
+                    <TextBox AutomationProperties.Name="{Binding AddressLabel}" Text="{Binding Address}" Width="80" />
                 </StackPanel>
                 <StackPanel Classes="field" IsVisible="{Binding UsesQuantity}">
                     <TextBlock Text="{Binding QuantityLabel}" />
-                    <TextBox Text="{Binding Quantity}" Width="80" />
+                    <TextBox AutomationProperties.Name="{Binding QuantityLabel}" Text="{Binding Quantity}" Width="80" />
                 </StackPanel>
                 <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
                     <TextBlock Text="Transaction ID" />
-                    <TextBox Text="{Binding TransactionId}" Width="90" />
+                    <TextBox AutomationProperties.Name="Transaction ID" Text="{Binding TransactionId}" Width="90" />
                 </StackPanel>
                 <StackPanel Classes="field">
                     <TextBlock Text="Timeout (ms)" />
-                    <TextBox Text="{Binding TimeoutMs}" Width="90" />
+                    <TextBox AutomationProperties.Name="Timeout (ms)" Text="{Binding TimeoutMs}" Width="90" />
                 </StackPanel>
             </WrapPanel>
             <StackPanel Classes="field" IsVisible="{Binding UsesValues}">
                 <TextBlock Text="{Binding ValuesHint, StringFormat='Values ({0})'}" />
-                <TextBox Text="{Binding ValuesText}" FontFamily="monospace" />
+                <TextBox AutomationProperties.Name="Values" Text="{Binding ValuesText}" FontFamily="monospace" />
             </StackPanel>
 
             <TextBlock Classes="caption" Text="Frame bytes" />
@@ -75,9 +75,9 @@
                 <Button Content="Fix checksum" Command="{Binding FixChecksumCommand}" IsVisible="{Binding EditManually}"
                         ToolTip.Tip="Recompute CRC / LRC / MBAP length over the edited bytes" />
             </StackPanel>
-            <TextBox Text="{Binding HexText}" IsReadOnly="{Binding !EditManually}" FontFamily="monospace"
+            <TextBox AutomationProperties.Name="Frame bytes (hex)" Text="{Binding HexText}" IsReadOnly="{Binding !EditManually}" FontFamily="monospace"
                      TextWrapping="Wrap" AcceptsReturn="False" MinHeight="60" />
-            <TextBlock IsVisible="{Binding IsAscii}" Opacity="0.6" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+            <TextBlock IsVisible="{Binding IsAscii}" Opacity="0.7" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
                        Text="ASCII: edit the binary bytes (address, PDU, LRC). ':' + hex + CRLF are added when sending." />
             <TextBlock Text="{Binding WireText, StringFormat='On the wire: {0}'}" FontFamily="monospace" FontSize="12"
                        TextWrapping="Wrap" Opacity="0.7" Margin="0,4,0,0" />

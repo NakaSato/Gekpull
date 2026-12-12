@@ -23,3 +23,10 @@ artifacts/
 # Jekyll site preview (docs/)
 _site/
 docs/.jekyll-cache/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

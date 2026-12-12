@@ -18,6 +18,9 @@ public partial class ScriptItem(string name, string code) : ViewModelBase
 {
     [ObservableProperty] public partial string Name { get; set; } = name;
     [ObservableProperty] public partial string Code { get; set; } = code;
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => Name;
 }
 
 /// <summary>
@@ -81,6 +84,9 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
     }
 
     public string DocTitle => "Scripts";
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
     public string Help => ApiHelp;
 
     public ObservableCollection<ScriptItem> Scripts { get; } = [];

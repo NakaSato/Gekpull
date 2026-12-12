@@ -78,4 +78,8 @@ Requirements:
   `Gekpull-<rid>-Setup.exe|pkg`, `Gekpull-<rid>-Portable.zip` and `Gekpull-linux-<arch>.AppImage`.
 - Every file in `docs/spec/` becomes a page with a sidebar (`docs/_layouts/doc.html`). Links between spec files stay
   `.md` (they work on GitHub too) and are rewritten by the build. `docs/releases/` and design notes aren't published.
+- **Also on Cloudflare Pages** at `https://gekpull.pages.dev`, deployed from a local machine with
+  `scripts/deploy-site.sh` (no CI needed): it builds with the same github-pages gem in Docker, adding
+  `docs/_config.cloudflare.yml` (served from the domain root, not `/Gekpull/`), then runs `wrangler pages deploy`.
+  `--preview` deploys to a preview URL, `--build` only builds. Sign in once with `npx wrangler login`.
 - To preview locally: `docker run --rm -v "$PWD/docs":/src -v "$PWD/_site":/out ruby:3.3 bash -c "gem install github-pages --no-document && github-pages build --source /src --destination /out/Gekpull"`, then serve `_site/` and open `/Gekpull/`.

@@ -112,6 +112,16 @@ public partial class ModbusPollView : UserControl
     }
 
     /// <summary>Opens the write dialog for the selected row (double-click or the row editor's button).</summary>
+    /// <summary>Enter on a selected row opens the Write Value dialog, like a double-click (keyboard access).</summary>
+    private void OnTableKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            OnWriteValue(sender, e);
+        }
+    }
+
     private async void OnWriteValue(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not ModbusPollViewModel vm || vm.SelectedRow is not { } row || TopLevel.GetTopLevel(this) is not Window owner)

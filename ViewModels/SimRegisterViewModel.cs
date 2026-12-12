@@ -122,6 +122,9 @@ public partial class SimRegisterViewModel : ViewModelBase
 
     public string TableText => Table == SimTable.InputRegisters ? "Input register (3x)" : "Holding register (4x)";
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {AddressText}" : Name;
+
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => IsContinuation ? $"Register {AddressText}, part of the value before it" : $"{DisplayName}, {ValueText}";
     public string RawHex => $"0x{Raw:X4}";
     public int WordCount => RegisterDecoder.WordCount(Format, StringLength);
     public bool IsMultiWord => WordCount > 1;

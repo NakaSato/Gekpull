@@ -42,6 +42,9 @@ public partial class ChartViewModel : ViewModelBase, IDocument
 
     public string DocTitle => "Graph";
 
+    /// <summary>What a screen reader says for this item (tabs, list rows, combo boxes).</summary>
+    public override string ToString() => DocTitle;
+
     /// <summary>Every poll of every connection (maintained by MainViewModel).</summary>
     public ObservableCollection<ModbusPollViewModel> AllPolls { get; }
 

@@ -21,7 +21,7 @@ public partial class TrafficViewModel : ViewModelBase
     private const int MaxLines = 2000;
     private readonly ConcurrentQueue<TrafficEntry> _pending = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private ModbusRequestInfo? _lastRequest;
+    private readonly System.Collections.Generic.Dictionary<string, ModbusRequestInfo?> _lastRequestBySource = [];
     private Regex? _highlight;
 
     public TrafficViewModel(ModbusPollingService poller)
@@ -93,6 +93,13 @@ public partial class TrafficViewModel : ViewModelBase
     public event EventHandler? LinesAppended;
 
     /// <summary>Adds an info line (any thread). Used to show MCP client actions in the log.</summary>
+    /// <summary>Adds an entry from another source (any thread), e.g. the slave simulator.</summary>
+    public void Add(TrafficEntry entry)
+    {
+        if (!IsPaused)
+            _pending.Enqueue(entry);
+    }
+
     public void Note(string message) =>
         _pending.Enqueue(new TrafficEntry(DateTime.Now, TrafficKind.Info, Message: message));
 
@@ -109,7 +116,7 @@ public partial class TrafficViewModel : ViewModelBase
     {
         _pending.Clear();
         Lines.Clear();
-        _lastRequest = null;
+        _lastRequestBySource.Clear();
         TxCount = RxCount = ErrorCount = HighlightCount = 0;
     }
 
@@ -124,7 +131,10 @@ public partial class TrafficViewModel : ViewModelBase
                 case TrafficKind.Rx: RxCount++; break;
                 case TrafficKind.Error: ErrorCount++; break;
             }
-            var line = TrafficLine.From(e, ref _lastRequest);
+            // pair requests/responses per source: master and simulator frames can interleave
+            _lastRequestBySource.TryGetValue(e.Source ?? "", out var last);
+            var line = TrafficLine.From(e, ref last);
+            _lastRequestBySource[e.Source ?? ""] = last;
             if (Matches(line))
             {
                 line.IsHighlighted = true;
@@ -153,8 +163,9 @@ public enum TrafficViewMode { Both, Hex, Decoded }
 /// </summary>
 public sealed partial class TrafficLine : ObservableObject
 {
-    public TrafficLine(string time, TrafficKind kind, string text, string? check, string? summary, bool isProblem)
+    public TrafficLine(string time, TrafficKind kind, string text, string? check, string? summary, bool isProblem, string? source = null)
     {
+        Source = source;
         Time = time;
         Kind = kind;
         Text = text;
@@ -170,7 +181,8 @@ public sealed partial class TrafficLine : ObservableObject
     public string? Summary { get; }
     public bool IsProblem { get; }
     public bool HasData => Check is not null;
-    public string KindText => Kind.ToString().ToUpperInvariant();
+    public string? Source { get; }
+    public string KindText => Source is null ? Kind.ToString().ToUpperInvariant() : $"{Source} {Kind.ToString().ToUpperInvariant()}";
 
     public string? Note => (Check, Summary) switch
     {
@@ -193,14 +205,14 @@ public sealed partial class TrafficLine : ObservableObject
     {
         string time = e.Timestamp.ToString("HH:mm:ss.fff");
         if (e.Data is not { } d)
-            return new(time, e.Kind, e.Message ?? "", null, null, e.Kind == TrafficKind.Error);
+            return new(time, e.Kind, e.Message ?? "", null, null, e.Kind == TrafficKind.Error, e.Source);
 
         bool isRequest = e.IsRequest ?? e.Kind == TrafficKind.Tx;
         var decoded = ModbusFrameDecoder.Decode(e.Protocol, d, isRequest, isRequest ? null : lastRequest);
         if (isRequest)
             lastRequest = decoded.Request;
         string hex = ModbusFrameDecoder.FormatBytes(d, decoded.Protocol);
-        return new(time, e.Kind, hex, decoded.Check, decoded.Summary, decoded.IsProblem);
+        return new(time, e.Kind, hex, decoded.Check, decoded.Summary, decoded.IsProblem, e.Source);
     }
 }
 

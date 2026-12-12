@@ -161,7 +161,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
         };
         port.Open();
         // Rx bytes collect until the slave writes its response (Write flushes them first) or the buffer is discarded.
-        var stream = new TrafficStreamResource(new SerialPortAdapter(port), e => Traffic?.Invoke(this, e));
+        var stream = new TrafficStreamResource(new SerialPortAdapter(port), FrameProtocol.Rtu, e => Traffic?.Invoke(this, e));
         var transport = factory.CreateRtuTransport(stream);
         using var network = factory.CreateSlaveNetwork(transport);
         foreach (var slave in s.Slaves)

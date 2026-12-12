@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gekpull.Mcp;
+using Gekpull.Models;
 using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
@@ -20,6 +21,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Chart = new ChartViewModel(_poller, Poll);
         Traffic = new TrafficViewModel(_poller);
         Simulator = new SimulatorViewModel();
+        // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
+        Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
+        {
+            Source = "SIM",
+            IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
+        });
         _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(Simulator));
     }
 

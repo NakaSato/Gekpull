@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Gekpull is a desktop Modbus master/poll tool (in the spirit of Modbus Poll / QModMaster): Avalonia 12, CommunityToolkit.Mvvm, NModbus (RTU over `System.IO.Ports`), ScottPlot 5. Target: .NET 11, single project `Gekpull.csproj`.
+Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, RTU over TCP/UDP), ScottPlot 5, an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
 
 ## Commands
 
@@ -10,14 +10,19 @@ Gekpull is a desktop Modbus master/poll tool (in the spirit of Modbus Poll / QMo
 dotnet build                  # keep it at 0 warnings (Avalonia XAML obsoletes show as AVLN5001)
 dotnet run                    # launch the app
 dotnet run some-test.cs       # file-based script; first line `#:project <path-to>/Gekpull.csproj`
+scripts/publish-win.sh 0.2.0  # Windows x64 Setup.exe + portable zip into releases/ (Velopack `vpk [win] pack`, works from macOS)
 ```
 
-- There's no test project. Logic is checked with file-based C# scripts that reference the project (that's how `RegisterDecoder` byte orders were verified: 0x4366 0x8000 = 230.5f in ABCD). Put throwaway scripts in the scratchpad. Scripts kept in the repo go in `tools/`, which is excluded from compilation (`<Compile Remove="tools/**" />`). Otherwise `#:` directives break the build.
+- There's no test project. Logic is checked with file-based C# scripts that reference the project (that's how `RegisterDecoder` byte orders, the frame decoder and the simulator were verified). An end-to-end check needs no hardware: start the simulator on TCP and point the master at it (both work through MCP: `sim_start` then `start_polling protocol=tcp tcpPort=1502`). Put throwaway scripts in the scratchpad. Scripts kept in the repo go in `tools/`, which is excluded from compilation (`<Compile Remove="tools/**" />`). Otherwise `#:` directives break the build.
 - App icon: `cd tools && dotnet run make-icon.cs -- ../Assets/icon && iconutil -c icns ../Assets/icon/AppIcon.iconset -o ../Assets/icon/gekpull.icns`. It's drawn with the SkiaSharp that ships with Avalonia. Only `gekpull.ico` is embedded as an AvaloniaResource; the iconset, `.icns` and PNGs are excluded in the csproj.
 
 ## Architecture: how data flows
 
-One `ModbusPollingService` (owned by `MainViewModel`, together with the MCP server host) runs the only polling loop: `Task.Run` → open `SerialPort` → NModbus RTU master → `ReadHoldingRegistersAsync` (FC03) on a `PeriodicTimer`. The serial stream is wrapped in `TrafficStreamResource` (an NModbus `IStreamResource` decorator) to capture raw frames. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction.
+`MainViewModel` owns one `ModbusPollingService` (master), one `SimulatorViewModel` (with its own `ModbusSimulatorService`) and the MCP server host.
+
+**Master.** The polling loop is `Task.Run` → `ModbusConnection.Open(ConnectionSettings)` → FC01/02/03/04 on a `PeriodicTimer`. `ModbusConnection` hides the transport: serial RTU/ASCII, TCP, or RTU over TCP/UDP. Every transport is an `IStreamResource` wrapped in `TrafficStreamResource`, which captures raw frames; the TCP stream wrappers are in `NetworkStreamResources.cs`. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction. Raw frames from **Send Packet** (`SendRawAsync`) are queued and sent by the loop between poll cycles. Only the polling thread touches the connection.
+
+**Simulator** (`Simulator/`). Runs an NModbus slave network over TCP or serial RTU with several unit IDs. Each slave has a thread-safe `SlaveDataStore`; `MasterWrote` fires only for writes coming from a master. Value generators (`ValueGenerator`: ramp, sine, random, easing) run on a 100 ms `DispatcherTimer` and write words with `RegisterEncoder`, the inverse of `RegisterDecoder`. Adding or removing a slave while running restarts the network (NModbus's slave list isn't thread-safe).
 
 The service publishes events, and each of the three pages takes them onto the UI thread **in a different way, on purpose**:
 
@@ -25,7 +30,9 @@ The service publishes events, and each of the three pages takes them onto the UI
 |----------|-------|-------------|
 | `ModbusPollViewModel` (Poll tab) | `DataReceived`, `PollFailed`, `Stopped` | `Dispatcher.UIThread.Post` per event |
 | `ChartViewModel` + `ChartView` (Graph tab) | `DataReceived` | `ConcurrentQueue`, drained by a 50 ms `DispatcherTimer` in the view |
-| `TrafficViewModel` (Traffic tab) | `Traffic` | `ConcurrentQueue`, drained by a 100 ms `DispatcherTimer`, capped at 2000 lines |
+| `TrafficViewModel` (Traffic tab) | `Traffic` (master **and** simulator) | `ConcurrentQueue`, drained by a 100 ms `DispatcherTimer`, capped at 2000 lines |
+
+**Traffic and analyzer.** `ModbusFrameDecoder` is pure static functions: it checks RTU CRC, ASCII LRC and the TCP MBAP header, and decodes the PDU of FC01–06/15/16 requests, responses and exceptions. `ModbusFrameBuilder` builds frames for Send Packet. A `TrafficEntry` carries `Source` (null = master, `"SIM"` = simulator) and `IsRequest`. Requests and responses are paired **per source**, because master and simulator frames interleave when the master polls the simulator. The simulator's Rx frames are requests: `MainViewModel` sets `IsRequest` when it forwards them.
 
 All of these events fire on the polling thread, **except `Started`**, which `Start()` raises synchronously on the UI thread. The chart depends on this: on `Started` it rebuilds its series from `ModbusPollViewModel.Registers`.
 
@@ -43,16 +50,19 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 - `McpServerHost` runs Kestrel inside the app on loopback only, and rejects requests with a non-loopback `Origin` header (403).
 - `GekpullTools` runs every tool through `Dispatcher.UIThread.InvokeAsync` and the **same view models and commands the UI uses**, so the screen always shows what the AI did. Control actions are also logged in the Traffic tab as `[MCP] ...`.
-- Tools: `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling`, `stop_polling`, `configure_register` (control and display settings). **No tool writes to device registers.** Keep it that way unless a write feature with user confirmation is designed.
+- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic` (read-only); `start_polling` (any transport/FC), `stop_polling`, `configure_register` (display settings). **No MCP tool writes to a real device.** Keep it that way unless a write feature with user confirmation is designed. (The Send Packet window can send FC05/06/15/16; that's a user action.)
+- Simulator tools (`SimulatorTools`): `sim_get_status`, `sim_start`, `sim_stop`, `sim_add_slave`, `sim_read_registers`, `sim_set_register`, `sim_set_generator`. These only change the simulator's own in-memory registers.
+- `McpServerHost` replaces the generic host's `IHostLifetime` with `NoSignalLifetime`. The default `ConsoleLifetime` takes over SIGTERM/Ctrl+C, and the app would then stop quitting on signals. Keep that override.
 - Throw `McpException` for errors meant for the client. The SDK replaces any other exception's message with "An error occurred invoking ...".
 - To test by hand: POST JSON-RPC with `Accept: application/json, text/event-stream`, send `initialize` first and reuse the returned `Mcp-Session-Id` header.
 
 ## Conventions
 
 - CommunityToolkit source generators with C# partial properties: `[ObservableProperty] public partial T Name { get; set; }` and `[RelayCommand]`. Compiled bindings (`x:DataType`) are used in every view.
-- No serial/Modbus I/O outside `ModbusPollingService.RunAsync`. NModbus reads take no `CancellationToken`, so `StopAsync` can wait up to one read timeout (500 ms).
+- Master I/O happens only on the polling loop (`ModbusPollingService`), and simulator I/O only on its network task. NModbus reads take no `CancellationToken`, so `StopAsync` can wait up to one read timeout (500 ms).
+- `Program.Main` must call `VelopackApp.Build().Run()` before anything else (installer hooks).
 - macOS serial ports: use `/dev/cu.*`, not `/dev/tty.*`.
 
 ## Roadmap
 
-Next, in order: Modbus TCP and RTU over TCP/UDP (needs a transport abstraction in the service) → workspace save/load (.json) + CSV logging → write registers (FC05/06/15/16), bus scanner, slave simulator. The entry-screen redesign direction is in `docs/ui-ux-entry-redesign.md`.
+Next: connection tree + document tabs (several connections and polls; see `docs/ui-ux-entry-redesign.md`), register inspector cards, toolbar + format buttons → workspace save/load (.json) + CSV logging → write registers from the poll table, bus scanner, scripting.

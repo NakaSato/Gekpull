@@ -61,7 +61,7 @@
                         <Border Classes="line" Classes.highlight="{Binding IsHighlighted}">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <TextBlock Text="{Binding Time}" Opacity="0.55" />
-                                <TextBlock Classes="kind" Width="44" Text="{Binding KindText}"
+                                <TextBlock Classes="kind" Width="72" Text="{Binding KindText}"
                                            Classes.tx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsTx}}"
                                            Classes.rx="{Binding Kind, Converter={x:Static vm:TrafficConverters.IsRx}}"
                                            Classes.err="{Binding IsProblem}" />

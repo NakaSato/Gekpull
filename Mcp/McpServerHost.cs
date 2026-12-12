@@ -4,7 +4,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Gekpull.Mcp;
@@ -41,6 +43,10 @@ public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools) :
             ContentRootPath = AppContext.BaseDirectory,
         });
         builder.Logging.ClearProviders();
+        // The default ConsoleLifetime takes over SIGTERM/SIGINT (Ctrl+C) and cancels the process exit,
+        // so the app would no longer quit on a signal. The app shuts the server down itself, so turn it off.
+        builder.Services.AddSingleton<IHostLifetime, NoSignalLifetime>();
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(2));
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
         builder.Services
             .AddMcpServer(o =>
@@ -86,4 +92,11 @@ public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools) :
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+}
+
+/// <summary>Host lifetime that registers no signal handlers (see McpServerHost.StartAsync).</summary>
+internal sealed class NoSignalLifetime : IHostLifetime
+{
+    public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -15,7 +15,7 @@
 
 ### Phase 5: monitoring
 
-Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, CAP-1) with content-based framing, per-slave statistics, filters, baud/format auto-detect, capture files, CSV/PCAP export, the TCP pass-through (CAP-4) and MCP `monitor_start`/`monitor_stop`/`monitor_auto_detect`/`get_monitor` (see 14 §9). Still to do:
+Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, CAP-1) with content-based framing, per-slave statistics, filters, baud/format auto-detect, capture files, CSV/PCAP export, troubleshooting hints (§7), the TCP pass-through (CAP-4) and MCP `monitor_start`/`monitor_stop`/`monitor_auto_detect`/`get_monitor` (see 14 §9). Still to do:
 - Capture: two-port tap, serial pass-through through a virtual pair (CAP-2, CAP-3); capture files and MCP tools for the TCP pass-through.
 - A latency hint (TM-3).
 - Views: hex dump, terminal, control lines; bus utilisation in the statistics.

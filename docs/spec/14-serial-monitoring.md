@@ -9,7 +9,7 @@ Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the
 FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
 direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
 workspace, baud/format auto-detect (MON-3), capture files that can be decoded again (SE-1), CSV and PCAP export of
-the frames shown (SE-3, SE-4), the **TCP Pass-through** document (CAP-4, MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
+the frames shown (SE-3, SE-4), troubleshooting hints (§7), the **TCP Pass-through** document (CAP-4, MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
 says which.
 
 Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
@@ -105,6 +105,16 @@ Colours for date/time, header, fields, checksum and errors shall be distinct and
 ## 7. Troubleshooting assistant
 
 The monitor sees enough to suggest likely causes. Suggestions are hints with the evidence shown, never verdicts.
+
+**Implemented** in the Bus Monitor's **Hints** panel (`Services/BusDiagnostics`, pure): it looks at the last 2000
+frames, recomputed at most once a second while frames arrive and at once after Stop, Open capture and Decode again.
+Each hint gives its title, the likely causes and the evidence as numbers (e.g. "8 of 120 frames had bad checksums
+(6.7 %) (from slaves 1, 2)"). A hint needs enough evidence: thresholds are constants in `BusDiagnostics`, e.g. at
+least 20 frames with ≥ 5 and ≥ 3 % bad for the all-slaves CRC hint; a hint for one slave replaces the all-slaves one.
+Many more garbage pieces than frames gives an extra hint: wrong baud rate or parity. Limits: the monitor can't tell
+polarity from termination or bias, nor echo from driver-enable timing, so those hints list every cause; a late
+answer that still comes before the master's next request looks clean on the bus; the last request of a capture
+isn't counted as a timeout.
 
 | Pattern seen | Hint |
 |--------------|------|

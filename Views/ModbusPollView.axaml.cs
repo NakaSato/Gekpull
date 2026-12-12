@@ -1,6 +1,9 @@
 using System;
+using System.ComponentModel;
 using System.Linq;
 using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Gekpull.ViewModels;
@@ -9,13 +12,75 @@ namespace Gekpull.Views;
 
 public partial class ModbusPollView : UserControl
 {
-    public ModbusPollView() => InitializeComponent();
+    private ModbusPollViewModel? _vm;
+    private bool _syncing;
+
+    public ModbusPollView()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, _) =>
+        {
+            if (_vm is not null)
+                _vm.PropertyChanged -= OnVmPropertyChanged;
+            _vm = DataContext as ModbusPollViewModel;
+            if (_vm is not null)
+                _vm.PropertyChanged += OnVmPropertyChanged;
+            SyncSelectionFromVm();
+        };
+    }
+
+    /// <summary>The table holds rows and group headers, so its selection is mirrored by hand (headers are never selected).</summary>
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ModbusPollViewModel.SelectedRow))
+            SyncSelectionFromVm();
+    }
+
+    private void SyncSelectionFromVm()
+    {
+        if (_syncing || _vm is null)
+            return;
+        var row = _vm.SelectedRow;
+        if (row is null ? Table.SelectedItems?.Count > 0 : Table.SelectedItems?.Contains(row) != true)
+        {
+            _syncing = true;
+            try { Table.SelectedItem = row; }
+            finally { _syncing = false; }
+        }
+    }
+
+    private void OnTableContainerPrepared(object? sender, ContainerPreparedEventArgs e)
+    {
+        bool header = e.Container.DataContext is RegisterGroupHeader;
+        e.Container.Classes.Set("header", header);
+        e.Container.Focusable = !header;
+    }
 
     /// <summary>Mirrors the table's multi-selection into the view model (inspector cards, format toolbar).</summary>
     private void OnTableSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (DataContext is ModbusPollViewModel vm && sender is ListBox list)
-            vm.SetSelection(list.SelectedItems?.OfType<RegisterItemViewModel>() ?? []);
+        if (_vm is null || sender is not ListBox list)
+            return;
+        // group headers aren't selectable
+        foreach (var h in e.AddedItems.OfType<RegisterGroupHeader>().ToList())
+            list.SelectedItems?.Remove(h);
+        var rows = list.SelectedItems?.OfType<RegisterItemViewModel>().ToList() ?? [];
+        _vm.SetSelection(rows);
+        if (_syncing)
+            return;
+        _syncing = true;
+        try
+        {
+            _vm.SelectedRow = list.SelectedItem as RegisterItemViewModel ?? rows.LastOrDefault();
+        }
+        finally { _syncing = false; }
+    }
+
+    /// <summary>Enter applies the start address (the box otherwise applies it when it loses focus).</summary>
+    private void OnStartAddressKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && sender is TextBox box)
+            BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
     }
 
     private async void OnStartLog(object? sender, RoutedEventArgs e)

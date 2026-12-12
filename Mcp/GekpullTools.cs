@@ -77,6 +77,7 @@ public sealed class GekpullTools(MainViewModel main)
     {
         ConnectionKind.AsciiSerial => "ascii",
         ConnectionKind.Tcp => "tcp",
+        ConnectionKind.Udp => "udp",
         ConnectionKind.RtuOverTcp => "rtu-over-tcp",
         ConnectionKind.RtuOverUdp => "rtu-over-udp",
         _ => "rtu",
@@ -87,9 +88,10 @@ public sealed class GekpullTools(MainViewModel main)
         "rtu" or "rtu-serial" or "serial" => ConnectionKind.RtuSerial,
         "ascii" or "ascii-serial" => ConnectionKind.AsciiSerial,
         "tcp" or "modbus-tcp" => ConnectionKind.Tcp,
+        "udp" or "modbus-udp" => ConnectionKind.Udp,
         "rtu-over-tcp" or "rtutcp" or "rtu-tcp" => ConnectionKind.RtuOverTcp,
-        "rtu-over-udp" or "rtuudp" or "rtu-udp" or "udp" => ConnectionKind.RtuOverUdp,
-        _ => throw new McpException($"Unknown protocol '{p}'. Use rtu, ascii, tcp, rtu-over-tcp or rtu-over-udp."),
+        "rtu-over-udp" or "rtuudp" or "rtu-udp" => ConnectionKind.RtuOverUdp,
+        _ => throw new McpException($"Unknown protocol '{p}'. Use rtu, ascii, tcp, udp, rtu-over-tcp or rtu-over-udp."),
     };
 
     private static Parity ParseParity(string p) => p.Trim().ToLowerInvariant() switch
@@ -137,8 +139,10 @@ public sealed class GekpullTools(MainViewModel main)
             .Select(ToDto)
             .ToArray());
 
-    private static RegisterDto ToDto(RegisterItemViewModel r) => new(r.Address, r.DisplayName, r.Unit, r.Format.ToString(),
-        r.ByteOrder.ToString(), r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation);
+    // names use protocol addresses ("Reg 5"), whatever the UI's address mode
+    private static RegisterDto ToDto(RegisterItemViewModel r) => new(r.Address,
+        string.IsNullOrWhiteSpace(r.Alias) ? $"Reg {r.Address}" : r.Alias, r.Unit, r.Format.ToString(),
+        r.ByteOrder.ToString(), r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation, r.Group, r.Comment);
 
     [McpServerTool(Name = "get_traffic", ReadOnly = true)]
     [Description("Recent raw Modbus frames (hex; ASCII frames as text) from the Traffic log of all connections and the simulator. Kind is prefixed " +
@@ -167,8 +171,8 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("First address (0-based protocol address).")] int? startAddress = null,
         [Description("Number of registers (1-125) or of coils/inputs (1-2000).")] int? count = null,
         [Description("Poll interval in ms, 50-60000.")] int? intervalMs = null,
-        [Description("rtu (serial), ascii (serial), tcp (Modbus TCP), rtu-over-tcp (serial-to-Ethernet gateway) or rtu-over-udp.")] string? protocol = null,
-        [Description("Host name or IP address, for tcp / rtu-over-tcp / rtu-over-udp.")] string? host = null,
+        [Description("rtu (serial), ascii (serial), tcp (Modbus TCP), udp (Modbus UDP, MBAP header), rtu-over-tcp (serial-to-Ethernet gateway) or rtu-over-udp.")] string? protocol = null,
+        [Description("Host name or IP address, for tcp / udp / rtu-over-tcp / rtu-over-udp.")] string? host = null,
         [Description("TCP/UDP port (default 502).")] int? tcpPort = null,
         [Description("Serial parity: none, even, odd, mark or space.")] string? parity = null,
         [Description("Serial data bits: 7 or 8.")] int? dataBits = null,
@@ -189,7 +193,7 @@ public sealed class GekpullTools(MainViewModel main)
                 : main.ActivePoll?.Connection ?? main.SelectedConnection ?? main.Connections.FirstOrDefault() ?? main.AddConnection();
 
             ConnectionKind? kind = protocol is null ? null : ParseProtocol(protocol);
-            int maxSlave = (kind ?? conn.ConnectionKind) == ConnectionKind.Tcp ? 255 : 247; // TCP unit IDs may be 255
+            int maxSlave = (kind ?? conn.ConnectionKind) is ConnectionKind.Tcp or ConnectionKind.Udp ? 255 : 247; // TCP/UDP unit IDs may be 255
             if (slaveId is { } sid && (sid < 0 || sid > maxSlave)) throw new McpException($"slaveId must be 0-{maxSlave}");
             Parity? par = parity is null ? null : ParseParity(parity);
             StopBits? sb = stopBits is { } sbv ? ParseStopBits(sbv) : null;
@@ -398,7 +402,7 @@ public sealed class GekpullTools(MainViewModel main)
     }
 
     [McpServerTool(Name = "configure_register", Idempotent = true)]
-    [Description("Set how a register in a poll's range is shown: name, unit, data format, byte order, scaling, decimals and alarm limits. " +
+    [Description("Set how a register in a poll's range is shown: name, unit, group, comment, data format, byte order, scaling, decimals and alarm limits. " +
                  "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three.")]
     public Task<RegisterDto> ConfigureRegister(
         [Description("Register address (must be inside the poll's range).")] int address,
@@ -406,6 +410,8 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("Connection name, to pick a poll by name within it.")] string? connection = null,
         [Description("Display name, e.g. 'Voltage L1'.")] string? name = null,
         [Description("Unit, e.g. V, A, kWh.")] string? unit = null,
+        [Description("Group (business category), e.g. 'Energy'. Empty string clears it.")] string? group = null,
+        [Description("Free-text comment. Empty string clears it.")] string? comment = null,
         [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64.")] string? format = null,
         [Description("ABCD (big-endian, Modbus default), CDAB (word swap), BADC (byte swap) or DCBA (little-endian). Only affects 32/64-bit formats.")] string? byteOrder = null,
         [Description("Multiplier applied to the raw value, e.g. 0.1.")] double? scale = null,
@@ -425,6 +431,8 @@ public sealed class GekpullTools(MainViewModel main)
                 row.ByteOrder = Enum.TryParse<ByteOrder>(byteOrder, true, out var o) ? o : throw new McpException($"Unknown byte order '{byteOrder}'.");
             if (name is not null) row.Alias = name;
             if (unit is not null) row.Unit = unit;
+            if (group is not null) row.Group = group.Length == 0 ? null : group;
+            if (comment is not null) row.Comment = comment.Length == 0 ? null : comment;
             if (scale is { } sc) row.Scale = sc;
             if (offset is { } of) row.Offset = of;
             if (decimals is { } d) row.DecimalsIndex = Math.Clamp(d, -1, 6) + 1;
@@ -446,7 +454,7 @@ public sealed record PollDto(string Name, bool Active, bool Enabled, int SlaveId
     int StartAddress, int Count, int IntervalMs, long OkCount, long ErrorCount, string Health, string Status);
 
 public sealed record RegisterDto(int Address, string Name, string? Unit, string Format, string ByteOrder,
-    int Raw, double? Value, string Display, bool Alarm, bool Continuation);
+    int Raw, double? Value, string Display, bool Alarm, bool Continuation, string? Group, string? Comment);
 
 public sealed record ScanDto(string Summary, ProbeDto[] Answered);
 

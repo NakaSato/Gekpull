@@ -1,5 +1,6 @@
 using System;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Messaging;
 using Gekpull.Models;
 using Gekpull.Simulator;
 
@@ -10,12 +11,26 @@ namespace Gekpull.ViewModels;
 /// this row holds how to show/edit it (name, format, byte order) and its value generator.
 /// A 32/64-bit format owns the next 1 or 3 rows, shown as continuation (same rule as the Poll table).
 /// </summary>
-public partial class SimRegisterViewModel(SimTable table, ushort address) : ViewModelBase
+public partial class SimRegisterViewModel : ViewModelBase
 {
     private bool _updating;
 
-    public SimTable Table { get; } = table;
-    public ushort Address { get; } = address;
+    public SimRegisterViewModel(SimTable table, ushort address)
+    {
+        Table = table;
+        Address = address;
+        WeakReferenceMessenger.Default.Register<SimRegisterViewModel, AddressModeChangedMessage>(this, static (r, _) =>
+        {
+            r.OnPropertyChanged(nameof(AddressText));
+            r.OnPropertyChanged(nameof(DisplayName));
+        });
+    }
+
+    public SimTable Table { get; }
+    public ushort Address { get; }
+
+    /// <summary>The address as shown: protocol (0-based) or PLC (40001), per <see cref="AddressDisplay.Mode"/>.</summary>
+    public string AddressText => AddressDisplay.Format(AddressDisplay.Prefix(Table), Address);
 
     public DataFormat[] Formats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -64,7 +79,7 @@ public partial class SimRegisterViewModel(SimTable table, ushort address) : View
     }
 
     public string TableText => Table == SimTable.InputRegisters ? "Input register (3x)" : "Holding register (4x)";
-    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {Address}" : Name;
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {AddressText}" : Name;
     public string RawHex => $"0x{Raw:X4}";
     public bool IsMultiWord => RegisterDecoder.WordCount(Format) > 1;
     public bool HasGenerator => Generator.IsActive;
@@ -94,7 +109,7 @@ public partial class SimRegisterViewModel(SimTable table, ushort address) : View
     {
         IsContinuation = true;
         Raw = raw;
-        SetText($"↳ part of {owner.Address} ({owner.Format})");
+        SetText($"↳ part of {owner.AddressText} ({owner.Format})");
     }
 
     /// <summary>Sets the text without treating it as a user edit.</summary>

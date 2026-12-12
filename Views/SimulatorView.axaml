@@ -146,7 +146,7 @@
                        IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
             <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
               <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:SimRegisterViewModel">
-                <TextBlock Text="{Binding Address, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
+                <TextBlock Text="{Binding AddressText, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
                 <TextBlock Text="{Binding TableText}" Opacity="0.6" FontSize="12" />
                 <TextBlock Text="Name" />
                 <TextBox Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
@@ -181,7 +181,7 @@
         <!-- Register table -->
         <Border Classes="panel">
           <DockPanel>
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="70,150,80,*,210" Margin="12,6">
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="74,150,80,*,210" Margin="12,6">
               <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
               <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" />
               <TextBlock Grid.Column="2" Text="Format" FontWeight="SemiBold" />
@@ -215,8 +215,8 @@
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:SimRegisterViewModel">
                   <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2">
-                    <Grid ColumnDefinitions="70,150,80,*,210">
-                      <TextBlock Grid.Column="0" Text="{Binding Address}" VerticalAlignment="Center" />
+                    <Grid ColumnDefinitions="74,150,80,*,210">
+                      <TextBlock Grid.Column="0" Text="{Binding AddressText}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.6" VerticalAlignment="Center" />
                       <TextBox Grid.Column="3" Classes="cell" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}"

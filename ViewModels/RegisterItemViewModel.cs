@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using Gekpull.Models;
 
 namespace Gekpull.ViewModels;
@@ -9,12 +11,45 @@ namespace Gekpull.ViewModels;
 /// One row of the register table: the raw value plus how to display it
 /// (name, unit, format, byte order, scale, offset, decimals, alarm limits).
 /// A 32/64-bit format also uses the next 1 or 3 rows; those show as "continuation".
+/// Also carries what the user notes about it: group, comment, text and background colour.
 /// </summary>
-public partial class RegisterItemViewModel(ushort address) : ViewModelBase
+public partial class RegisterItemViewModel : ViewModelBase
 {
     private static readonly string[] DecimalsChoices = ["Auto", "0", "1", "2", "3", "4", "5", "6"];
 
-    public ushort Address { get; } = address;
+    /// <summary>PLC prefix digit of the table this row is in (4 = holding registers); set by the poll.</summary>
+    private int _prefix = 4;
+
+    public RegisterItemViewModel(ushort address)
+    {
+        Address = address;
+        WeakReferenceMessenger.Default.Register<RegisterItemViewModel, AddressModeChangedMessage>(this,
+            static (r, _) => r.AddressChanged());
+    }
+
+    public ushort Address { get; }
+
+    /// <summary>The address as shown: protocol (0-based) or PLC (40001) per <see cref="AddressDisplay.Mode"/>.</summary>
+    public string AddressText => AddressDisplay.Format(_prefix, Address);
+
+    /// <summary>Called by the poll when its function (and so the PLC prefix) changes.</summary>
+    public void SetTablePrefix(int prefix)
+    {
+        if (_prefix == prefix)
+            return;
+        _prefix = prefix;
+        AddressChanged();
+    }
+
+    private void AddressChanged()
+    {
+        OnPropertyChanged(nameof(AddressText));
+        OnPropertyChanged(nameof(DisplayName));
+    }
+
+    /// <summary>Swatches for the row colours ("" = default; an item can't be null or the list skips it).</summary>
+    public static string[] TextColors { get; } = ["", "#E5484D", "#EA580C", "#CA8A04", "#16A34A", "#0D9488", "#2563EB", "#7C3AED", "#808080"];
+    public static string[] BackgroundColors { get; } = ["", "#55E5484D", "#55F59E0B", "#55EAB308", "#5516A34A", "#5514B8A6", "#553B82F6", "#558B5CF6", "#40808080"];
 
     // Choice lists for the row editor
     public DataFormat[] Formats { get; } = Enum.GetValues<DataFormat>();
@@ -24,12 +59,26 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     /// <summary>Raised when a display setting changes, so the table re-decodes the last values.</summary>
     public event EventHandler? SettingsChanged;
 
+    /// <summary>Raised when <see cref="Group"/> or <see cref="Format"/> changes, so a grouped table re-sorts.</summary>
+    public event EventHandler? LayoutChanged;
+
+    [RelayCommand] private void SetForeground(string? color) => Foreground = string.IsNullOrEmpty(color) ? null : color;
+    [RelayCommand] private void SetBackground(string? color) => Background = string.IsNullOrEmpty(color) ? null : color;
+
     // ---- settings ----
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayName))]
     public partial string? Alias { get; set; }
 
     [ObservableProperty] public partial string? Unit { get; set; }
+
+    /// <summary>Business group, e.g. "Energy" or "Alarms"; the table can show rows grouped by it.</summary>
+    [ObservableProperty] public partial string? Group { get; set; }
+    [ObservableProperty] public partial string? Comment { get; set; }
+    /// <summary>Text colour as "#RRGGBB" or "#AARRGGBB"; null = theme default.</summary>
+    [ObservableProperty] public partial string? Foreground { get; set; }
+    /// <summary>Row background as "#RRGGBB" or "#AARRGGBB"; null = none.</summary>
+    [ObservableProperty] public partial string? Background { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsMultiWord), nameof(SupportsScaling))]
@@ -55,7 +104,7 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     /// <summary>Last engineering value (scaled), or null for continuation/undecodable rows and bit-pattern formats.</summary>
     public double? Value { get; private set; }
 
-    public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? $"Reg {Address}" : Alias;
+    public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? $"Reg {AddressText}" : Alias;
     public string RawHex => $"0x{Raw:X4}";
     public short RawSigned => unchecked((short)Raw);
     /// <summary>16 bits in groups of 4, e.g. "0000 0000 0000 1100".</summary>
@@ -71,7 +120,12 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     public bool SupportsScaling => !RegisterDecoder.IsBitPattern(Format);
 
     partial void OnUnitChanged(string? value) => Changed();
-    partial void OnFormatChanged(DataFormat value) => Changed();
+    partial void OnGroupChanged(string? value) => LayoutChanged?.Invoke(this, EventArgs.Empty);
+    partial void OnFormatChanged(DataFormat value)
+    {
+        Changed();
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
     partial void OnByteOrderChanged(ByteOrder value) => Changed();
     partial void OnScaleChanged(double value) => Changed();
     partial void OnOffsetChanged(double value) => Changed();
@@ -94,7 +148,8 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
     {
         var m = new WorkspaceRegister(Address, string.IsNullOrWhiteSpace(Alias) ? null : Alias,
             string.IsNullOrWhiteSpace(Unit) ? null : Unit, Format, ByteOrder, Scale, Offset,
-            DecimalsIndex > 0 ? DecimalsIndex - 1 : null, AlarmLow, AlarmHigh);
+            DecimalsIndex > 0 ? DecimalsIndex - 1 : null, AlarmLow, AlarmHigh,
+            NullIfBlank(Comment), NullIfBlank(Foreground), NullIfBlank(Background), NullIfBlank(Group));
         return m == new WorkspaceRegister(Address) ? null : m;
     }
 
@@ -109,7 +164,13 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
         DecimalsIndex = m.Decimals is { } d ? Math.Clamp(d, 0, 6) + 1 : 0;
         AlarmLow = m.AlarmLow;
         AlarmHigh = m.AlarmHigh;
+        Comment = m.Comment;
+        Foreground = m.Foreground;
+        Background = m.Background;
+        Group = m.Group;
     }
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>CSV cell for the last sample: the engineering value, else the display text (hex, binary).</summary>
     /// Uses the row's fixed decimals if set, else 15 significant digits (so 539 × 0.1 is 53.9, not 53.900000000000006).
@@ -167,6 +228,6 @@ public partial class RegisterItemViewModel(ushort address) : ViewModelBase
         IsContinuation = true;
         IsAlarm = false;
         Value = null;
-        Display = $"↳ part of {owner.Address} ({owner.Format})";
+        Display = $"↳ part of {owner.AddressText} ({owner.Format})";
     }
 }

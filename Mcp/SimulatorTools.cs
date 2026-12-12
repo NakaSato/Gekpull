@@ -240,7 +240,8 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
     {
         int n = r.IsContinuation ? 1 : RegisterDecoder.WordCount(r.Format);
         var words = slave.Store.Registers(r.Table).Snapshot(r.Address, n);
-        return new SimRegisterDto(slave.UnitId, r.Table == SimTable.InputRegisters ? "input" : "holding", r.Address, r.DisplayName,
+        return new SimRegisterDto(slave.UnitId, r.Table == SimTable.InputRegisters ? "input" : "holding", r.Address,
+            string.IsNullOrWhiteSpace(r.Name) ? $"Reg {r.Address}" : r.Name,
             r.Format.ToString(), r.ByteOrder.ToString(), r.ValueText, words.Select(w => (int)w).ToArray(),
             r.HasGenerator ? r.Generator.Summary : null, r.IsContinuation);
     }

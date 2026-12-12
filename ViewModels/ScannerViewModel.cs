@@ -71,7 +71,7 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
     {
         if (Connection is not { } conn)
             throw new InvalidOperationException("Pick a connection.");
-        int maxId = conn.ConnectionKind == ConnectionKind.Tcp ? 255 : 247;
+        int maxId = conn.ConnectionKind is ConnectionKind.Tcp or ConnectionKind.Udp ? 255 : 247;
         if (FromId < 0 || ToId > maxId || FromId > ToId)
         {
             Status = $"Slave IDs must be 0-{maxId}, From ≤ To.";

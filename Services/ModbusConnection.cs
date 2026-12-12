@@ -95,7 +95,7 @@ public sealed class ModbusConnection : IDisposable
                 raw = new TcpStreamResource(client);
                 break;
             }
-            case ConnectionKind.RtuOverUdp:
+            case ConnectionKind.Udp or ConnectionKind.RtuOverUdp:
             {
                 if (string.IsNullOrWhiteSpace(s.Host))
                     throw new ArgumentException("No host given.");

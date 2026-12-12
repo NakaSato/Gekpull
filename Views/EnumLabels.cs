@@ -12,6 +12,7 @@ public static class EnumLabels
         ConnectionKind.RtuSerial => "Modbus RTU (serial)",
         ConnectionKind.AsciiSerial => "Modbus ASCII (serial)",
         ConnectionKind.Tcp => "Modbus TCP",
+        ConnectionKind.Udp => "Modbus UDP",
         ConnectionKind.RtuOverTcp => "RTU over TCP",
         ConnectionKind.RtuOverUdp => "RTU over UDP",
         PollFunction.Coils => "01 Coils",

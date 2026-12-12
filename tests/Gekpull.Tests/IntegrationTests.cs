@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Avalonia.Headless.XUnit;
 using Gekpull.Models;
+using NModbus;
 using Gekpull.Simulator;
 using Gekpull.ViewModels;
 
@@ -213,6 +214,92 @@ public sealed class IntegrationTests : IAsyncDisposable
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Polls_a_Modbus_UDP_slave()
+    {
+        // an NModbus UDP slave (MBAP frames in datagrams) on a free port
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
+        var factory = new ModbusFactory();
+        var network = factory.CreateSlaveNetwork(udp);
+        var slave = factory.CreateSlave(7);
+        slave.DataStore.HoldingRegisters.WritePoints(0, [111, 222]);
+        network.AddSlave(slave);
+        using var cts = new CancellationTokenSource();
+        var listening = network.ListenAsync(cts.Token);
+
+        Conn.ConnectionKind = ConnectionKind.Udp;
+        Assert.Equal(FrameProtocol.Tcp, Conn.CurrentSettings.Framing);
+        Conn.Host = "127.0.0.1";
+        Conn.TcpPort = port;
+        Poll.SlaveId = 7;
+        Poll.Count = 2;
+        Poll.IntervalMs = 100;
+        Conn.ConnectCommand.Execute(null);
+        await Until(() => Poll.OkCount > 1, "UDP reads");
+        Assert.Equal((ushort)111, Poll.Registers[0].Raw);
+        Assert.Equal((ushort)222, Poll.Registers[1].Raw);
+        Assert.StartsWith("UDP 127.0.0.1:", Conn.Description);
+
+        await Conn.DisconnectCommand.ExecuteAsync(null);
+        cts.Cancel();
+        network.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task Grouped_table_keeps_multi_word_values_together()
+    {
+        await StartBenchAsync();
+        Poll.Count = 6;
+        Poll.Registers[0].Format = DataFormat.Float32; // owns 0-1
+        Poll.Registers[0].Group = "Energy";
+        Poll.Registers[3].Group = "Status";
+        Poll.Registers[5].Group = "energy";             // same group, case ignored
+        Poll.GroupRows = true;
+
+        string Describe(object x) => x switch
+        {
+            RegisterGroupHeader h => $"[{h.Name} {h.Count}]",
+            RegisterItemViewModel r => r.Address.ToString(),
+            _ => "?",
+        };
+        Assert.Equal("[Energy 3] 0 1 5 [Status 1] 3 [Ungrouped 2] 2 4", string.Join(" ", Poll.TableRows.Select(Describe)));
+        Assert.Equal(["Energy", "Status"], Poll.GroupNames);
+
+        Poll.GroupRows = false;
+        Assert.Equal(Poll.Registers.Cast<object>(), Poll.TableRows);
+        await Until(() => Poll.Registers[0].Display == "230.5", "decoding unaffected by grouping");
+    }
+
+    [AvaloniaFact]
+    public void Plc_address_mode_changes_what_rows_show_and_what_is_typed()
+    {
+        try
+        {
+            Poll.StartAddress = 9;
+            _vm.UsePlcAddresses = true;
+            Assert.Equal("40010", Poll.Registers[0].AddressText);
+            Assert.Equal("40010", Poll.StartAddressText);
+            Assert.Equal("Reg 40010", Poll.Registers[0].DisplayName);
+            Assert.Contains("40010-40019", Poll.Summary);
+            Assert.Equal("40001", Unit1.Row(SimTable.HoldingRegisters, 0)!.AddressText);
+
+            Poll.StartAddressText = "40101";
+            Assert.Equal(100, Poll.StartAddress);
+            Poll.Function = PollFunction.InputRegisters;
+            Assert.Equal("30101", Poll.StartAddressText);
+            Assert.Throws<FormatException>(() => Poll.StartAddressText = "0");
+
+            Assert.Equal(AddressMode.Plc, _vm.ToModel().AddressMode);
+            _vm.UsePlcAddresses = false;
+            Assert.Equal("100", Poll.Registers[0].AddressText);
+        }
+        finally
+        {
+            AddressDisplay.Mode = AddressMode.Protocol;
         }
     }
 }

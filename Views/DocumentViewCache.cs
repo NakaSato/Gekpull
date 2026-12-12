@@ -30,6 +30,7 @@ public sealed class DocumentViewCache : IDataTemplate
             SimulatorViewModel => new SimulatorView(),
             ScannerViewModel => new ScannerView(),
             ScriptsViewModel => new ScriptsView(),
+            ConverterViewModel => new ConverterView(),
             _ => new TextBlock { Text = param.GetType().Name },
         };
         view.DataContext = param;

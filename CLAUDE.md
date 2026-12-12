@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, RTU over TCP/UDP), ScottPlot 5, Jint (scripts), an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
+Gekpull is a desktop Modbus master/poll tool with a built-in slave simulator and protocol analyzer: Avalonia 12, CommunityToolkit.Mvvm, NModbus 3 (RTU/ASCII over `System.IO.Ports`, TCP, UDP, RTU over TCP/UDP), ScottPlot 5, Jint (scripts), an in-app MCP server. Target: .NET 11, single project `Gekpull.csproj`.
 
 ## Commands
 
@@ -23,7 +23,7 @@ scripts/publish.sh win-x64    # one platform's installer into releases/<rid>/ (V
 
 `MainViewModel` owns the `Connections` tree (`ConnectionViewModel`, each with its own `ModbusPollingService` and one or more `ModbusPollViewModel` polls), `AllPolls`, the open `Documents` (tabs: polls, Graph, Traffic, Slave Simulator, all `IDocument`), one `SimulatorViewModel` and the MCP server host. The toolbar's format buttons and byte-order box act on `ActivePoll` (the selected rows, or all rows when none are selected).
 
-**Master.** One polling loop per connection: `Task.Run` → `ModbusConnection.OpenAsync(ConnectionSettings)`, then a scheduler that runs whichever `PollRequest` is most overdue (`SetPolls` replaces the list at any time and wakes the loop; results and failures carry the poll's `Id`, and `ConnectionViewModel` routes them to the poll). `ModbusConnection` hides the transport: serial RTU/ASCII, TCP, or RTU over TCP/UDP. Every transport is an `IStreamResource` wrapped in `TrafficStreamResource`, which captures raw frames; the TCP stream wrappers are in `NetworkStreamResources.cs`. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction. Raw frames from **Send Packet** (`SendRawAsync`) are queued and sent by the loop between polls. Only the polling thread touches the connection.
+**Master.** One polling loop per connection: `Task.Run` → `ModbusConnection.OpenAsync(ConnectionSettings)`, then a scheduler that runs whichever `PollRequest` is most overdue (`SetPolls` replaces the list at any time and wakes the loop; results and failures carry the poll's `Id`, and `ConnectionViewModel` routes them to the poll). `ModbusConnection` hides the transport: serial RTU/ASCII, TCP, UDP (MBAP frames in datagrams, NModbus IP master over `UdpStreamResource`), or RTU over TCP/UDP. Every transport is an `IStreamResource` wrapped in `TrafficStreamResource`, which captures raw frames; the TCP stream wrappers are in `NetworkStreamResources.cs`. Rx bytes arrive in several small reads, so they are collected and emitted as one frame on `Flush()` after each transaction. Raw frames from **Send Packet** (`SendRawAsync`) are queued and sent by the loop between polls. Only the polling thread touches the connection.
 
 **Simulator** (`Simulator/`). Runs an NModbus slave network over TCP or serial RTU with several unit IDs. Each slave has a thread-safe `SlaveDataStore`; `MasterWrote` fires only for writes coming from a master. Value generators (`ValueGenerator`: ramp, sine, random, easing) run on a 100 ms `DispatcherTimer` and write words with `RegisterEncoder`, the inverse of `RegisterDecoder`. Adding or removing a slave while running restarts the network (NModbus's slave list isn't thread-safe).
 
@@ -47,11 +47,18 @@ All of these events fire on the polling thread, **except `Started`**, which `Sta
 
 **Scripts.** JavaScript through Jint (`Scripting/ScriptHost.cs`). Each run gets a fresh engine on a background thread. The script API (`modbus.*`, `sim.*`, `value()`, `decode()`, …) is a JS prelude over `__`-prefixed C# delegates. Modbus calls block on the connection loop's queue (`ReadOnceAsync`, `WriteAsync`); app state is read with `Dispatcher.UIThread.Invoke`. Stop is a CancellationToken (Jint checks it between statements; `sleep` waits on it). Device writes throw unless **Allow device writes** is ticked; that flag is never saved. Scripts are saved in the workspace. There is deliberately **no MCP tool to run scripts**, because it would let MCP reach device writes.
 
-**Register decoding.** Display settings live on `RegisterItemViewModel`, one per address: alias, unit, `DataFormat`, `ByteOrder`, scale/offset, decimals, alarm limits. A row whose format takes N words (32-bit = 2, 64-bit = 4) owns the next N-1 rows, which show as `IsContinuation`. Two methods walk the rows left to right with this rule and must stay in sync:
+**Register decoding.** Display settings live on `RegisterItemViewModel`, one per address: alias, unit, `DataFormat`, `ByteOrder`, scale/offset, decimals, alarm limits. A row whose format takes N words (32-bit = 2, 64-bit = 4) owns the next N-1 rows, which show as `IsContinuation`. Three methods walk the rows left to right with this rule and must stay in sync:
 - `ModbusPollViewModel.Redecode()` for the table;
-- `ModbusPollViewModel.ComputeEngineering()` for the chart, which plots scaled values with the current settings.
+- `ModbusPollViewModel.ComputeEngineering()` for the chart, which plots scaled values with the current settings;
+- `ModbusPollViewModel.RebuildTableRows()`, which keeps continuation rows with their owner when the table is grouped.
+
+Rows also carry `Group`, `Comment`, `Foreground` and `Background` (colours as `#RRGGBB`/`#AARRGGBB` text, converted by `Views/ColorBrushes`). The table's `ListBox` shows `TableRows` (rows, plus `RegisterGroupHeader`s when **Group rows** is on), never `Registers` directly, so its selection is mirrored by hand in `ModbusPollView.axaml.cs`; headers are never selected.
+
+**Addresses.** `Models/AddressDisplay` holds the app-wide `AddressMode` (protocol 0-based, or PLC 40001 style with the table's prefix digit; saved in the workspace). It is display only: requests, the workspace, MCP and the Traffic decoder always use protocol addresses. Rows expose `AddressText`, and re-read it on an `AddressModeChangedMessage` (`WeakReferenceMessenger`, so rows don't leak). Typed addresses go through `AddressDisplay.TryParse` (e.g. `ModbusPollViewModel.StartAddressText`, which throws on bad input so the text box shows a validation error). Tests that change the mode must reset it to `Protocol`.
 
 `ByteOrder` applies only to multi-word formats; ABCD is big-endian. Rows are cached by address in `_rowCache`, so settings survive range changes. Don't recreate rows.
+
+**Converter** (`ConverterViewModel`, a document): value ⇄ registers with `RegisterEncoder`/`RegisterDecoder`, and CRC16/LRC/sum/XOR with the checksum functions in `ModbusFrameDecoder`. Pure computation.
 
 **Views.** Document tabs get their view from `DocumentViewCache` (an `IDataTemplate` that keeps one view per document, so the chart and tables survive tab switches; add new document types there). Connection settings are edited in `ConnectionDialog`, locked while connected. The template's `ViewLocator` is still registered in `App.axaml`, but nothing relies on it. `AvaPlot` can't be bound, so `ChartView.axaml.cs` drives ScottPlot directly: one `DataLogger` per series with `ManageAxisLimits = false`, and the axes are set centrally in `Render()`. Menus use `NativeMenu` (the macOS system menu bar) plus `NativeMenuBar` (in-window on Windows/Linux). Only add menu items for features that actually work.
 
@@ -61,7 +68,8 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 - `McpServerHost` runs Kestrel inside the app on loopback only, and rejects requests with a non-loopback `Origin` header (403).
 - `GekpullTools` runs every tool through `Dispatcher.UIThread.InvokeAsync` and the **same view models and commands the UI uses**, so the screen always shows what the AI did. Control actions are also logged in the Traffic tab as `[MCP] ...`.
-- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic`, `scan_bus` (read-only); `start_polling` (any transport/FC; optional `connection`/`poll` names, created if new), `add_poll`, `stop_polling`, `configure_register` (display settings), `save_workspace`, `open_workspace`, `start_csv_log`, `stop_csv_log` (local files, absolute paths only). Tools without names target the active poll and its connection. **No MCP tool writes to a real device.** Keep it that way. Device writes are user actions only: the Write Value dialog (`WriteValueViewModel`, opened by double-clicking a poll row; it shows the exact request and what the device will read back before **Write to device**) and the Send Packet window.
+- Register names returned by MCP use protocol addresses ("Reg 5"), whatever the UI's address mode.
+- Master tools (`GekpullTools`): `get_status`, `list_serial_ports`, `read_registers`, `get_traffic`, `scan_bus` (read-only); `start_polling` (any transport/FC; optional `connection`/`poll` names, created if new), `add_poll`, `stop_polling`, `configure_register` (display settings, group, comment), `save_workspace`, `open_workspace`, `start_csv_log`, `stop_csv_log` (local files, absolute paths only). Tools without names target the active poll and its connection. **No MCP tool writes to a real device.** Keep it that way. Device writes are user actions only: the Write Value dialog (`WriteValueViewModel`, opened by double-clicking a poll row; it shows the exact request and what the device will read back before **Write to device**) and the Send Packet window.
 - Simulator tools (`SimulatorTools`): `sim_get_status`, `sim_start`, `sim_stop`, `sim_add_slave`, `sim_read_registers`, `sim_set_register`, `sim_set_generator`. These only change the simulator's own in-memory registers.
 - `McpServerHost` replaces the generic host's `IHostLifetime` with `NoSignalLifetime`. The default `ConsoleLifetime` takes over SIGTERM/Ctrl+C, and the app would then stop quitting on signals. Keep that override.
 - Throw `McpException` for errors meant for the client. The SDK replaces any other exception's message with "An error occurred invoking ...".
@@ -69,6 +77,7 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 ## Conventions
 
+- Workspace: add new members as optional parameters with defaults, so older files still load and older versions ignore them; bump `Workspace.CurrentVersion` only for incompatible changes.
 - CommunityToolkit source generators with C# partial properties: `[ObservableProperty] public partial T Name { get; set; }` and `[RelayCommand]`. Compiled bindings (`x:DataType`) are used in every view.
 - Master I/O happens only on the polling loop (`ModbusPollingService`), and simulator I/O only on its network task. NModbus reads take no `CancellationToken`, so `StopAsync` can wait up to one read timeout (500 ms).
 - `Program.Main` must call `VelopackApp.Build().Run()` before anything else (installer hooks).
@@ -76,4 +85,4 @@ The running app hosts an MCP server (Streamable HTTP, official `ModelContextProt
 
 ## Roadmap
 
-Done: connection tree + document tabs, inspector cards, toolbar + format buttons, workspace save/load + CSV logging. Also done: simulator in the workspace, writing registers from the poll table. Also done: bus scanner, scripting. Next: release 0.3.0 (needs the GitHub billing lock cleared), polishing from real-device use.
+Done: connection tree + document tabs, inspector cards, toolbar + format buttons, workspace save/load + CSV logging. Also done: simulator in the workspace, writing registers from the poll table. Also done: bus scanner, scripting. Also done (0.4.0 work, phase 1 of the feature plan): Modbus UDP, the Converter (value ⇄ registers, CRC/LRC), PLC address mode, register groups, comments and colours. Next: more data formats (String, BCD, 8-bit…) and charts across polls; then FC08/11/17/22/23/43; simulator transports, several simulator networks and Excel import/export; passive serial monitoring.

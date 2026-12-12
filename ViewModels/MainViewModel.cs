@@ -31,6 +31,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Simulator = new SimulatorViewModel();
         Scanner = new ScannerViewModel(this);
         Scripts = new ScriptsViewModel(this);
+        Converter = new ConverterViewModel();
         // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
         Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
         {
@@ -58,6 +59,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     public SimulatorViewModel Simulator { get; }
     public ScannerViewModel Scanner { get; }
     public ScriptsViewModel Scripts { get; }
+    public ConverterViewModel Converter { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -276,7 +278,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Notice = null;
     }
 
-    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel());
+    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
+        AddressDisplay.Mode);
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -309,6 +312,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
 
         await ClearAsync();
+        UsePlcAddresses = ws.AddressMode == AddressMode.Plc;
         // simulator first: a saved setup that polls the simulator then finds it listening
         if (ws.Simulator is { } sim)
             await Simulator.ApplyAsync(sim);
@@ -375,6 +379,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand] private void OpenGraph() => Open(Chart);
     [RelayCommand] private void OpenSimulator() => Open(Simulator);
     [RelayCommand] private void OpenScripts() => Open(Scripts);
+    [RelayCommand] private void OpenConverter() => Open(Converter);
 
     /// <summary>Opens the bus scanner on the selected connection.</summary>
     [RelayCommand]
@@ -385,6 +390,23 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Scanner.Connection ??= Connections.FirstOrDefault();
         Open(Scanner);
     }
+
+    // ---------- address display ----------
+
+    /// <summary>Show and type PLC addresses (40001) instead of 0-based protocol addresses. Saved in the workspace.</summary>
+    public bool UsePlcAddresses
+    {
+        get => AddressDisplay.Mode == AddressMode.Plc;
+        set
+        {
+            if (value == UsePlcAddresses)
+                return;
+            AddressDisplay.Mode = value ? AddressMode.Plc : AddressMode.Protocol;
+            OnPropertyChanged();
+        }
+    }
+
+    [RelayCommand] private void ToggleAddressMode() => UsePlcAddresses = !UsePlcAddresses;
 
     // ---------- format toolbar ----------
 

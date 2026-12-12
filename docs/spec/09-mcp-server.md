@@ -45,6 +45,7 @@ always shows what the AI did**.
 | `start_csv_log` / `stop_csv_log` | file | CSV logging of a poll |
 | `export_register_map` / `import_register_map` | file | a poll's register settings as an Excel sheet (display settings only) |
 | `monitor_start` / `monitor_stop` | control | start (with port, serial settings, RTU/ASCII) or stop the Bus Monitor; it only listens, never transmits |
+| `monitor_auto_detect` | control | find the bus's baud rate and format by listening with the common settings in turn |
 | `get_monitor` | read | the Bus Monitor's state, per-slave statistics and its newest frames (0–500), optionally problems only |
 
 ## 4. Simulator tools

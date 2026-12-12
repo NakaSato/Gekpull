@@ -576,6 +576,35 @@ public sealed class GekpullTools(MainViewModel main)
             return MonitorToDto(m, 0, false);
         });
 
+    [McpServerTool(Name = "monitor_auto_detect")]
+    [Description("Find the bus's baud rate and format: the Bus Monitor listens with the common settings in turn (9600-115200 × " +
+                 "8N1/8E1/8N2 for RTU, 7E1 for ASCII; about 2 s each, so up to ~40 s) and keeps the one that decodes the most " +
+                 "valid frames. Receive-only. Needs a master polling on the bus. Stops a running monitor first.")]
+    public Task<MonitorDto> MonitorAutoDetect(
+        [Description("Serial port of the listening adapter (default: the monitor's current port).")] string? port = null) =>
+        Ui(async () =>
+        {
+            var m = main.Monitor;
+            if (m.IsRunning)
+            {
+                await m.StopAsync();
+                await WaitStopped(m);
+            }
+            if (port is not null)
+            {
+                m.RefreshPortsCommand.Execute(null);
+                if (!m.Ports.Contains(port))
+                    throw new McpException($"Serial port '{port}' not found. Available: {string.Join(", ", m.Ports)}");
+                m.PortName = port;
+            }
+            if (m.IsDetecting)
+                throw new McpException("Auto-detect is already running.");
+            main.Open(m);
+            main.Traffic.Note($"[MCP] monitor_auto_detect {m.PortName}");
+            await m.AutoDetectAsync();
+            return MonitorToDto(m, 0, false);
+        });
+
     [McpServerTool(Name = "monitor_stop")]
     [Description("Stop the Bus Monitor. The captured frames stay in its list.")]
     public Task<MonitorDto> MonitorStop() =>

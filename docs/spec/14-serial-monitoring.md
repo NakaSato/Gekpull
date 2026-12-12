@@ -8,7 +8,7 @@ Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the
 (**Tools → Bus Monitor**, Ctrl+9): one receive-only port, RTU or ASCII, content-based framing with resync (FR-1 to
 FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
 direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
-workspace, and MCP `monitor_start`, `monitor_stop`, `get_monitor`. Everything else below is still planned; each row
+workspace, baud/format auto-detect (MON-3), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
 says which.
 
 Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
@@ -132,7 +132,7 @@ These apply to Gekpull's own master connections and use the same calculations.
 |-------------|----------------|
 | MON-1 | One port per session, role *bus*. Direction roles (CAP-2) are planned. |
 | MON-2 | Done: `SerialBusSource` has no write method; RTS and DTR stay off. |
-| MON-3 | Settings per session (port, baud, data bits, parity, stop bits, RTU/ASCII), saved in the workspace. Auto-detect is planned. |
+| MON-3 | Settings per session (port, baud, data bits, parity, stop bits, RTU/ASCII), saved in the workspace. **Auto-detect** listens with 9600/19200/38400/115200/4800/57600 × 8N1/8E1/8N2 (RTU) and 9600/19200 7E1 (ASCII), 2 s each, and keeps the most valid frames (score: valid × 10 − bad × 3 − garbage bytes / 4); it stops early at 10 clean frames. Also MCP `monitor_auto_detect`. |
 | MON-5 | Done: its own service and port, beside any master connections. |
 | FR-1, FR-2 | Done. At the head of the buffer, both the request and the response length are tried; failing that, the splitter looks ahead for the next valid frame and cuts there. The bytes before it are a bad-checksum frame if their length fits the function, else one garbage entry. |
 | FR-3 | Silence is 3.5 characters (1.75 ms above 19200 baud) but **at least 20 ms**, because serial reads can't be timed more finely. Frames that arrive back to back are split by length, so this only matters for functions whose length the bytes don't tell (vendor codes, broken frames). |

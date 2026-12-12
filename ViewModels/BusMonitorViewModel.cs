@@ -115,9 +115,9 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsStopped))]
-    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(AutoDetectCommand))]
     public partial bool IsRunning { get; set; }
-    public bool IsStopped => !IsRunning;
+    public bool IsStopped => !IsRunning && !IsDetecting;
 
     [ObservableProperty] public partial string Status { get; set; } = "Stopped. The monitor only listens: it never sends on its port.";
 
@@ -159,6 +159,72 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
 
     [RelayCommand(CanExecute = nameof(IsRunning))]
     public Task StopAsync() => _service.StopAsync();
+
+    // ---------- auto-detect (spec 14 MON-3) ----------
+
+    private System.Threading.CancellationTokenSource? _detectCts;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStopped))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(AutoDetectCommand))]
+    public partial bool IsDetecting { get; set; }
+
+    /// <summary>How long auto-detect listens with each setting.</summary>
+    public TimeSpan DetectListenTime { get; set; } = TimeSpan.FromSeconds(2);
+
+    private bool CanAutoDetect => !IsRunning && !IsDetecting;
+
+    /// <summary>
+    /// Listens with the common baud rates and formats in turn and keeps the one that decodes the most valid frames.
+    /// It only works while some master is talking on the bus.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanAutoDetect))]
+    public async Task AutoDetectAsync()
+    {
+        if (string.IsNullOrWhiteSpace(PortName))
+        {
+            Status = "Choose the serial port of the adapter wired to the bus.";
+            return;
+        }
+        var candidates = BusMonitorService.DetectCandidates(PortName);
+        _detectCts = new System.Threading.CancellationTokenSource();
+        IsDetecting = true;
+        var progress = new Progress<(int Index, BusMonitorSettings Settings)>(p =>
+            Status = $"Auto-detect: listening with {p.Settings.Describe()} ({p.Index + 1}/{candidates.Count})… needs traffic on the bus");
+        try
+        {
+            var results = await _service.DetectAsync(candidates, DetectListenTime, progress, _detectCts.Token);
+            var best = results.FirstOrDefault();
+            if (_detectCts.IsCancellationRequested)
+                Status = "Auto-detect cancelled.";
+            else if (best is null || best.ValidFrames < 2)
+                Status = "Auto-detect found no Modbus traffic. Is a master polling, and are A and B the right way round?";
+            else
+            {
+                BaudRate = best.Settings.BaudRate;
+                Parity = best.Settings.Parity;
+                DataBits = best.Settings.DataBits;
+                StopBits = best.Settings.StopBits;
+                Framing = best.Settings.Framing;
+                Status = $"Auto-detect: {best.Settings.Describe()} ({best.ValidFrames} valid frames" +
+                         (best.BadFrames + best.GarbageBytes > 0 ? $", {best.BadFrames} bad, {best.GarbageBytes} garbage bytes" : "") +
+                         "). Press Start listening.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Status = $"Auto-detect stopped: {ex.Message}";
+        }
+        finally
+        {
+            IsDetecting = false;
+            _detectCts.Dispose();
+            _detectCts = null;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelAutoDetect() => _detectCts?.Cancel();
 
     private void OnStopped(Exception? ex)
     {

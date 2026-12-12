@@ -182,6 +182,53 @@ public sealed class BusMonitorTests : IAsyncDisposable
         Assert.False(_vm.Monitor.IsRunning);
     }
 
+    /// <summary>Delivers a polling cycle over and over: valid frames, or (at the wrong settings) what they look like then.</summary>
+    private sealed class LoopLine(byte[] cycle) : IBusSource
+    {
+        public int Read(byte[] buffer)
+        {
+            Thread.Sleep(10);
+            cycle.CopyTo(buffer, 0);
+            return cycle.Length;
+        }
+
+        public void Dispose() { }
+    }
+
+    [AvaloniaFact]
+    public async Task Auto_detect_picks_the_settings_that_decode()
+    {
+        static byte[] Rtu(params byte[] body)
+        {
+            ushort c = ModbusFrameDecoder.Crc16(body);
+            return [.. body, (byte)c, (byte)(c >> 8)];
+        }
+        byte[] good = [.. Rtu(0x01, 0x03, 0x00, 0x00, 0x00, 0x01), .. Rtu(0x01, 0x03, 0x02, 0x01, 0x02)];
+        var garbled = good.Select(b => (byte)(b ^ 0x5A)).ToArray(); // a wrong baud rate reads other bytes
+        var tried = new List<string>();
+        await using var monitor = new BusMonitorViewModel(s =>
+        {
+            tried.Add(s.Describe());
+            return new LoopLine(s is { BaudRate: 19200, Parity: System.IO.Ports.Parity.Even, Framing: FrameProtocol.Rtu } ? good : garbled);
+        }) { PortName = "COM-TAP", DetectListenTime = TimeSpan.FromMilliseconds(150) };
+
+        await monitor.AutoDetectAsync();
+        Assert.Equal((19200, System.IO.Ports.Parity.Even, 8, FrameProtocol.Rtu), (monitor.BaudRate, monitor.Parity, monitor.DataBits, monitor.Framing));
+        Assert.StartsWith("Auto-detect: RTU COM-TAP 19200 8E1", monitor.Status);
+        Assert.False(monitor.IsDetecting);
+        Assert.True(tried.Count < BusMonitorService.DetectCandidates("x").Count); // stopped early once it was clearly right
+    }
+
+    [AvaloniaFact]
+    public async Task Auto_detect_says_so_when_the_bus_is_quiet()
+    {
+        await using var monitor = new BusMonitorViewModel(_ => new FakeLine()) { PortName = "COM-TAP", DetectListenTime = TimeSpan.FromMilliseconds(20) };
+        int baud = monitor.BaudRate;
+        await monitor.AutoDetectAsync();
+        Assert.StartsWith("Auto-detect found no Modbus traffic", monitor.Status);
+        Assert.Equal(baud, monitor.BaudRate);
+    }
+
     [Fact]
     public void Slave_filter_parses_lists_and_ranges()
     {

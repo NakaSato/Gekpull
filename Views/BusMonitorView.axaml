@@ -57,6 +57,9 @@
       <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
         <Button Content="Start listening" Classes="accent" Command="{Binding StartCommand}" />
         <Button Content="Stop" Command="{Binding StopCommand}" />
+        <Button Content="Auto-detect" Command="{Binding AutoDetectCommand}"
+                ToolTip.Tip="Listens with common baud rates and formats (9600-115200 × 8N1, 8E1, 8N2; ASCII 7E1), about 2 s each, and picks the one that decodes the most valid frames. Needs a master polling on the bus." />
+        <Button Content="Cancel" Command="{Binding CancelAutoDetectCommand}" IsVisible="{Binding IsDetecting}" />
       </StackPanel>
     </WrapPanel>
 

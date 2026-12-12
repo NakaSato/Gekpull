@@ -243,6 +243,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     private void OnStopped(Exception? ex)
     {
         Drain();
+        UpdateHints();
         _timer.Stop();
         IsRunning = false;
         Status = ex is null ? $"Stopped. {Frames} frames captured." : $"Stopped: {ex.Message}";
@@ -268,6 +269,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         bool added = false;
         while (_incoming.TryDequeue(out var f))
         {
+            _hintsDirty = true;
             var line = ToLine(f);
             Count(line);
             _all.Add(line);
@@ -308,6 +310,35 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         }
         if (added)
             LinesAdded?.Invoke(this, EventArgs.Empty);
+        if (_hintsDirty && Stopwatch.GetElapsedTime(_hintsAt) >= HintInterval)
+            UpdateHints();
+    }
+
+    // ---------- troubleshooting assistant (spec 14 §7) ----------
+
+    /// <summary>Hints recomputed from the last <see cref="BusDiagnostics.Window"/> frames, at most this often while frames arrive.</summary>
+    public static readonly TimeSpan HintInterval = TimeSpan.FromSeconds(1);
+    private long _hintsAt;
+    private bool _hintsDirty;
+
+    /// <summary>Likely causes of what the monitor sees, each with its evidence (never verdicts).</summary>
+    public ObservableCollection<BusHint> Hints { get; } = [];
+    public bool HasHints => Hints.Count > 0;
+
+    /// <summary>Recomputes <see cref="Hints"/> now (UI thread). Public for tests.</summary>
+    public void UpdateHints()
+    {
+        _hintsDirty = false;
+        _hintsAt = Stopwatch.GetTimestamp();
+        var hints = BusDiagnostics.Analyze(_all.Count > BusDiagnostics.Window
+            ? _all.GetRange(_all.Count - BusDiagnostics.Window, BusDiagnostics.Window).ConvertAll(l => l.Frame)
+            : _all.ConvertAll(l => l.Frame));
+        if (hints.SequenceEqual(Hints))
+            return;
+        Hints.Clear();
+        foreach (var h in hints)
+            Hints.Add(h);
+        OnPropertyChanged(nameof(HasHints));
     }
 
     private MonitorLine ToLine(BusFrame f)
@@ -398,6 +429,12 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         Lines.Clear();
         SlaveStats.Clear();
         Frames = BadFrames = GarbageBytes = NoResponses = 0;
+        _hintsDirty = false;
+        if (Hints.Count > 0)
+        {
+            Hints.Clear();
+            OnPropertyChanged(nameof(HasHints));
+        }
     }
 
     // ---------- capture files and export (spec 14 SE-1, SE-3, SE-4) ----------
@@ -469,6 +506,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         foreach (var slave in noResponse)
             _noResponse.Enqueue(slave);
         Drain();
+        UpdateHints();
         OnPropertyChanged(nameof(HasCapture));
     }
 

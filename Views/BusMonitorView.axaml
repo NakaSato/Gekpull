@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Gekpull.ViewModels"
              xmlns:views="using:Gekpull.Views"
+             xmlns:services="using:Gekpull.Services"
              x:Class="Gekpull.Views.BusMonitorView"
              x:DataType="vm:BusMonitorViewModel">
   <UserControl.Resources>
@@ -146,8 +147,9 @@
         </ListBox>
       </Border>
 
+      <Grid Grid.Column="2" RowDefinitions="*,8,*">
       <!-- statistics per slave (spec 14 V-5) -->
-      <Border Grid.Column="2" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+      <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Per slave" FontWeight="SemiBold" Margin="0,0,0,6" />
           <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
@@ -171,6 +173,31 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
+
+      <!-- troubleshooting assistant (spec 14 §7): hints with their evidence, never verdicts -->
+      <Border Grid.Row="2" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Hints" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
+                     Text="Likely causes of what the monitor sees in the last 2000 frames, with the evidence. Hints, not verdicts." />
+          <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" TextWrapping="Wrap" IsVisible="{Binding !HasHints}"
+                     Text="Nothing stands out so far." />
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding Hints}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="services:BusHint">
+                  <StackPanel Margin="0,0,0,10" Spacing="2" AutomationProperties.Name="{Binding}">
+                    <TextBlock FontWeight="SemiBold" Foreground="#D97706" Text="{Binding Title}" TextWrapping="Wrap" />
+                    <TextBlock FontSize="12" Text="{Binding Evidence}" TextWrapping="Wrap" />
+                    <TextBlock FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="{Binding Causes, StringFormat='Check: {0}'}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+      </Grid>
     </Grid>
   </DockPanel>
 </UserControl>

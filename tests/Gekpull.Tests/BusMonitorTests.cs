@@ -161,6 +161,44 @@ public sealed class BusMonitorTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public async Task Hints_show_repeated_exceptions_with_their_evidence()
+    {
+        var line = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        static byte[] Rtu(params byte[] body)
+        {
+            ushort c = ModbusFrameDecoder.Crc16(body);
+            return [.. body, (byte)c, (byte)(c >> 8)];
+        }
+        monitor.Start();
+        line.Chunks.Enqueue(Rtu(0x08, 0x03, 0x00, 0x10, 0x00, 0x01));
+        line.Chunks.Enqueue(Rtu(0x08, 0x83, 0x02)); // one exception is no pattern
+        await Until(() => { monitor.Drain(); return monitor.Frames >= 2; }, "first exchange");
+        monitor.UpdateHints();
+        Assert.Empty(monitor.Hints);
+        Assert.False(monitor.HasHints);
+
+        for (int i = 0; i < 3; i++)
+        {
+            line.Chunks.Enqueue(Rtu(0x08, 0x03, 0x00, 0x10, 0x00, 0x01));
+            line.Chunks.Enqueue(Rtu(0x08, 0x83, 0x02));
+        }
+        await Until(() => { monitor.Drain(); return monitor.Frames >= 8; }, "frames");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped"); // stopping brings the hints up to date
+
+        var hint = Assert.Single(monitor.Hints);
+        Assert.True(monitor.HasHints);
+        Assert.Equal("exceptions-8", hint.Id);
+        Assert.Contains("4× 02 Illegal Data Address", hint.Evidence);
+        Assert.StartsWith("Slave 8 keeps refusing addresses or quantities. slave 8 answered", hint.ToString());
+
+        monitor.ClearCommand.Execute(null);
+        Assert.Empty(monitor.Hints);
+        Assert.False(monitor.HasHints);
+    }
+
+    [AvaloniaFact]
     public async Task A_port_that_fails_to_open_says_why()
     {
         await using var monitor = new BusMonitorViewModel(_ => throw new UnauthorizedAccessException("Access to the port is denied."))

@@ -5,6 +5,10 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon/gekpull.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>Gekpull</Product>
+    <Company>Gekpull</Company>
+    <Description>Modbus master / poll tool</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,5 +38,6 @@
     <PackageReference Include="NModbus.Serial" Version="3.0.83" />
     <PackageReference Include="ScottPlot.Avalonia" Version="5.1.59" />
     <PackageReference Include="System.IO.Ports" Version="11.0.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

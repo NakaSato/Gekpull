@@ -14,3 +14,8 @@ artifacts/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Packaging output (scripts/publish-win.sh)
+publish/
+releases/
+.claude/worktrees/

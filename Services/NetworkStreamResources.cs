@@ -95,7 +95,7 @@ internal sealed class TcpStreamResource(TcpClient client) : IStreamResource
 }
 
 /// <summary>
-/// IStreamResource over a connected UdpClient (RTU over UDP). Each Write is one datagram; Read serves the bytes of
+/// IStreamResource over a connected UdpClient (Modbus UDP and RTU over UDP). Each Write is one datagram; Read serves the bytes of
 /// received datagrams in order, so NModbus can read a frame in several small calls.
 /// </summary>
 internal sealed class UdpStreamResource(UdpClient client) : IStreamResource

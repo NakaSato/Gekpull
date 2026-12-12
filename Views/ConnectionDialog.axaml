@@ -64,10 +64,16 @@
             <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding TcpPort}" />
         </Grid>
 
-        <Grid Classes="form" ColumnDefinitions="110,*" IsEnabled="{Binding IsClosed}">
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Timeout (ms)" />
             <TextBox Grid.Column="1" Text="{Binding TimeoutMs}" />
+            <TextBlock Grid.Row="1" Classes="label" Text="Frame gap (ms)" />
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding InterFrameDelayMs}"
+                     ToolTip.Tip="Minimum pause after each response or timeout before the next request (0-1000 ms), for slow devices and RS-485 turnaround" />
         </Grid>
+
+        <CheckBox IsChecked="{Binding IsReadOnly}" Content="Read-only: block every write on this connection"
+                  ToolTip.Tip="Blocks writes from the Write dialog, Device Functions, scripts and Send Packet. Polls and reads go on. Can be changed while connected." />
 
         <TextBlock Text="{Binding Description}" Opacity="0.6" FontSize="12" />
 

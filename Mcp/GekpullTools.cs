@@ -77,6 +77,7 @@ public sealed class GekpullTools(MainViewModel main)
     {
         ConnectionKind.AsciiSerial => "ascii",
         ConnectionKind.Tcp => "tcp",
+        ConnectionKind.Udp => "udp",
         ConnectionKind.RtuOverTcp => "rtu-over-tcp",
         ConnectionKind.RtuOverUdp => "rtu-over-udp",
         _ => "rtu",
@@ -87,9 +88,10 @@ public sealed class GekpullTools(MainViewModel main)
         "rtu" or "rtu-serial" or "serial" => ConnectionKind.RtuSerial,
         "ascii" or "ascii-serial" => ConnectionKind.AsciiSerial,
         "tcp" or "modbus-tcp" => ConnectionKind.Tcp,
+        "udp" or "modbus-udp" => ConnectionKind.Udp,
         "rtu-over-tcp" or "rtutcp" or "rtu-tcp" => ConnectionKind.RtuOverTcp,
-        "rtu-over-udp" or "rtuudp" or "rtu-udp" or "udp" => ConnectionKind.RtuOverUdp,
-        _ => throw new McpException($"Unknown protocol '{p}'. Use rtu, ascii, tcp, rtu-over-tcp or rtu-over-udp."),
+        "rtu-over-udp" or "rtuudp" or "rtu-udp" => ConnectionKind.RtuOverUdp,
+        _ => throw new McpException($"Unknown protocol '{p}'. Use rtu, ascii, tcp, udp, rtu-over-tcp or rtu-over-udp."),
     };
 
     private static Parity ParseParity(string p) => p.Trim().ToLowerInvariant() switch
@@ -137,8 +139,10 @@ public sealed class GekpullTools(MainViewModel main)
             .Select(ToDto)
             .ToArray());
 
-    private static RegisterDto ToDto(RegisterItemViewModel r) => new(r.Address, r.DisplayName, r.Unit, r.Format.ToString(),
-        r.ByteOrder.ToString(), r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation);
+    // names use protocol addresses ("Reg 5"), whatever the UI's address mode
+    private static RegisterDto ToDto(RegisterItemViewModel r) => new(r.Address,
+        string.IsNullOrWhiteSpace(r.Alias) ? $"Reg {r.Address}" : r.Alias, r.Unit, r.Format.ToString(),
+        r.ByteOrder.ToString(), r.Raw, r.Value, r.Display, r.IsAlarm, r.IsContinuation, r.Group, r.Comment);
 
     [McpServerTool(Name = "get_traffic", ReadOnly = true)]
     [Description("Recent raw Modbus frames (hex; ASCII frames as text) from the Traffic log of all connections and the simulator. Kind is prefixed " +
@@ -167,8 +171,8 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("First address (0-based protocol address).")] int? startAddress = null,
         [Description("Number of registers (1-125) or of coils/inputs (1-2000).")] int? count = null,
         [Description("Poll interval in ms, 50-60000.")] int? intervalMs = null,
-        [Description("rtu (serial), ascii (serial), tcp (Modbus TCP), rtu-over-tcp (serial-to-Ethernet gateway) or rtu-over-udp.")] string? protocol = null,
-        [Description("Host name or IP address, for tcp / rtu-over-tcp / rtu-over-udp.")] string? host = null,
+        [Description("rtu (serial), ascii (serial), tcp (Modbus TCP), udp (Modbus UDP, MBAP header), rtu-over-tcp (serial-to-Ethernet gateway) or rtu-over-udp.")] string? protocol = null,
+        [Description("Host name or IP address, for tcp / udp / rtu-over-tcp / rtu-over-udp.")] string? host = null,
         [Description("TCP/UDP port (default 502).")] int? tcpPort = null,
         [Description("Serial parity: none, even, odd, mark or space.")] string? parity = null,
         [Description("Serial data bits: 7 or 8.")] int? dataBits = null,
@@ -189,7 +193,7 @@ public sealed class GekpullTools(MainViewModel main)
                 : main.ActivePoll?.Connection ?? main.SelectedConnection ?? main.Connections.FirstOrDefault() ?? main.AddConnection();
 
             ConnectionKind? kind = protocol is null ? null : ParseProtocol(protocol);
-            int maxSlave = (kind ?? conn.ConnectionKind) == ConnectionKind.Tcp ? 255 : 247; // TCP unit IDs may be 255
+            int maxSlave = (kind ?? conn.ConnectionKind) is ConnectionKind.Tcp or ConnectionKind.Udp ? 255 : 247; // TCP/UDP unit IDs may be 255
             if (slaveId is { } sid && (sid < 0 || sid > maxSlave)) throw new McpException($"slaveId must be 0-{maxSlave}");
             Parity? par = parity is null ? null : ParseParity(parity);
             StopBits? sb = stopBits is { } sbv ? ParseStopBits(sbv) : null;
@@ -328,7 +332,39 @@ public sealed class GekpullTools(MainViewModel main)
         {
             throw new McpException(ex.Message);
         }
-        return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds))]);
+        return new ScanDto(sc.Status, [.. results.Select(r => new ProbeDto(r.SlaveId, r.Outcome.ToString(), r.Detail, (int)r.Elapsed.TotalMilliseconds, r.Identity))]);
+    });
+
+    [McpServerTool(Name = "read_device_info", ReadOnly = true, Idempotent = true)]
+    [Description("Ask a device who it is: FC43/14 Read Device Identification (vendor, product code, revision…), " +
+                 "and optionally FC17 Report Server ID and FC11 Get Comm Event Counter (serial-line functions; Modbus TCP " +
+                 "devices often answer exception 01). Read-only. Shows the results in the Device Functions tab.")]
+    public Task<DeviceInfoDto> ReadDeviceInfo(
+        [Description("Slave/unit ID, 1-255.")] int slave,
+        [Description("Connection name (default: the active poll's connection). Must be connected.")] string? connection = null,
+        [Description("FC43/14 read code: 1 basic (objects 0-2), 2 regular (0-6, default), 3 extended.")] int code = 2,
+        [Description("Also send FC17 and FC11 (default true).")] bool serialFunctions = true) => Ui(async () =>
+    {
+        if (slave is < 1 or > 255) throw new McpException("slave must be 1-255");
+        if (code is < 1 or > 3) throw new McpException("code must be 1, 2 or 3");
+        var conn = FindConnection(connection);
+        if (!conn.IsOpen) throw new McpException($"'{conn.Name}' is not connected. Call start_polling first.");
+        var df = main.DeviceFunctions;
+        df.Connection = conn;
+        df.SlaveId = (byte)slave;
+        df.DeviceIdCode = df.DeviceIdCodes.First(c => c.Code == code);
+        main.Open(df);
+        main.Traffic.Note($"[MCP] read_device_info {conn.Name} slave {slave}");
+        await df.ReadDeviceIdCommand.ExecuteAsync(null);
+        string? serverId = null, events = null;
+        if (serialFunctions)
+        {
+            await df.ReadServerIdCommand.ExecuteAsync(null);
+            await df.ReadEventCounterCommand.ExecuteAsync(null);
+            serverId = df.ServerIdText;
+            events = df.EventCounterText;
+        }
+        return new DeviceInfoDto(df.DeviceIdObjects.ToDictionary(o => o.Name, o => o.Value), df.DeviceIdStatus, serverId, events);
     });
 
     // ---------- workspace & logging (local files only) ----------
@@ -390,6 +426,43 @@ public sealed class GekpullTools(MainViewModel main)
         return polls.Select(p => $"{p.Name}: {p.LogStatus}").ToArray();
     });
 
+    [McpServerTool(Name = "export_register_map")]
+    [Description("Write a poll's register settings (name, unit, format, byte order, length, scale, offset, decimals, alarms, " +
+                 "group, comment, colours) for every register in its range to an Excel .xlsx file. Addresses are protocol addresses.")]
+    public Task<string> ExportRegisterMap(
+        [Description("Absolute path of the .xlsx file to write.")] string path,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var p = FindPoll(poll, connection);
+        path = FullPath(path);
+        try
+        {
+            var msg = p.ExportMap(path);
+            main.Traffic.Note($"[MCP] export_register_map {p.Name} → {path}");
+            return msg;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new McpException($"Can't write {path}: {ex.Message}");
+        }
+    });
+
+    [McpServerTool(Name = "import_register_map")]
+    [Description("Read register display settings for a poll from an Excel .xlsx file (columns as export_register_map writes, " +
+                 "found by header; Address is required). Listed registers get the file's settings; others keep theirs. " +
+                 "If any row is invalid nothing changes and every problem is returned. Changes only how values are shown.")]
+    public Task<string> ImportRegisterMap(
+        [Description("Absolute path of the .xlsx file.")] string path,
+        [Description("Poll name (default: the active poll).")] string? poll = null,
+        [Description("Connection name, to pick a poll by name within it.")] string? connection = null) => Ui(() =>
+    {
+        var p = FindPoll(poll, connection);
+        var r = p.ImportMap(FullPath(path));
+        main.Traffic.Note($"[MCP] import_register_map {p.Name} ← {path}: {r.Summary}");
+        return r.Ok ? r.Summary : throw new McpException(string.Join("\n", [r.Summary, .. r.Errors]));
+    });
+
     private static string FullPath(string path)
     {
         if (!Path.IsPathFullyQualified(path))
@@ -398,15 +471,18 @@ public sealed class GekpullTools(MainViewModel main)
     }
 
     [McpServerTool(Name = "configure_register", Idempotent = true)]
-    [Description("Set how a register in a poll's range is shown: name, unit, data format, byte order, scaling, decimals and alarm limits. " +
-                 "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three.")]
+    [Description("Set how a register in a poll's range is shown: name, unit, group, comment, data format, byte order, scaling, decimals and alarm limits. " +
+                 "Display only; nothing is written to the device. A 32-bit format makes the next register its continuation, a 64-bit format the next three, a String the next stringLength-1.")]
     public Task<RegisterDto> ConfigureRegister(
         [Description("Register address (must be inside the poll's range).")] int address,
         [Description("Poll name (default: the active poll).")] string? poll = null,
         [Description("Connection name, to pick a poll by name within it.")] string? connection = null,
         [Description("Display name, e.g. 'Voltage L1'.")] string? name = null,
         [Description("Unit, e.g. V, A, kWh.")] string? unit = null,
-        [Description("UInt16, Int16, Hex16, Binary16, Int32, UInt32, Float32, Int64, UInt64 or Float64.")] string? format = null,
+        [Description("Group (business category), e.g. 'Energy'. Empty string clears it.")] string? group = null,
+        [Description("Free-text comment. Empty string clears it.")] string? comment = null,
+        [Description("UInt16, Int16, Hex16, Binary16, UInt8Hi, UInt8Lo, Int8Hi, Int8Lo, Bcd16, Float16, Int32, UInt32, Float32, Bcd32, UnixTime32, Int64, UInt64, Float64, Int48, UInt48, UInt32M10, Int32M10, UInt48M10, UInt64M10 (Modicon Mod10: 4 decimal digits per register), Ipv4, Mac or String. 8-bit formats show one byte (Hi = first on the wire); String is ASCII text of stringLength registers.")] string? format = null,
+        [Description("Length in registers for the String format (1-64, 2 characters each).")] int? stringLength = null,
         [Description("ABCD (big-endian, Modbus default), CDAB (word swap), BADC (byte swap) or DCBA (little-endian). Only affects 32/64-bit formats.")] string? byteOrder = null,
         [Description("Multiplier applied to the raw value, e.g. 0.1.")] double? scale = null,
         [Description("Added after scaling.")] double? offset = null,
@@ -419,12 +495,16 @@ public sealed class GekpullTools(MainViewModel main)
             var row = p.Registers.FirstOrDefault(r => r.Address == address)
                 ?? throw new McpException($"Address {address} is not in {p.Name}'s range {p.StartAddress}-{p.StartAddress + p.Count - 1}.");
 
+            if (stringLength is { } sl)
+                row.StringLength = sl is >= 1 and <= RegisterDecoder.MaxStringLength ? sl : throw new McpException("stringLength must be 1-64.");
             if (format is not null)
                 row.Format = Enum.TryParse<DataFormat>(format, true, out var f) ? f : throw new McpException($"Unknown format '{format}'.");
             if (byteOrder is not null)
                 row.ByteOrder = Enum.TryParse<ByteOrder>(byteOrder, true, out var o) ? o : throw new McpException($"Unknown byte order '{byteOrder}'.");
             if (name is not null) row.Alias = name;
             if (unit is not null) row.Unit = unit;
+            if (group is not null) row.Group = group.Length == 0 ? null : group;
+            if (comment is not null) row.Comment = comment.Length == 0 ? null : comment;
             if (scale is { } sc) row.Scale = sc;
             if (offset is { } of) row.Offset = of;
             if (decimals is { } d) row.DecimalsIndex = Math.Clamp(d, -1, 6) + 1;
@@ -446,10 +526,12 @@ public sealed record PollDto(string Name, bool Active, bool Enabled, int SlaveId
     int StartAddress, int Count, int IntervalMs, long OkCount, long ErrorCount, string Health, string Status);
 
 public sealed record RegisterDto(int Address, string Name, string? Unit, string Format, string ByteOrder,
-    int Raw, double? Value, string Display, bool Alarm, bool Continuation);
+    int Raw, double? Value, string Display, bool Alarm, bool Continuation, string? Group, string? Comment);
 
 public sealed record ScanDto(string Summary, ProbeDto[] Answered);
 
-public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms);
+public sealed record DeviceInfoDto(System.Collections.Generic.Dictionary<string, string> Identification, string? IdentificationStatus, string? ServerId, string? EventCounter);
+
+public sealed record ProbeDto(int SlaveId, string Result, string Detail, int Ms, string? Identity = null);
 
 public sealed record TrafficDto(string Time, string Kind, string Text, string? Note, bool Problem);

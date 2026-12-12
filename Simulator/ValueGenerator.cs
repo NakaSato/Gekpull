@@ -4,7 +4,8 @@ using System.Globalization;
 
 namespace Gekpull.Simulator;
 
-public enum GeneratorKind { None, Ramp, Sine, Random, Easing }
+/// <summary>Script: a JavaScript expression computes the value (<see cref="ScriptGenerator"/>).</summary>
+public enum GeneratorKind { None, Ramp, Sine, Random, Easing, Script }
 
 public enum EasingDirection { Increment, Decrement }
 
@@ -90,6 +91,8 @@ public sealed record GeneratorSettings
     public EasingDirection Direction { get; init; } = EasingDirection.Increment;
     public EndBehavior End { get; init; } = EndBehavior.Repeat;
     public EasingFunction Function { get; init; } = EasingFunction.EaseInOutCubic;
+    /// <summary>Script: the JavaScript expression or function body (see <see cref="ScriptGenerator"/>).</summary>
+    public string? Expression { get; init; }
 
     [JsonIgnore] public bool IsActive => Kind != GeneratorKind.None;
 
@@ -122,6 +125,12 @@ public sealed record GeneratorSettings
         ? Min + (Max - Min) * p
         : Max - (Max - Min) * p;
 
+    private static string OneLine(string s, int max)
+    {
+        s = string.Join(' ', s.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+        return s.Length <= max ? s : s[..(max - 1)] + "…";
+    }
+
     /// <summary>Maps elapsed cycles to a position in [0,1] according to the end behaviour.</summary>
     public static double Phase(double cycles, EndBehavior end)
     {
@@ -152,6 +161,7 @@ public sealed record GeneratorSettings
                 GeneratorKind.Sine => string.Format(inv, "Sine {0}±{1}, {2}s", Offset, Amplitude, Duration),
                 GeneratorKind.Random => string.Format(inv, "Random {0}…{1}", Min, Max),
                 GeneratorKind.Easing => string.Format(inv, "{0} {1}…{2} {3} {4}s, {5}", Function, Min, Max, arrow, Duration, end),
+                GeneratorKind.Script => "Script: " + OneLine(Expression ?? "", 40),
                 _ => "",
             };
         }

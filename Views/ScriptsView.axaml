@@ -28,7 +28,7 @@
           <DockPanel Margin="0,0,0,8">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <CheckBox IsChecked="{Binding AllowWrites}" Content="Allow device writes" IsEnabled="{Binding !IsRunning}"
-                            ToolTip.Tip="Off: modbus.write… fails. Not saved; tick it each session." />
+                            ToolTip.Tip="Off: modbus.write…, maskWrite and readWrite fail. Not saved; tick it each session." />
                   <Button Content="Run" Classes="accent" Command="{Binding RunCommand}" MinWidth="70" />
                   <Button Content="Stop" Command="{Binding StopCommand}" MinWidth="70" />
               </StackPanel>

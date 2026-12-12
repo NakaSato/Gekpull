@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using Avalonia.Threading;
 using Gekpull.Models;
+using Gekpull.Services;
 using Gekpull.Simulator;
 using Gekpull.ViewModels;
 using Jint;
@@ -16,6 +20,9 @@ namespace Gekpull.Scripting;
 /// <summary>An error meant for the script (catchable with try/catch in JavaScript).</summary>
 public sealed class ScriptError(string message) : Exception(message);
 
+/// <summary>Thrown by exit(): not catchable in JavaScript, ends the run normally.</summary>
+internal sealed class ScriptExit : Exception;
+
 /// <summary>
 /// Runs one JavaScript script (Jint) on the calling thread, which must not be the UI thread: Modbus calls block
 /// until the connection's polling loop has served them, and app state (polls, simulator) is read with
@@ -23,7 +30,7 @@ public sealed class ScriptError(string message) : Exception(message);
 /// on top of the __-prefixed functions registered here.
 /// Device writes throw unless <paramref name="allowWrites"/> is set (the "Allow device writes" box).
 /// </summary>
-public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allowWrites)
+public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allowWrites, string origin = "Script")
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -37,6 +44,18 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
           write(slave, address, values, opts = {}) { __write(opts.connection ?? null, slave, false, address, Array.isArray(values) ? values : [values], !!opts.multiple); },
           writeValue(slave, address, value, format = 'UInt16', order = 'ABCD', opts = {}) { __write(opts.connection ?? null, slave, false, address, __encode(value, format, order), !!opts.multiple); },
           writeCoil(slave, address, on, opts = {}) { __write(opts.connection ?? null, slave, true, address, [on ? 1 : 0], !!opts.multiple); },
+          maskWrite(slave, address, andMask, orMask, opts = {}) { __pdu(opts.connection ?? null, slave, 22, [address, andMask, orMask], true); },
+          readWrite(slave, readAddress, readCount, writeAddress, values, opts = {}) {
+            return __pdu(opts.connection ?? null, slave, 23, [readAddress, readCount, writeAddress, ...(Array.isArray(values) ? values : [values])], true); },
+          deviceInfo(slave, opts = {}) { return JSON.parse(__pdu(opts.connection ?? null, slave, 43, [opts.code ?? 2], false)); },
+          serverId(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 17, [], false); },
+          eventCounter(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 11, [], false)[1]; },
+          exceptionStatus(slave, opts = {}) { return __pdu(opts.connection ?? null, slave, 7, [], false); },
+          readFifo(slave, pointer, opts = {}) { return __pdu(opts.connection ?? null, slave, 24, [pointer], false); },
+          readFile(slave, file, record, length, opts = {}) { return __pdu(opts.connection ?? null, slave, 20, [file, record, length], false); },
+          writeFile(slave, file, record, values, opts = {}) {
+            __pdu(opts.connection ?? null, slave, 21, [file, record, ...(Array.isArray(values) ? values : [values])], true); },
+          diagnostics(slave, sub, data = 0, opts = {}) { return __pdu(opts.connection ?? null, slave, 8, [sub, data], false); },
         };
         const sim = {
           get(unit, address, count = 1, table = 'holding') { return __simGet(unit, address, count, table); },
@@ -50,7 +69,23 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         function sleep(ms) { __sleep(ms); }
         function log(...args) { __log(args.map(a => typeof a === 'object' && a !== null ? JSON.stringify(a) : String(a)).join(' ')); }
         function now() { return new Date(); }
+        function every(ms, fn) { return __every(ms, fn); }
+        function on(event, name, fn) { __on(String(event), String(name), fn); }
+        function cancel(id) { __cancel(id); }
+        function exit() { __exit(); }
+        function __fire(fn, poll) { fn({ poll, time: new Date() }); }
         """;
+
+    /// <summary>Shortest timer interval for every(ms, fn).</summary>
+    public const int MinTimerMs = 50;
+
+    private sealed class TimerHandler(int id, double ms, JsValue fn, long due)
+    {
+        public int Id { get; } = id;
+        public double Ms { get; } = ms;
+        public JsValue Fn { get; } = fn;
+        public long Due { get; set; } = due;
+    }
 
     /// <summary>Runs <paramref name="code"/> to the end. Throws <see cref="OperationCanceledException"/> when stopped.</summary>
     public void Run(string code, CancellationToken ct)
@@ -82,8 +117,86 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
             var words = Words(values);
             if (words.Length is < 1 or > 123) throw new ScriptError("write 1-123 values at a time");
             var request = new WriteRequest(Byte(slave, "slave"), coils, Word(address, "address"), words, multiple);
-            if (Wait(c.Service.WriteAsync(request), ct) is { } error)
+            if (Wait(c.Service.WriteAsync(request, origin), ct) is { } error)
                 throw new ScriptError($"Write failed: {error}");
+        }));
+
+        // FC11/17/22/23/43 through the connection loop. FC22 and FC23 write, so they need Allow device writes.
+        engine.SetValue("__pdu", new Func<string?, double, double, JsValue, bool, JsValue>((conn, slave, fc, args, writes) =>
+        {
+            var a = Words(args);
+            if ((int)fc == 8 && a.Length >= 1)
+                writes = ModbusFunctions.ChangesDevice(a[0]); // restart, listen-only, clear counters... are writes
+            if (writes && !allowWrites)
+                throw new ScriptError("Device writes are off. Tick 'Allow device writes' to let scripts write.");
+            var c = Connection(conn);
+            bool silent = false;
+            byte[] pdu;
+            try
+            {
+                pdu = (int)fc switch
+                {
+                    7 => ModbusFunctions.ReadExceptionStatus(),
+                    24 when a.Length == 1 => ModbusFunctions.ReadFifoQueue(a[0]),
+                    20 when a.Length == 3 => ModbusFunctions.ReadFileRecord(a[0], a[1], a[2]),
+                    21 when a.Length >= 3 => ModbusFunctions.WriteFileRecord(a[0], a[1], a[2..]),
+                    8 when a.Length is 1 or 2 => ModbusFunctions.Diagnostics(a[0], a.Length > 1 ? a[1] : (ushort)0),
+                    24 or 20 or 21 or 8 => throw new ScriptError($"wrong arguments for FC{(int)fc:D2}"),
+                    22 when a.Length == 3 => ModbusFunctions.MaskWrite(a[0], a[1], a[2]),
+                    22 => throw new ScriptError("maskWrite(slave, address, andMask, orMask)"),
+                    23 when a.Length >= 4 => ModbusFunctions.ReadWriteMultiple(a[0], a[1], a[2], a[3..]),
+                    23 => throw new ScriptError("readWrite needs at least one value to write"),
+                    43 => ModbusFunctions.ReadDeviceId((byte)Math.Clamp((int)a[0], 1, 3)),
+                    17 => ModbusFunctions.ReportServerId(),
+                    _ => ModbusFunctions.GetCommEventCounter(),
+                };
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new ScriptError(ex.Message.Split(" (Parameter")[0]);
+            }
+            if ((int)fc == 8)
+                silent = ModbusFunctions.ExpectsNoResponse(a[0]);
+            var r = Wait(c.Service.ExchangePduAsync(Byte(slave, "slave"), pdu, writes, silent, origin), ct);
+            if (silent && r.Ok)
+                return JsValue.Undefined;
+            if (r.Response is not { } reply)
+                throw new ScriptError($"FC{(int)fc:D2} failed: {r.Error}");
+            try
+            {
+                switch ((int)fc)
+                {
+                    case 22:
+                        ModbusFunctions.ParseMaskWrite(reply, pdu);
+                        return JsValue.Undefined;
+                    case 21:
+                        ModbusFunctions.ParseWriteFileRecord(reply, pdu);
+                        return JsValue.Undefined;
+                    case 7:
+                        return (int)ModbusFunctions.ParseExceptionStatus(reply);
+                    case 24:
+                        return Arr(ModbusFunctions.ParseReadFifoQueue(reply));
+                    case 20:
+                        return Arr(ModbusFunctions.ParseReadFileRecord(reply, a[2]));
+                    case 8:
+                        return (int)ModbusFunctions.ParseDiagnostics(reply, a[0]);
+                    case 23:
+                        return Arr(ModbusFunctions.ParseReadWriteMultiple(reply, a[1]));
+                    case 43:
+                        var d = ModbusFunctions.ParseReadDeviceId(reply);
+                        return System.Text.Json.JsonSerializer.Serialize(d.Objects.ToDictionary(o => o.Name, o => o.Value),
+                            ScriptJson.Default.DictionaryStringString);
+                    case 17:
+                        return Arr([.. ModbusFunctions.ParseReportServerId(reply).Data.Select(b => (ushort)b)]);
+                    default:
+                        var (status, events) = ModbusFunctions.ParseCommEventCounter(reply);
+                        return Arr([status, events]);
+                }
+            }
+            catch (FormatException ex)
+            {
+                throw new ScriptError($"FC{(int)fc:D2}: {ex.Message}");
+            }
         }));
 
         engine.SetValue("__value", new Func<string, double, bool, JsValue>((poll, address, engineering) => Ui(() =>
@@ -121,13 +234,25 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         {
             var f = Format(format);
             var words = Words(values);
-            if (words.Length < RegisterDecoder.WordCount(f))
+            if (f != DataFormat.String && words.Length < RegisterDecoder.WordCount(f))
                 throw new ScriptError($"{f} needs {RegisterDecoder.WordCount(f)} words, got {words.Length}");
-            return RegisterDecoder.TryDecode(words, f, Order(order), out var v, out _) ? v : JsValue.Null;
+            if (!RegisterDecoder.TryDecode(words, f, Order(order), out var v, out var exact))
+                return JsValue.Null;
+            return f == DataFormat.String ? new JsString(exact) : v; // a string decodes to text, using every word given
         }));
 
-        engine.SetValue("__encode", new Func<double, string, string, JsValue>((v, format, order) =>
-            Arr(RegisterEncoder.Encode(v, Format(format), Order(order)))));
+        engine.SetValue("__encode", new Func<JsValue, string, string, JsValue>((v, format, order) =>
+        {
+            var f = Format(format);
+            if (f == DataFormat.String)
+            {
+                var text = v.IsString() ? v.AsString() : v.ToString();
+                if (!RegisterEncoder.TryParse(text, f, Order(order), out var sw, (text.Length + 1) / 2))
+                    throw new ScriptError($"'{text}' can't be encoded: strings must be ASCII, up to {2 * RegisterDecoder.MaxStringLength} characters");
+                return Arr(sw);
+            }
+            return Arr(RegisterEncoder.Encode(TypeConverter.ToNumber(v), f, Order(order)));
+        }));
 
         engine.SetValue("__sleep", new Action<double>(ms =>
         {
@@ -137,15 +262,104 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
 
         engine.SetValue("__log", new Action<string>(log));
 
+        // ---------- event handlers: every(ms, fn), on('poll', name, fn), cancel(id), exit() ----------
+        var timers = new List<TimerHandler>();
+        var pollHandlers = new List<(ModbusPollViewModel Poll, JsValue Fn)>();
+        int nextId = 1;
+        engine.SetValue("__every", new Func<double, JsValue, double>((ms, fn) =>
+        {
+            if (fn is not Jint.Native.Function.Function)
+                throw new ScriptError("every(ms, fn): fn must be a function");
+            if (!(ms >= MinTimerMs) || !double.IsFinite(ms))
+                throw new ScriptError($"every(ms, fn): ms must be at least {MinTimerMs}");
+            var t = new TimerHandler(nextId++, ms, fn, Stopwatch.GetTimestamp() + Ticks(ms));
+            timers.Add(t);
+            return t.Id;
+        }));
+        engine.SetValue("__cancel", new Action<double>(id => timers.RemoveAll(t => t.Id == id)));
+        engine.SetValue("__on", new Action<string, string, JsValue>((ev, name, fn) =>
+        {
+            if (ev != "poll")
+                throw new ScriptError($"on('{ev}', ...): the only event is 'poll'");
+            if (fn is not Jint.Native.Function.Function)
+                throw new ScriptError("on('poll', name, fn): fn must be a function");
+            var poll = Ui(() => main.AllPolls.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+                       ?? throw new ScriptError($"No poll named '{name}'.");
+            pollHandlers.Add((poll, fn));
+        }));
+        engine.SetValue("__exit", new Action(() => throw new ScriptExit()));
+
         engine.Execute(Prelude, "prelude");
         try
         {
             engine.Execute(code, "script");
+            if (timers.Count > 0 || pollHandlers.Count > 0)
+                RunEvents(engine, timers, pollHandlers, ct);
         }
         catch (ExecutionCanceledException)
         {
             throw new OperationCanceledException(ct);
         }
+        catch (ScriptExit)
+        {
+            // exit(): a normal end
+        }
+    }
+
+    private static long Ticks(double ms) => (long)(ms * Stopwatch.Frequency / 1000);
+
+    /// <summary>
+    /// After the main code: runs timer and poll handlers on this thread (Jint isn't thread-safe) until Stop, exit(),
+    /// or no handler is left. Poll reads are coalesced: if a poll is read again before its handler ran, it runs once.
+    /// </summary>
+    private void RunEvents(Engine engine, List<TimerHandler> timers, List<(ModbusPollViewModel Poll, JsValue Fn)> pollHandlers,
+        CancellationToken ct)
+    {
+        using var queue = new BlockingCollection<ModbusPollViewModel>();
+        var pending = new ConcurrentDictionary<ModbusPollViewModel, byte>();
+        var polls = pollHandlers.Select(h => h.Poll).Distinct().ToList();
+        EventHandler<PollResult> onSampled = (sender, _) =>
+        {
+            if (sender is ModbusPollViewModel p && pending.TryAdd(p, 0))
+                queue.Add(p);
+        };
+        Ui(() => { foreach (var p in polls) p.Sampled += onSampled; return 0; });
+        var fire = engine.GetValue("__fire");
+        log($"Waiting for events: {Describe(timers, polls)}. Stop ends the script.");
+        try
+        {
+            while (timers.Count > 0 || pollHandlers.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                long now = Stopwatch.GetTimestamp();
+                int wait = timers.Count == 0 ? Timeout.Infinite
+                    : (int)Math.Clamp((timers.Min(t => t.Due) - now) * 1000 / Stopwatch.Frequency, 0, int.MaxValue);
+                if (queue.TryTake(out var poll, wait, ct))
+                {
+                    pending.TryRemove(poll, out _);
+                    foreach (var h in pollHandlers.Where(h => h.Poll == poll).ToList())
+                        engine.Invoke(fire, h.Fn, poll.Name);
+                }
+                now = Stopwatch.GetTimestamp();
+                foreach (var t in timers.Where(t => t.Due <= now).ToList())
+                {
+                    t.Due += Ticks(t.Ms);
+                    if (t.Due <= now) // fell behind (a slow handler): skip the missed ticks
+                        t.Due = now + Ticks(t.Ms);
+                    engine.Invoke(t.Fn);
+                }
+            }
+        }
+        finally
+        {
+            Ui(() => { foreach (var p in polls) p.Sampled -= onSampled; return 0; });
+        }
+    }
+
+    private static string Describe(List<TimerHandler> timers, List<ModbusPollViewModel> polls)
+    {
+        var parts = timers.Select(t => $"every {t.Ms.ToString(Inv)} ms").Concat(polls.Select(p => $"reads of '{p.Name}'"));
+        return string.Join(", ", parts);
     }
 
     /// <summary>One-line description of a script failure, with the line number when known.</summary>
@@ -234,3 +448,6 @@ public sealed class ScriptHost(MainViewModel main, Action<string> log, bool allo
         return words;
     }
 }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(System.Collections.Generic.Dictionary<string, string>))]
+internal partial class ScriptJson : System.Text.Json.Serialization.JsonSerializerContext;

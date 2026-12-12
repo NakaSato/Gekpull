@@ -19,17 +19,40 @@ public class FileTests : IDisposable
             new WorkspaceConnection("Bench", ConnectionKind.Tcp, null, 9600, Parity.None, 8, StopBits.One, "10.0.0.5", 502, 500,
             [
                 new WorkspacePoll("Meter", 3, PollFunction.InputRegisters, 100, 20, 250, true,
-                    [new WorkspaceRegister(100, "Voltage", "V", DataFormat.Float32, ByteOrder.CDAB, 0.1, 2, 1, 200, 250)]),
-            ]),
-        ], Scripts: [new WorkspaceScript("s", "log(1)")]);
+                    [new WorkspaceRegister(100, "Voltage", "V", DataFormat.Float32, ByteOrder.CDAB, 0.1, 2, 1, 200, 250,
+                        "Phase 1", "#E5484D", "#5516A34A", "Energy")], GroupRows: true),
+            ], InterFrameDelayMs: 40, ReadOnly: true),
+        ], Scripts: [new WorkspaceScript("s", "log(1)")], AddressMode: AddressMode.Plc);
         var path = Path.Combine(_dir, "a" + Workspace.Extension);
         await ws.SaveAsync(path);
         var back = await Workspace.LoadAsync(path);
 
         Assert.Equal(ws.Connections[0].Polls[0].Registers[0], back.Connections[0].Polls[0].Registers[0]);
         Assert.Equal("Bench", back.Connections[0].Name);
+        Assert.True(back.Connections[0].Polls[0].GroupRows);
+        Assert.Equal(40, back.Connections[0].InterFrameDelayMs);
+        Assert.True(back.Connections[0].ReadOnly);
+        Assert.Equal(AddressMode.Plc, back.AddressMode);
         Assert.Equal("log(1)", back.Scripts![0].Code);
         Assert.Contains("\"Float32\"", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)); // enums as text
+    }
+
+    [Fact]
+    public async Task Workspace_from_0_3_loads_with_defaults_for_new_settings()
+    {
+        var path = Path.Combine(_dir, "old.json");
+        await File.WriteAllTextAsync(path, """
+            {"version": 1, "connections": [{"name": "C", "kind": "Tcp", "baudRate": 9600, "parity": "None", "dataBits": 8,
+              "stopBits": "One", "host": "h", "tcpPort": 502, "timeoutMs": 500,
+              "polls": [{"name": "P", "slaveId": 1, "function": "HoldingRegisters", "startAddress": 0, "count": 2,
+                "intervalMs": 500, "isActive": true, "registers": [{"address": 0, "alias": "A"}]}]}]}
+            """, TestContext.Current.CancellationToken);
+        var ws = await Workspace.LoadAsync(path);
+        Assert.Equal(AddressMode.Protocol, ws.AddressMode);
+        Assert.False(ws.Connections[0].Polls[0].GroupRows);
+        Assert.Null(ws.Connections[0].Polls[0].Registers[0].Group);
+        Assert.Equal(0, ws.Connections[0].InterFrameDelayMs);
+        Assert.False(ws.Connections[0].ReadOnly);
     }
 
     [Fact]

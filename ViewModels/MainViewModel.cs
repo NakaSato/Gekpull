@@ -20,24 +20,21 @@ namespace Gekpull.ViewModels;
 /// the simulator and the MCP server. Every connection's traffic goes to the one Traffic log, tagged with the
 /// connection's name.
 /// </summary>
-public partial class MainViewModel : ViewModelBase, IAsyncDisposable
+public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulatorHost
 {
     private readonly McpServerHost _mcp;
 
     public MainViewModel()
     {
         Traffic = new TrafficViewModel();
+        WriteLog.Failed += OnWriteLogFailed;
         Chart = new ChartViewModel(AllPolls);
-        Simulator = new SimulatorViewModel();
+        AddSimulatorNetwork(open: false);
         Scanner = new ScannerViewModel(this);
         Scripts = new ScriptsViewModel(this);
-        // Simulator frames go to the same Traffic log, tagged "SIM". It receives requests (Rx) and sends responses (Tx).
-        Simulator.Service.Traffic += (_, e) => Traffic.Add(e with
-        {
-            Source = "SIM",
-            IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
-        });
-        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(Simulator));
+        Converter = new ConverterViewModel();
+        DeviceFunctions = new DeviceFunctionsViewModel(this);
+        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this));
 
         // Start with one serial connection and one poll, opened as a document.
         var conn = AddConnection();
@@ -55,9 +52,63 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     public TrafficViewModel Traffic { get; }
     public ChartViewModel Chart { get; }
-    public SimulatorViewModel Simulator { get; }
+    /// <summary>The first simulator network (the one the toolbar opens, and the default for scripts and MCP).</summary>
+    public SimulatorViewModel Simulator => Simulators[0];
+
+    /// <summary>Every simulator network, each a document with its own transport and slaves. Never empty.</summary>
+    public ObservableCollection<SimulatorViewModel> Simulators { get; } = [];
+
+    private int _simulatorTags;
+
+    /// <summary>Adds a simulator network with the next free name and port, wired to the Traffic log.</summary>
+    public SimulatorViewModel AddSimulatorNetwork(bool open)
+    {
+        int n = ++_simulatorTags;
+        var sim = new SimulatorViewModel { TrafficTag = n == 1 ? "SIM" : $"SIM{n}", Host = this };
+        if (Simulators.Count > 0)
+        {
+            int k = 2;
+            while (Simulators.Any(s => s.Name == $"Simulator {k}"))
+                k++;
+            sim.Name = $"Simulator {k}";
+            int port = 1502;
+            while (Simulators.Any(s => s.TcpPort == port))
+                port++;
+            sim.TcpPort = port;
+        }
+        // Simulator frames go to the same Traffic log, tagged per network. It receives requests (Rx) and sends responses (Tx).
+        sim.Service.Traffic += (_, e) => Traffic.Add(e with
+        {
+            Source = sim.TrafficTag,
+            IsRequest = e.Data is null ? null : e.Kind == TrafficKind.Rx,
+        });
+        Simulators.Add(sim);
+        foreach (var s in Simulators)
+            s.NetworksChanged();
+        if (open)
+            Open(sim);
+        return sim;
+    }
+
+    /// <summary>Stops and removes a simulator network (never the last one).</summary>
+    public async Task RemoveSimulatorNetworkAsync(SimulatorViewModel sim)
+    {
+        if (Simulators.Count <= 1 || !Simulators.Contains(sim))
+            return;
+        Close(sim);
+        Simulators.Remove(sim);
+        await sim.DisposeAsync();
+        foreach (var s in Simulators)
+            s.NetworksChanged();
+        OnPropertyChanged(nameof(Simulator));
+    }
+
+    public SimulatorViewModel? FindSimulator(string? name) =>
+        name is null ? Simulator : Simulators.FirstOrDefault(s => string.Equals(s.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
     public ScannerViewModel Scanner { get; }
     public ScriptsViewModel Scripts { get; }
+    public ConverterViewModel Converter { get; }
+    public DeviceFunctionsViewModel DeviceFunctions { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -105,8 +156,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         if (value is ModbusPollViewModel poll)
         {
             SelectedConnection = poll.Connection;
-            if (Chart.Source is null)
-                Chart.Source = poll;
+            if (!Chart.HasSeries)
+                Chart.PlotAll(poll); // the graph shows something until the user picks series
         }
     }
 
@@ -134,6 +185,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         var conn = new ConnectionViewModel(name ?? NextConnectionName());
         conn.Service.Traffic += (_, e) => Traffic.Add(e with { Source = conn.Name });
+        conn.Service.WriteAttempted += (_, a) => WriteLog.Record(conn.Name, a);
         conn.Polls.CollectionChanged += OnPollsChanged;
         Connections.Add(conn);
         return conn;
@@ -153,8 +205,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
             p.StopCsvLog();
             AllPolls.Remove(p);
             Close(p);
-            if (Chart.Source == p)
-                Chart.Source = AllPolls.FirstOrDefault();
         }
         foreach (ModbusPollViewModel p in e.NewItems ?? Array.Empty<ModbusPollViewModel>())
             AllPolls.Add(p);
@@ -221,6 +271,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         if (Scanner.Connection == conn)
             Scanner.Connection = null;
+        if (DeviceFunctions.Connection == conn)
+            DeviceFunctions.Connection = null;
         await conn.DisposeAsync();
         foreach (var p in conn.Polls.ToList())
             conn.Polls.Remove(p);
@@ -276,7 +328,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Notice = null;
     }
 
-    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel());
+    public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
+        AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null,
+        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null);
 
     public async Task<bool> SaveWorkspaceAsync(string path)
     {
@@ -309,15 +363,24 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         }
 
         await ClearAsync();
+        UsePlcAddresses = ws.AddressMode == AddressMode.Plc;
         // simulator first: a saved setup that polls the simulator then finds it listening
         if (ws.Simulator is { } sim)
+        {
+            foreach (var extra in Simulators.Skip(1).ToList())
+                await RemoveSimulatorNetworkAsync(extra);
             await Simulator.ApplyAsync(sim);
+            foreach (var more in ws.MoreSimulators ?? [])
+                await AddSimulatorNetwork(open: false).ApplyAsync(more);
+        }
         foreach (var m in ws.Connections)
             AddConnection(m.Name).Apply(m);
         if (ws.Scripts is { } scripts)
             Scripts.Apply(scripts);
         if (Connections.Count == 0)
             AddConnection().AddPoll();
+        if (ws.Chart is { } chart)
+            Chart.Apply(chart);
         if (AllPolls.FirstOrDefault() is { } first)
         {
             Open(first);
@@ -375,6 +438,17 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand] private void OpenGraph() => Open(Chart);
     [RelayCommand] private void OpenSimulator() => Open(Simulator);
     [RelayCommand] private void OpenScripts() => Open(Scripts);
+    [RelayCommand] private void OpenConverter() => Open(Converter);
+
+    /// <summary>Opens Device Functions on the selected connection (FC08/11/17/22/23/43).</summary>
+    [RelayCommand]
+    private void OpenDeviceFunctions()
+    {
+        DeviceFunctions.Connection = SelectedConnection ?? DeviceFunctions.Connection ?? Connections.FirstOrDefault();
+        if (ActivePoll is { } p && p.Connection == DeviceFunctions.Connection)
+            DeviceFunctions.SlaveId = Math.Max((byte)1, p.SlaveId);
+        Open(DeviceFunctions);
+    }
 
     /// <summary>Opens the bus scanner on the selected connection.</summary>
     [RelayCommand]
@@ -385,6 +459,23 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
         Scanner.Connection ??= Connections.FirstOrDefault();
         Open(Scanner);
     }
+
+    // ---------- address display ----------
+
+    /// <summary>Show and type PLC addresses (40001) instead of 0-based protocol addresses. Saved in the workspace.</summary>
+    public bool UsePlcAddresses
+    {
+        get => AddressDisplay.Mode == AddressMode.Plc;
+        set
+        {
+            if (value == UsePlcAddresses)
+                return;
+            AddressDisplay.Mode = value ? AddressMode.Plc : AddressMode.Protocol;
+            OnPropertyChanged();
+        }
+    }
+
+    [RelayCommand] private void ToggleAddressMode() => UsePlcAddresses = !UsePlcAddresses;
 
     // ---------- format toolbar ----------
 
@@ -398,6 +489,62 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty] public partial bool McpRunning { get; set; }
     [ObservableProperty] public partial string McpStatus { get; set; } = "MCP: off";
+
+    // ---------- write audit log (safety W-9) ----------
+
+    /// <summary>Appends every device write (and refused write) to a CSV file while on. An app setting, not a workspace one.</summary>
+    public WriteAuditLog WriteLog { get; } = new();
+
+    /// <summary>"Write log: writes.csv" while on, else null (the status bar hides it).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWriteLogOn))]
+    [NotifyCanExecuteChangedFor(nameof(StopWriteLogCommand))]
+    public partial string? WriteLogStatus { get; set; }
+
+    public bool IsWriteLogOn => WriteLogStatus is not null;
+
+    /// <summary>Raised when the view should pick a file and call <see cref="StartWriteLog"/>.</summary>
+    public event EventHandler? StartWriteLogRequested;
+
+    /// <summary>Raised when the write log was turned on or off, with the file (or null), so the app can remember it.</summary>
+    public event EventHandler<string?>? WriteLogChanged;
+
+    [RelayCommand] private void ChooseWriteLog() => StartWriteLogRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Turns the write log on, appending to <paramref name="path"/>. Returns the error, or null.</summary>
+    public string? StartWriteLog(string path)
+    {
+        try
+        {
+            WriteLog.Start(path);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            WriteLogStatus = null;
+            Notice = $"Write log: can't open {System.IO.Path.GetFileName(path)}: {ex.Message}";
+            return Notice;
+        }
+        WriteLogStatus = $"Write log: {System.IO.Path.GetFileName(path)}";
+        Traffic.Note($"Write log on: every device write is appended to {path}");
+        WriteLogChanged?.Invoke(this, path);
+        return null;
+    }
+
+    [RelayCommand(CanExecute = nameof(IsWriteLogOn))]
+    public void StopWriteLog()
+    {
+        WriteLog.Stop();
+        WriteLogStatus = null;
+        Traffic.Note("Write log off");
+        WriteLogChanged?.Invoke(this, null);
+    }
+
+    private void OnWriteLogFailed(object? sender, string message) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        WriteLogStatus = null;
+        Notice = message;
+        Traffic.Note(message);
+    });
 
     /// <summary>Starts the MCP server on GEKPULL_MCP_PORT (default 5020). Errors such as a busy port show in the status bar.</summary>
     public async Task StartMcpAsync()
@@ -515,10 +662,12 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable
     {
         await _mcp.DisposeAsync();
         Scripts.Stop();
+        WriteLog.Dispose();
         foreach (var p in AllPolls)
             p.StopCsvLog();
         foreach (var c in Connections)
             await c.DisposeAsync();
-        await Simulator.DisposeAsync();
+        foreach (var s in Simulators)
+            await s.DisposeAsync();
     }
 }

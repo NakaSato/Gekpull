@@ -8,9 +8,12 @@ namespace Gekpull.ViewModels;
 /// <summary>Editable copy of a <see cref="GeneratorSettings"/> for the generator dialog.</summary>
 public partial class GeneratorDialogViewModel : ViewModelBase
 {
-    public GeneratorDialogViewModel(GeneratorSettings s, string target)
+    public GeneratorDialogViewModel(GeneratorSettings s, string target, int unitId = 1, int address = 0)
     {
         Target = target;
+        UnitId = unitId;
+        Address = address;
+        Expression = s.Expression ?? "50 + 20 * Math.sin(2 * Math.PI * t / 10)";
         Kind = s.Kind;
         Min = s.Min;
         Max = s.Max;
@@ -25,6 +28,10 @@ public partial class GeneratorDialogViewModel : ViewModelBase
     /// <summary>Which register is being edited, e.g. "Holding 12 · Float32".</summary>
     public string Target { get; }
 
+    /// <summary>The register's unit and address: what a Script generator sees as <c>unit</c> and <c>address</c>.</summary>
+    public int UnitId { get; }
+    public int Address { get; }
+
     public GeneratorKind[] Kinds { get; } = Enum.GetValues<GeneratorKind>();
     public EasingDirection[] Directions { get; } = Enum.GetValues<EasingDirection>();
     public EndBehavior[] EndBehaviors { get; } = Enum.GetValues<EndBehavior>();
@@ -32,7 +39,7 @@ public partial class GeneratorDialogViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UsesMinMax), nameof(UsesDuration), nameof(UsesSine), nameof(UsesShape),
-        nameof(UsesFunction), nameof(DurationLabel), nameof(Hint), nameof(HasPreview))]
+        nameof(UsesFunction), nameof(UsesScript), nameof(DurationLabel), nameof(Hint), nameof(HasPreview))]
     public partial GeneratorKind Kind { get; set; }
 
     [ObservableProperty] public partial double Min { get; set; }
@@ -43,6 +50,13 @@ public partial class GeneratorDialogViewModel : ViewModelBase
     [ObservableProperty] public partial EasingDirection Direction { get; set; }
     [ObservableProperty] public partial EndBehavior End { get; set; }
     [ObservableProperty] public partial EasingFunction Function { get; set; }
+    [ObservableProperty] public partial string Expression { get; set; }
+
+    public bool UsesScript => Kind == GeneratorKind.Script;
+    public const string ScriptHelp =
+        "An expression, or a function body with return. Variables: t (seconds), unit, address, prev (the value before this tick, " +
+        "undefined at first). Math.* is there; modbus.* and sim.* aren't. Keep state in globalThis. Runs every 100 ms, at most 50 ms each.\n" +
+        "Examples:  50 + 20 * Math.sin(t)  ·  (prev ?? 0) + 1  ·  t % 60 < 30 ? 1 : 0";
 
     public bool UsesMinMax => Kind is GeneratorKind.Ramp or GeneratorKind.Random or GeneratorKind.Easing;
     public bool UsesDuration => Kind is GeneratorKind.Ramp or GeneratorKind.Sine or GeneratorKind.Easing;
@@ -59,6 +73,7 @@ public partial class GeneratorDialogViewModel : ViewModelBase
         GeneratorKind.Sine => "Offset + Amplitude × sin(2πt / Period).",
         GeneratorKind.Random => "A new uniform random value between Min and Max every 100 ms.",
         GeneratorKind.Easing => "Moves between Min and Max along the easing curve over the duration.",
+        GeneratorKind.Script => "A JavaScript expression computes the value every 100 ms.",
         _ => "",
     };
 
@@ -81,6 +96,8 @@ public partial class GeneratorDialogViewModel : ViewModelBase
             error = "Min and Max must be numbers.";
         else if (UsesSine && !(double.IsFinite(Amplitude) && double.IsFinite(Offset)))
             error = "Amplitude and offset must be numbers.";
+        else if (UsesScript && ScriptGenerator.TryCreate(Expression, out var scriptError) is null)
+            error = scriptError;
         if (error.Length > 0)
             return null;
         return Build();
@@ -98,5 +115,6 @@ public partial class GeneratorDialogViewModel : ViewModelBase
         Direction = Direction,
         End = End,
         Function = Function,
+        Expression = UsesScript ? Expression : null,
     };
 }

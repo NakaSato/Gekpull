@@ -5,10 +5,17 @@ using System.IO;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using Gekpull.Models;
 using Gekpull.Services;
 
 namespace Gekpull.ViewModels;
+
+/// <summary>A group heading in a poll table shown grouped (<see cref="ModbusPollViewModel.GroupRows"/>).</summary>
+public sealed record RegisterGroupHeader(string Name, int Count)
+{
+    public string Text => $"{Name}  ({Count})";
+}
 
 /// <summary>
 /// One poll: a read request (slave, function, range, interval) on its parent <see cref="ConnectionViewModel"/>,
@@ -26,6 +33,11 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         Connection = connection;
         Name = name;
         RebuildRows();
+        WeakReferenceMessenger.Default.Register<ModbusPollViewModel, AddressModeChangedMessage>(this, static (p, _) =>
+        {
+            p.OnPropertyChanged(nameof(StartAddressText));
+            p.OnPropertyChanged(nameof(Summary));
+        });
     }
 
     public Guid Id { get; } = Guid.NewGuid();
@@ -33,6 +45,18 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
 
     public PollFunction[] Functions { get; } = Enum.GetValues<PollFunction>();
     public ObservableCollection<RegisterItemViewModel> Registers { get; } = [];
+
+    /// <summary>
+    /// What the table shows: the <see cref="Registers"/> in address order, or, with <see cref="GroupRows"/>, grouped
+    /// under <see cref="RegisterGroupHeader"/>s (a multi-word value's continuation rows stay with their owner).
+    /// Decoding always walks <see cref="Registers"/>, never this.
+    /// </summary>
+    public ObservableCollection<object> TableRows { get; } = [];
+
+    /// <summary>Show the table grouped by each register's <see cref="RegisterItemViewModel.Group"/>.</summary>
+    [ObservableProperty] public partial bool GroupRows { get; set; }
+
+    partial void OnGroupRowsChanged(bool value) => RebuildTableRows();
 
     /// <summary>All selected rows (the table allows multi-select). Format toolbar buttons and inspector cards use these.</summary>
     public ObservableCollection<RegisterItemViewModel> SelectedRows { get; } = [];
@@ -46,8 +70,8 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     // ---- request ----
     [ObservableProperty][NotifyPropertyChangedFor(nameof(DocTitle))] public partial string Name { get; set; }
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial byte SlaveId { get; set; } = 1;
-    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(MaxCount))] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
-    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial ushort StartAddress { get; set; }
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(MaxCount), nameof(StartAddressText))] public partial PollFunction Function { get; set; } = PollFunction.HoldingRegisters;
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary), nameof(StartAddressText))] public partial ushort StartAddress { get; set; }
     [ObservableProperty][NotifyPropertyChangedFor(nameof(Summary))] public partial ushort Count { get; set; } = 10;
     [ObservableProperty] public partial int IntervalMs { get; set; } = 500;
     /// <summary>When off, the connection skips this poll.</summary>
@@ -65,13 +89,76 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
 
     public string DocTitle => Name;
 
-    /// <summary>e.g. "ID 1 · FC03 · 0-9", shown in the tree.</summary>
-    public string Summary => $"ID {SlaveId} · FC{(byte)Function:D2} · {StartAddress}-{StartAddress + Math.Max(1, (int)Count) - 1}";
+    /// <summary>e.g. "ID 1 · FC03 · 0-9" (or "40001-40010" with PLC addresses), shown in the tree.</summary>
+    public string Summary
+    {
+        get
+        {
+            int prefix = AddressDisplay.Prefix(Function);
+            ushort last = (ushort)Math.Min(ushort.MaxValue, StartAddress + Math.Max(1, (int)Count) - 1);
+            return $"ID {SlaveId} · FC{(byte)Function:D2} · {AddressDisplay.Format(prefix, StartAddress)}-{AddressDisplay.Format(prefix, last)}";
+        }
+    }
+
+    /// <summary>
+    /// The start address as typed and shown, in the current <see cref="AddressDisplay.Mode"/>.
+    /// A value that doesn't parse throws, which the text box shows as a validation error.
+    /// </summary>
+    public string StartAddressText
+    {
+        get => AddressDisplay.Format(AddressDisplay.Prefix(Function), StartAddress);
+        set
+        {
+            if (!AddressDisplay.TryParse(value, AddressDisplay.Prefix(Function), out var a))
+                throw new FormatException(AddressDisplay.Mode == AddressMode.Plc
+                    ? $"Enter a PLC address such as {AddressDisplay.Plc(AddressDisplay.Prefix(Function), 0)}, or 1-65536"
+                    : "Enter an address from 0 to 65535");
+            StartAddress = a;
+            OnPropertyChanged(); // normalise the text, e.g. "1" → "40001"
+        }
+    }
 
     /// <summary>Largest Count for the selected function: 2000 bits or 125 registers.</summary>
     public int MaxCount => PollRequest.MaxCount(Function);
 
-    public bool IsValid => Count >= 1 && Count <= MaxCount && StartAddress + Count - 1 <= ushort.MaxValue;
+    public bool IsValid => Count >= 1 && Count <= MaxCount && StartAddress + Count - 1 <= ushort.MaxValue && !IsBroadcastRead;
+
+    /// <summary>Slave 0 on a serial framing: a broadcast, which nobody answers, so the poll isn't sent.</summary>
+    public bool IsBroadcastRead => Connection.CurrentSettings.IsBroadcast(SlaveId);
+
+    /// <summary>
+    /// Warning when the connection's response timeout is shorter than this poll's response can take on a serial
+    /// line (spec 14, MT-1); null when it's fine or the line isn't serial.
+    /// </summary>
+    public string? TimingWarning
+    {
+        get
+        {
+            var c = Connection;
+            if (!c.IsSerial || !IsValid)
+                return null;
+            int bytes = SerialTiming.ReadResponseBytes(Function, Count);
+            int chars = c.ConnectionKind == ConnectionKind.AsciiSerial ? SerialTiming.AsciiChars(bytes) : bytes;
+            double wire = SerialTiming.WireMs(chars, SerialTiming.BitsPerChar(c.DataBits, c.Parity, c.StopBits), c.BaudRate);
+            int min = SerialTiming.MinTimeoutMs(wire);
+            return c.TimeoutMs < min
+                ? $"Timeout {c.TimeoutMs} ms is short: the response takes {wire:0} ms on the wire at {c.BaudRate} baud. Use at least {min} ms."
+                : null;
+        }
+    }
+
+    /// <summary>Called by the connection when its timeout or serial settings change.</summary>
+    public void RefreshTiming()
+    {
+        OnPropertyChanged(nameof(TimingWarning));
+        OnPropertyChanged(nameof(IsBroadcastRead));
+    }
+
+    // ---- response times (successful reads since connecting) ----
+    private double _respMin = double.MaxValue, _respMax, _respSum;
+
+    /// <summary>e.g. "12 ms (min 10 · avg 14 · max 40)", empty before the first response.</summary>
+    [ObservableProperty] public partial string ResponseTimeText { get; set; } = "";
 
     public PollRequest ToRequest() =>
         new(Id, SlaveId, Function, StartAddress, Count, TimeSpan.FromMilliseconds(Math.Clamp(IntervalMs, 50, 60_000)));
@@ -95,8 +182,11 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     {
         if (rebuild)
             RebuildRows();
-        if (!IsValid)
+        if (IsBroadcastRead)
+            Status = "Slave 0 is the broadcast address on a serial line: nobody answers reads. Pick slave 1-247.";
+        else if (!IsValid)
             Status = $"Count must be 1-{MaxCount} and the range must end at 65535 or below";
+        OnPropertyChanged(nameof(TimingWarning));
         Connection.PushPolls();
     }
 
@@ -106,18 +196,86 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         SelectedRows.Clear();
         Registers.Clear();
         int n = Math.Min((int)Count, MaxCount);
+        int prefix = AddressDisplay.Prefix(Function);
         for (int i = 0; i < n && StartAddress + i <= ushort.MaxValue; i++)
         {
             ushort addr = (ushort)(StartAddress + i);
             var row = GetOrCreateRow(addr);
+            row.SetTablePrefix(prefix);
             row.Display = "";
             row.IsAlarm = row.IsContinuation = false;
             Registers.Add(row);
         }
         _lastValues = null;
+        RebuildTableRows();
         SelectedRow = selected is not null && Registers.Contains(selected) ? selected : null;
         RowsRebuilt?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// Refills <see cref="TableRows"/>. Grouped: groups in order of their first register, then the ungrouped rows.
+    /// The owner/continuation split uses the same left-to-right WordCount walk as <see cref="Redecode"/>.
+    /// </summary>
+    private void RebuildTableRows()
+    {
+        var items = new List<object>(Registers.Count + 4);
+        if (!GroupRows)
+        {
+            items.AddRange(Registers);
+        }
+        else
+        {
+            var groups = new List<(string Name, List<RegisterItemViewModel> Rows)>();
+            var ungrouped = new List<RegisterItemViewModel>();
+            int i = 0;
+            while (i < Registers.Count)
+            {
+                var owner = Registers[i];
+                int w = Math.Max(1, owner.WordCount);
+                var name = owner.Group?.Trim();
+                List<RegisterItemViewModel> target;
+                if (string.IsNullOrEmpty(name))
+                {
+                    target = ungrouped;
+                }
+                else
+                {
+                    int g = groups.FindIndex(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (g < 0)
+                    {
+                        groups.Add((name, []));
+                        g = groups.Count - 1;
+                    }
+                    target = groups[g].Rows;
+                }
+                for (int k = 0; k < w && i + k < Registers.Count; k++)
+                    target.Add(Registers[i + k]);
+                i += w;
+            }
+            if (ungrouped.Count > 0 && groups.Count > 0)
+                groups.Add(("Ungrouped", ungrouped));
+            else if (groups.Count == 0)
+                groups.Add(("Ungrouped", ungrouped));
+            foreach (var (name, rows) in groups)
+            {
+                items.Add(new RegisterGroupHeader(name, rows.Count));
+                items.AddRange(rows);
+            }
+        }
+        if (items.SequenceEqual(TableRows))
+            return; // nothing moved: keep the table (and its selection and focus) as it is
+
+        var selected = SelectedRow;
+        TableRows.Clear();
+        foreach (var x in items)
+            TableRows.Add(x);
+        if (selected is not null && Registers.Contains(selected))
+            SelectedRow = selected;
+    }
+
+    /// <summary>Distinct group names in this poll, for the row editor's suggestions.</summary>
+    public IEnumerable<string> GroupNames => _rowCache.Values.Select(r => r.Group?.Trim()).OfType<string>()
+        .Where(g => g.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
 
     private RegisterItemViewModel GetOrCreateRow(ushort addr)
     {
@@ -125,6 +283,12 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         {
             row = new RegisterItemViewModel(addr);
             row.SettingsChanged += (_, _) => Redecode();
+            row.LayoutChanged += (_, _) =>
+            {
+                OnPropertyChanged(nameof(GroupNames));
+                if (GroupRows)
+                    RebuildTableRows();
+            };
             _rowCache[addr] = row;
         }
         return row;
@@ -134,7 +298,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
 
     /// <summary>The saved form of this poll, including settings of registers outside the current range.</summary>
     public WorkspacePoll ToModel() => new(Name, SlaveId, Function, StartAddress, Count, IntervalMs, IsActive,
-        [.. _rowCache.Values.OrderBy(r => r.Address).Select(r => r.ToModel()).OfType<WorkspaceRegister>()]);
+        [.. _rowCache.Values.OrderBy(r => r.Address).Select(r => r.ToModel()).OfType<WorkspaceRegister>()], GroupRows);
 
     public void Apply(WorkspacePoll m)
     {
@@ -147,6 +311,47 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         Count = m.Count;
         IntervalMs = m.IntervalMs;
         IsActive = m.IsActive;
+        GroupRows = m.GroupRows;
+    }
+
+    // ---- register map (Excel) ----
+
+    /// <summary>Writes the settings of the rows in range (not continuation rows) to an .xlsx file.</summary>
+    public string ExportMap(string path)
+    {
+        var regs = new List<WorkspaceRegister>();
+        for (int i = 0; i < Registers.Count; i += Math.Max(1, Registers[i].WordCount)) // owners only, as Redecode() walks
+            regs.Add(Registers[i].ToModel() ?? new WorkspaceRegister(Registers[i].Address));
+        XlsxFile.Write(path, Name, RegisterMaps.ExportPoll(regs));
+        return $"Exported {regs.Count} register(s) of {Name} to {System.IO.Path.GetFileName(path)}.";
+    }
+
+    /// <summary>
+    /// Reads register settings from an .xlsx file. Every listed register gets the file's settings (empty cells are
+    /// defaults); registers not listed keep theirs. Nothing changes if any row is invalid.
+    /// </summary>
+    public MapImportResult ImportMap(string path)
+    {
+        var errors = new List<string>();
+        List<WorkspaceRegister> regs;
+        try
+        {
+            regs = RegisterMaps.ImportPoll(XlsxFile.Read(path), errors);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return new MapImportResult(false, $"Can't read {System.IO.Path.GetFileName(path)}: {ex.Message}", []);
+        }
+        if (errors.Count > 0)
+            return new MapImportResult(false, $"Nothing imported: {errors.Count} problem(s) in {System.IO.Path.GetFileName(path)}.", errors);
+        foreach (var r in regs)
+            GetOrCreateRow(r.Address).Apply(r);
+        OnPropertyChanged(nameof(GroupNames));
+        if (GroupRows)
+            RebuildTableRows();
+        int outside = regs.Count(r => r.Address < StartAddress || r.Address >= StartAddress + Count);
+        return new MapImportResult(true, $"Imported settings for {regs.Count} register(s)" +
+            (outside > 0 ? $" ({outside} outside the current range: they apply when the range includes them)." : "."), []);
     }
 
     // ---- CSV logging ----
@@ -257,7 +462,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
                 i++;
                 continue;
             }
-            int w = RegisterDecoder.WordCount(row.Format);
+            int w = row.WordCount;
             if (i + w <= r.Values.Length)
                 result[i] = row.Engineering(r.Values.AsSpan(i, w));
             i += w;
@@ -268,6 +473,8 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
     public void ResetCounters()
     {
         OkCount = ErrorCount = 0;
+        (_respMin, _respMax, _respSum) = (double.MaxValue, 0, 0);
+        ResponseTimeText = "";
         Health = IsActive ? Health.Ok : Health.Idle;
         Status = IsActive ? "Waiting for first response" : "Paused";
     }
@@ -279,6 +486,12 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         _lastValues = r.Values;
         Redecode();
         OkCount++;
+        if (r.Elapsed > TimeSpan.Zero)
+        {
+            double ms = r.Elapsed.TotalMilliseconds;
+            (_respMin, _respMax, _respSum) = (Math.Min(_respMin, ms), Math.Max(_respMax, ms), _respSum + ms);
+            ResponseTimeText = $"{ms:0} ms (min {_respMin:0} · avg {_respSum / OkCount:0} · max {_respMax:0})";
+        }
         Health = Health.Ok;
         Status = $"OK  {r.Timestamp:HH:mm:ss.fff}";
         LogSample(r);
@@ -313,7 +526,7 @@ public partial class ModbusPollViewModel : ViewModelBase, IDocument
         while (i < n)
         {
             var row = Registers[i];
-            int w = RegisterDecoder.WordCount(row.Format);
+            int w = row.WordCount;
             row.ShowDecoded(values.AsSpan(i, Math.Min(w, n - i)));
             for (int k = 1; k < w && i + k < n; k++)
                 Registers[i + k].ShowContinuation(row);

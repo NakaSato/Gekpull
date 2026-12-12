@@ -1,0 +1,21 @@
+---
+layout: default
+---
+{% assign docs = site.pages | where_exp: "p", "p.path contains 'spec/'" | where_exp: "p", "p.name != 'README.md'" | sort: "path" %}
+{% assign overview = site.pages | where: "path", "spec/README.md" | first %}
+<div class="wrap doc-grid">
+  <aside class="doc-nav">
+    <p class="doc-nav-title">Specification</p>
+    <ul>
+      <li><a href="{{ overview.url | relative_url }}"{% if overview.url == page.url %} class="current" aria-current="page"{% endif %}>Overview</a></li>
+      {% for p in docs %}
+      <li><a href="{{ p.url | relative_url }}"{% if p.url == page.url %} class="current" aria-current="page"{% endif %}>{{ p.title }}</a></li>
+      {% endfor %}
+    </ul>
+  </aside>
+  <main class="doc">
+    <h1>{{ page.title }}</h1>
+    {{ content }}
+    <p class="edit"><a href="https://github.com/{{ site.repository }}/blob/main/docs/{{ page.path }}">View this page's source on GitHub</a></p>
+  </main>
+</div>

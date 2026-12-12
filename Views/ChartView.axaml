@@ -8,42 +8,96 @@
     <DockPanel Margin="12">
         <!-- Toolbar -->
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
-            <TextBlock Text="Poll" VerticalAlignment="Center" />
-            <ComboBox ItemsSource="{Binding AllPolls}" SelectedItem="{Binding Source}" MinWidth="160">
-                <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ModbusPollViewModel">
-                        <TextBlock>
-                            <Run Text="{Binding Connection.Name}" />
-                            <Run Text="/" />
-                            <Run Text="{Binding Name}" FontWeight="SemiBold" />
-                        </TextBlock>
-                    </DataTemplate>
-                </ComboBox.ItemTemplate>
-            </ComboBox>
             <TextBlock Text="Window (s)" VerticalAlignment="Center" />
             <ComboBox ItemsSource="{Binding WindowOptions}" SelectedItem="{Binding WindowSeconds}" MinWidth="90" />
             <CheckBox Content="Follow live data" IsChecked="{Binding Follow}" />
             <Button Content="Fit all" Click="OnFitAll" />
-            <Button Content="Clear" Command="{Binding ClearCommand}" />
+            <Button Content="Clear" Command="{Binding ClearCommand}" ToolTip.Tip="Drop the plotted history (the series stay)" />
+            <Button Content="Untick all" Command="{Binding UnplotAllCommand}" />
+            <ToggleButton Content="Cursors" IsChecked="{Binding CursorsOn}"
+                          ToolTip.Tip="Click the plot to place cursor A, then B, and read every series at both times" />
+            <Button Content="Export ▾" ToolTip.Tip="Save the chart as an image or its plotted history as CSV">
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuItem Header="Image (PNG)…" Click="OnExportPng" />
+                        <MenuItem Header="Data (CSV)…" Click="OnExportCsv" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
         </StackPanel>
 
-        <!-- Series list: show/hide each register -->
-        <Border DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" Padding="8"
+        <!-- Cursor readout: every plotted series at A and B -->
+        <Border DockPanel.Dock="Bottom" IsVisible="{Binding HasCursor}" Margin="0,8,0,0" Padding="8,6"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="Series" FontWeight="SemiBold" Margin="0,0,0,6" />
-                <TextBlock DockPanel.Dock="Top" Text="Start polling to see registers" TextWrapping="Wrap" Opacity="0.6"
-                           IsVisible="{Binding !Series.Count}" />
-                <ScrollViewer>
-                    <ItemsControl ItemsSource="{Binding Series}">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,4">
+                    <TextBlock Text="{Binding CursorText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Content="Clear cursors" Command="{Binding ClearCursorsCommand}" Padding="8,2" />
+                </StackPanel>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="240,110,110,110" Opacity="0.6">
+                    <TextBlock Text="Series" />
+                    <TextBlock Grid.Column="1" Text="at A" />
+                    <TextBlock Grid.Column="2" Text="at B" />
+                    <TextBlock Grid.Column="3" Text="B − A" />
+                </Grid>
+                <ScrollViewer MaxHeight="120">
+                    <ItemsControl ItemsSource="{Binding Readout}">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:SeriesItemViewModel">
-                                <CheckBox IsChecked="{Binding IsVisible}" IsVisible="{Binding !Row.IsContinuation}">
+                            <DataTemplate x:DataType="vm:CursorReadout">
+                                <Grid ColumnDefinitions="240,110,110,110">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <Rectangle Width="14" Height="3" Fill="{Binding Brush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Row.DisplayName}" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="215" />
                                     </StackPanel>
-                                </CheckBox>
+                                    <TextBlock Grid.Column="1" Text="{Binding AtA}" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                                    <TextBlock Grid.Column="2" Text="{Binding AtB}" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Delta}" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Series panel: every poll and its registers; ticked ones are plotted, from any number of polls -->
+        <Border DockPanel.Dock="Right" Width="230" Margin="8,0,0,0" Padding="8"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Series" FontWeight="SemiBold" Margin="0,0,0,2" />
+                <TextBlock DockPanel.Dock="Top" Text="Tick registers of any poll to plot them together."
+                           TextWrapping="Wrap" Opacity="0.6" FontSize="12" Margin="0,0,0,6" />
+                <ScrollViewer>
+                    <ItemsControl ItemsSource="{Binding Groups}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ChartPollGroup">
+                                <Expander IsExpanded="{Binding IsExpanded}" HorizontalAlignment="Stretch" Margin="0,0,0,4" Padding="6,2">
+                                    <Expander.Header>
+                                        <TextBlock TextTrimming="CharacterEllipsis">
+                                            <Run Text="{Binding Poll.Connection.Name}" />
+                                            <Run Text="/" />
+                                            <Run Text="{Binding Poll.Name}" FontWeight="SemiBold" />
+                                        </TextBlock>
+                                    </Expander.Header>
+                                    <ItemsControl ItemsSource="{Binding Items}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:SeriesItemViewModel">
+                                                <DockPanel IsVisible="{Binding !Row.IsContinuation}">
+                                                    <ToggleButton DockPanel.Dock="Right" Content="R" IsChecked="{Binding OnRightAxis}"
+                                                                  IsVisible="{Binding IsPlotted}" Padding="5,0" MinHeight="20" FontSize="11"
+                                                                  VerticalAlignment="Center"
+                                                                  ToolTip.Tip="Plot against the right-hand Y axis (for values on a different scale)" />
+                                                    <CheckBox IsChecked="{Binding IsPlotted}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Rectangle Width="14" Height="3" Fill="{Binding Brush}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Row.DisplayName}" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                    </CheckBox>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Expander>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

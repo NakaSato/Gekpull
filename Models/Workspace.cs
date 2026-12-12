@@ -10,9 +10,12 @@ namespace Gekpull.Models;
 /// <summary>
 /// A saved workspace (*.gekpull.json): connections, their polls and every register's display settings.
 /// Live state (values, counters, open/closed) is not saved; a loaded workspace starts disconnected.
-/// Bump <see cref="CurrentVersion"/> when the format changes incompatibly.
+/// Bump <see cref="CurrentVersion"/> when the format changes incompatibly. New members are optional with a default,
+/// so older files still load and older versions ignore what they don't know.
 /// </summary>
-public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null)
+public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
+    AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null,
+    WorkspaceSimulator[]? MoreSimulators = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -39,32 +42,38 @@ public sealed record Workspace(int Version, WorkspaceConnection[] Connections, W
 
 public sealed record WorkspaceConnection(
     string Name, ConnectionKind Kind, string? PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits,
-    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls);
+    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false);
 
 public sealed record WorkspacePoll(
     string Name, byte SlaveId, PollFunction Function, ushort StartAddress, ushort Count, int IntervalMs, bool IsActive,
-    WorkspaceRegister[] Registers);
+    WorkspaceRegister[] Registers, bool GroupRows = false);
 
 /// <summary>Display settings of one register; only registers that differ from the defaults are saved.</summary>
 public sealed record WorkspaceRegister(
     ushort Address, string? Alias = null, string? Unit = null, DataFormat Format = DataFormat.UInt16,
     ByteOrder ByteOrder = ByteOrder.ABCD, double Scale = 1, double Offset = 0, int? Decimals = null,
-    double? AlarmLow = null, double? AlarmHigh = null);
+    double? AlarmLow = null, double? AlarmHigh = null,
+    string? Comment = null, string? Foreground = null, string? Background = null, string? Group = null,
+    int? Length = null);
 
 /// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
 public sealed record WorkspaceSimulator(
     SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
-    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves);
+    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(
     byte UnitId, int RegisterCount, WorkspaceSimRegister[] Holding, WorkspaceSimRegister[] Input,
-    int[]? Coils = null, int[]? DiscreteInputs = null);
+    int[]? Coils = null, int[]? DiscreteInputs = null, SlaveIdentity? Identity = null, SlaveFaults? Faults = null);
 
 /// <summary>A simulator register that isn't all defaults: its raw word, how it's shown, and its generator.</summary>
 public sealed record WorkspaceSimRegister(
     ushort Address, ushort Raw = 0, string? Name = null, DataFormat Format = DataFormat.UInt16,
-    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null);
+    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null, int? Length = null,
+    string? Comment = null, string? Foreground = null, string? Background = null);
+
+/// <summary>A register plotted on the Graph page, by connection and poll name.</summary>
+public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address, bool RightAxis = false);
 
 /// <summary>A JavaScript script from the Scripts tab.</summary>
 public sealed record WorkspaceScript(string Name, string Code);

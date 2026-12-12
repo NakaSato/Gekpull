@@ -4,10 +4,30 @@
              xmlns:views="using:Gekpull.Views"
              x:Class="Gekpull.Views.ModbusPollView"
              x:DataType="vm:ModbusPollViewModel">
+  <UserControl.Styles>
+      <Style Selector="Button.swatch">
+          <Setter Property="Padding" Value="2" />
+          <Setter Property="Margin" Value="0,0,3,3" />
+          <Setter Property="MinWidth" Value="0" />
+          <Setter Property="MinHeight" Value="0" />
+      </Style>
+      <Style Selector="Button.swatch > Border">
+          <Setter Property="Width" Value="16" />
+          <Setter Property="Height" Value="16" />
+          <Setter Property="CornerRadius" Value="3" />
+      </Style>
+      <Style Selector="Button.swatch TextBlock">
+          <Setter Property="FontSize" Value="11" />
+          <Setter Property="HorizontalAlignment" Value="Center" />
+          <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
+  </UserControl.Styles>
   <UserControl.Resources>
       <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
           <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
       </DataTemplate>
+      <!-- colour swatch buttons for the row editor; the Tag tells which colour property they set -->
+      <ItemsPanelTemplate x:Key="SwatchPanel"><WrapPanel /></ItemsPanelTemplate>
   </UserControl.Resources>
   <DockPanel Margin="12,10,12,10">
       <!-- Request bar: what this poll reads. Changes apply at the next cycle, even while connected. -->
@@ -37,7 +57,8 @@
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Start address" />
-              <NumericUpDown Value="{Binding StartAddress}" Minimum="0" Maximum="65535" Increment="1" FormatString="0" Width="120" />
+              <TextBox Text="{Binding StartAddressText, UpdateSourceTrigger=LostFocus}" Width="120" KeyDown="OnStartAddressKeyDown"
+                       ToolTip.Tip="Protocol address 0-65535, or with PLC addresses on (View menu) 40001 style or 1-based" />
           </StackPanel>
           <StackPanel Classes="field">
               <TextBlock Text="Quantity" />
@@ -51,13 +72,37 @@
               <ToggleSwitch IsChecked="{Binding IsActive}" OnContent="Active" OffContent="Paused"
                             ToolTip.Tip="Paused polls are skipped by the connection" />
           </StackPanel>
+          <StackPanel Classes="field" VerticalAlignment="Bottom">
+              <CheckBox Content="Group rows" IsChecked="{Binding GroupRows}"
+                        ToolTip.Tip="Show the registers under their group (set a register's group in the panel on the right)" />
+          </StackPanel>
           <StackPanel Classes="field" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="8">
               <Button Content="Log to CSV…" Click="OnStartLog" IsVisible="{Binding !IsLogging}"
                       ToolTip.Tip="Append every successful read to a CSV file (one column per value)" />
               <Button Content="Stop logging" Command="{Binding StopCsvLogCommand}" IsVisible="{Binding IsLogging}" Classes="accent" />
+              <Button Content="Map ▾" ToolTip.Tip="Register names, formats, scaling, groups, comments and colours as an Excel sheet">
+                  <Button.Flyout>
+                      <MenuFlyout>
+                          <MenuItem Header="Import from Excel…" Click="OnImportMap" />
+                          <MenuItem Header="Export to Excel…" Click="OnExportMap" />
+                      </MenuFlyout>
+                  </Button.Flyout>
+              </Button>
               <TextBlock Text="{Binding LogStatus}" VerticalAlignment="Center" FontSize="12" Opacity="0.75" />
           </StackPanel>
       </WrapPanel>
+
+      <!-- Response times and timing warnings -->
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+          <TextBlock FontSize="12" Opacity="0.7" VerticalAlignment="Center"
+                     IsVisible="{Binding ResponseTimeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Text="{Binding ResponseTimeText, StringFormat='Response {0}'}"
+                     ToolTip.Tip="Time from sending the request to the complete response, for successful reads since connecting" />
+          <Border Background="#33F59E0B" CornerRadius="4" Padding="8,2"
+                  IsVisible="{Binding TimingWarning, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <TextBlock Text="{Binding TimingWarning}" FontSize="12" TextWrapping="Wrap" />
+          </Border>
+      </StackPanel>
 
       <!-- Inspector cards: every selected register as Signed / Unsigned / Hex / Binary -->
       <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" IsVisible="{Binding SelectedRows.Count}">
@@ -74,7 +119,7 @@
                               <StackPanel Spacing="3">
                                   <DockPanel>
                                       <Border DockPanel.Dock="Left" Padding="6,1" CornerRadius="3" Background="{DynamicResource AccentFillColorDefaultBrush}">
-                                          <TextBlock Text="{Binding Address}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                                          <TextBlock Text="{Binding AddressText}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
                                       </Border>
                                       <TextBlock Text="{Binding DisplayName}" Margin="8,0,0,0" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                   </DockPanel>
@@ -111,16 +156,58 @@
       <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
         <StackPanel Spacing="6">
           <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:RegisterItemViewModel">
-            <TextBlock Text="{Binding Address, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
+            <TextBlock Text="{Binding AddressText, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
             <TextBlock Text="Name" />
             <TextBox Text="{Binding Alias}" PlaceholderText="e.g. Voltage L1" />
             <TextBlock Text="Unit" />
             <TextBox Text="{Binding Unit}" PlaceholderText="e.g. V, A, kWh" />
+            <TextBlock Text="Group" />
+            <AutoCompleteBox Text="{Binding Group}" PlaceholderText="e.g. Energy, Alarms" FilterMode="ContainsOrdinal"
+                             ItemsSource="{Binding $parent[UserControl].((vm:ModbusPollViewModel)DataContext).GroupNames}"
+                             ToolTip.Tip="Tick 'Group rows' above to show the table by group" />
+            <TextBlock Text="Comment" />
+            <TextBox Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
+            <TextBlock Text="Text colour" />
+            <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.TextColors}" ItemsPanel="{StaticResource SwatchPanel}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                          Command="{Binding $parent[ItemsControl].((vm:RegisterItemViewModel)DataContext).SetForegroundCommand}">
+                    <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                      <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="Background" />
+            <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.BackgroundColors}" ItemsPanel="{StaticResource SwatchPanel}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                          Command="{Binding $parent[ItemsControl].((vm:RegisterItemViewModel)DataContext).SetBackgroundCommand}">
+                    <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                      <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
+              <TextBlock Text="Text #RRGGBB" FontSize="11" Opacity="0.7" />
+              <TextBlock Grid.Column="2" Text="Background" FontSize="11" Opacity="0.7" />
+              <TextBox Grid.Row="1" Text="{Binding Foreground}" PlaceholderText="default" FontFamily="monospace" />
+              <TextBox Grid.Row="1" Grid.Column="2" Text="{Binding Background}" PlaceholderText="none" FontFamily="monospace" />
+            </Grid>
             <TextBlock Text="Format" />
             <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch" />
-            <TextBlock Text="Byte order (32/64-bit)" />
+            <StackPanel Spacing="4" IsVisible="{Binding IsString}">
+              <TextBlock Text="Length (registers, 2 characters each)" />
+              <NumericUpDown Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <TextBlock Text="Byte order (32/64-bit, string byte swap)" />
             <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
-                      IsEnabled="{Binding IsMultiWord}" />
+                      IsEnabled="{Binding UsesByteOrder}" />
             <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding SupportsScaling}">
               <TextBlock Text="Scale (×)" />
               <TextBlock Grid.Column="2" Text="Offset (+)" />
@@ -150,20 +237,26 @@
   <!-- Register table (FC01-04; coils and inputs show as 0/1). Shift/Ctrl-click to select several rows. -->
   <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
     <DockPanel>
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="70,170,80,*,90" Margin="12,6">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="74,170,80,*,90,*" Margin="12,6">
         <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
         <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" />
         <TextBlock Grid.Column="2" Text="Raw" FontWeight="SemiBold" />
         <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
         <TextBlock Grid.Column="4" Text="Format" FontWeight="SemiBold" />
+        <TextBlock Grid.Column="5" Text="Comment" FontWeight="SemiBold" />
       </Grid>
-      <ListBox x:Name="Table" ItemsSource="{Binding Registers}" SelectedItem="{Binding SelectedRow}"
-               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged" DoubleTapped="OnWriteValue">
+      <ListBox x:Name="Table" ItemsSource="{Binding TableRows}"
+               SelectionMode="Multiple" SelectionChanged="OnTableSelectionChanged" DoubleTapped="OnWriteValue"
+               ContainerPrepared="OnTableContainerPrepared">
         <ListBox.Styles>
           <Style Selector="ListBoxItem">
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+          </Style>
+          <Style Selector="ListBoxItem.header">
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Background" Value="Transparent" />
           </Style>
           <Style Selector="Border.row.alarm">
             <Setter Property="Background" Value="#66E5484D" />
@@ -172,19 +265,30 @@
             <Setter Property="Opacity" Value="0.45" />
           </Style>
         </ListBox.Styles>
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="vm:RegisterItemViewModel">
-            <Border Classes="row" Classes.alarm="{Binding IsAlarm}" Classes.continuation="{Binding IsContinuation}" Padding="12,4">
-              <Grid ColumnDefinitions="70,170,80,*,90">
-                <TextBlock Grid.Column="0" Text="{Binding Address}" />
-                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="2" Text="{Binding RawHex}" FontFamily="monospace" />
-                <TextBlock Grid.Column="3" Text="{Binding Display}" FontFamily="monospace" />
-                <TextBlock Grid.Column="4" Text="{Binding Format}" Opacity="0.6" />
-              </Grid>
+        <ListBox.DataTemplates>
+          <DataTemplate DataType="vm:RegisterItemViewModel">
+            <!-- outer: the user's background; inner: alarm tint on top of it -->
+            <Border Background="{Binding Background, Converter={x:Static views:ColorBrushes.FromHex}}">
+              <Border Classes="row" Classes.alarm="{Binding IsAlarm}" Classes.continuation="{Binding IsContinuation}" Padding="12,4">
+                <Grid ColumnDefinitions="74,170,80,*,90,*"
+                      TextElement.Foreground="{Binding Foreground, Converter={x:Static views:ColorBrushes.FromHex}}">
+                  <TextBlock Grid.Column="0" Text="{Binding AddressText}" />
+                  <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding RawHex}" FontFamily="monospace" />
+                  <TextBlock Grid.Column="3" Text="{Binding Display}" FontFamily="monospace" />
+                  <TextBlock Grid.Column="4" Text="{Binding Format}" Opacity="0.6" />
+                  <TextBlock Grid.Column="5" Text="{Binding Comment}" Opacity="0.75" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Comment}" />
+                </Grid>
+              </Border>
             </Border>
           </DataTemplate>
-        </ListBox.ItemTemplate>
+          <DataTemplate DataType="vm:RegisterGroupHeader">
+            <Border Padding="12,6,12,2" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+              <TextBlock Text="{Binding Text}" FontWeight="SemiBold" FontSize="12" Opacity="0.8" />
+            </Border>
+          </DataTemplate>
+        </ListBox.DataTemplates>
       </ListBox>
     </DockPanel>
   </Border>

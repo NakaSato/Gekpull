@@ -46,12 +46,22 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         modbus.write(slave, address, word | [words], { multiple })       FC06 / FC16
         modbus.writeValue(slave, address, value, 'Float32', 'ABCD')      encodes, then FC16
         modbus.writeCoil(slave, address, on)                             FC05
+        modbus.maskWrite(slave, address, andMask, orMask)                FC22
+        modbus.readWrite(slave, readAddr, readCount, writeAddr, [words]) FC23 → [words read]
+        modbus.deviceInfo(slave, { code: 2 })   → { VendorName, ProductCode, … }   FC43/14
+        modbus.serverId(slave) → [bytes] (FC17) · modbus.eventCounter(slave) → count (FC11)
+        modbus.exceptionStatus(slave) → byte (FC07) · modbus.readFifo(slave, pointer) → [words] (FC24)
+        modbus.readFile(slave, file, record, length) → [words] (FC20) · modbus.writeFile(slave, file, record, [words]) FC21
+        modbus.diagnostics(slave, sub, data = 0) → word (FC08; restart/listen-only/clear are writes)
         value('Poll 1', address) / raw('Poll 1', address)                a poll's last value (null before the first read)
         sim.get(unit, address, count = 1, 'holding' | 'input')         → [words]
         sim.set(unit, address, value)                                    in the simulator row's format
         sim.setRaw(unit, address, [words])
         decode([words], 'Int32', 'CDAB') / encode(value, 'Float32', 'ABCD')
         sleep(ms)   log(...)   now()
+        every(ms, fn) → id   cancel(id)   on('poll', 'Poll 1', e => …)   exit()
+            With handlers, the script keeps running after its last line and calls them until Stop or exit().
+            e = { poll, time }; read the values with value(e.poll, address).
         Without { connection: 'name' }, Modbus calls use the active poll's connection, else the first open one.
         Writes to devices only work with "Allow device writes" ticked.
         """;
@@ -122,7 +132,7 @@ public partial class ScriptsViewModel : ViewModelBase, IDocument
         Status = $"Running {script.Name}…";
         Output.Clear();
         _pending.Clear();
-        var host = new ScriptHost(_main, line => _pending.Enqueue(line), AllowWrites);
+        var host = new ScriptHost(_main, line => _pending.Enqueue(line), AllowWrites, $"Script '{script.Name}'");
         var code = script.Code;
         var sw = Stopwatch.StartNew();
         _main.Traffic.Note($"Script '{script.Name}' started");

@@ -11,6 +11,8 @@ public enum ConnectionKind
     AsciiSerial,
     /// <summary>Modbus TCP (MBAP header, no checksum), port 502 by default.</summary>
     Tcp,
+    /// <summary>Modbus UDP: the MBAP frame of Modbus TCP, one per UDP datagram, port 502 by default.</summary>
+    Udp,
     /// <summary>RTU frames inside a raw TCP socket (serial-to-Ethernet gateways such as USR-TCP232 or Moxa).</summary>
     RtuOverTcp,
     /// <summary>RTU frames inside UDP datagrams.</summary>
@@ -40,8 +42,15 @@ public sealed record ConnectionSettings(
     int DataBits = 8,
     StopBits StopBits = StopBits.One,
     string? Host = null,
-    int TcpPort = 502)
+    int TcpPort = 502,
+    int InterFrameDelayMs = 0)
 {
+    /// <summary>
+    /// Slave 0 is a broadcast on serial lines (RTU/ASCII, also tunnelled over TCP/UDP): nobody answers.
+    /// Over Modbus TCP/UDP unit 0 is an ordinary address that many devices answer.
+    /// </summary>
+    public bool IsBroadcast(byte slave) => slave == 0 && Framing != FrameProtocol.Tcp;
+
     public static ConnectionSettings Serial(string portName, int baudRate, Parity parity = Parity.None, int dataBits = 8,
         StopBits stopBits = StopBits.One, bool ascii = false) =>
         new(ascii ? ConnectionKind.AsciiSerial : ConnectionKind.RtuSerial, portName, baudRate, parity, dataBits, stopBits);
@@ -54,7 +63,7 @@ public sealed record ConnectionSettings(
     public FrameProtocol Framing => Kind switch
     {
         ConnectionKind.AsciiSerial => FrameProtocol.Ascii,
-        ConnectionKind.Tcp => FrameProtocol.Tcp,
+        ConnectionKind.Tcp or ConnectionKind.Udp => FrameProtocol.Tcp,
         _ => FrameProtocol.Rtu,
     };
 
@@ -64,6 +73,7 @@ public sealed record ConnectionSettings(
         ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial =>
             $"{(Kind == ConnectionKind.RtuSerial ? "RTU" : "ASCII")} {PortName} {BaudRate} {SerialFormat}",
         ConnectionKind.Tcp => $"TCP {Host}:{TcpPort}",
+        ConnectionKind.Udp => $"UDP {Host}:{TcpPort}",
         ConnectionKind.RtuOverTcp => $"RTU over TCP {Host}:{TcpPort}",
         _ => $"RTU over UDP {Host}:{TcpPort}",
     };

@@ -48,6 +48,18 @@ public partial class SimulatorView : UserControl
         _ = EditGeneratorAsync();
     }
 
+    private async void OnExportMap(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedSlave is { } slave)
+            await MapFiles.ExportAsync(this, $"Unit {slave.UnitId} map", slave.ExportMap);
+    }
+
+    private async void OnImportMap(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedSlave is { } slave)
+            await MapFiles.ImportAsync(this, slave.ImportMap);
+    }
+
     private void OnEditGenerator(object? sender, RoutedEventArgs e) => _ = EditGeneratorAsync();
 
     private void OnClearGenerator(object? sender, RoutedEventArgs e)
@@ -64,7 +76,7 @@ public partial class SimulatorView : UserControl
             return;
 
         var target = $"Unit {slave.UnitId} · {(row.Table == SimTable.InputRegisters ? "Input" : "Holding")} register {row.Address} · {row.DisplayName} · {row.Format}";
-        var dialog = new GeneratorDialog(new GeneratorDialogViewModel(row.Generator, target));
+        var dialog = new GeneratorDialog(new GeneratorDialogViewModel(row.Generator, target, slave.UnitId, row.Address));
         var result = await dialog.ShowDialog<GeneratorSettings?>(owner);
         if (result is not null)
             slave.SetGenerator(row, result);

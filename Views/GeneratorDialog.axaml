@@ -48,6 +48,13 @@
                         <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
                     </StackPanel>
 
+                    <StackPanel Classes="field" IsVisible="{Binding UsesScript}">
+                        <TextBlock Classes="label" Text="JavaScript" />
+                        <TextBox Text="{Binding Expression}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90"
+                                 FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" />
+                        <TextBlock Text="{x:Static vm:GeneratorDialogViewModel.ScriptHelp}" TextWrapping="Wrap" FontSize="12" Opacity="0.6" />
+                    </StackPanel>
+
                     <StackPanel Classes="field" IsVisible="{Binding UsesFunction}">
                         <TextBlock Classes="label" Text="Easing function" />
                         <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding Function}" HorizontalAlignment="Stretch" />

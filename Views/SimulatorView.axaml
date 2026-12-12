@@ -4,7 +4,28 @@
              xmlns:views="using:Gekpull.Views"
              x:Class="Gekpull.Views.SimulatorView"
              x:DataType="vm:SimulatorViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+      <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+    </DataTemplate>
+  </UserControl.Resources>
   <UserControl.Styles>
+    <Style Selector="Button.swatch">
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="Margin" Value="0,0,3,3" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="Button.swatch > Border">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="Button.swatch TextBlock">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
     <Style Selector="StackPanel.field">
       <Setter Property="Margin" Value="0,0,12,8" />
       <Setter Property="Spacing" Value="4" />
@@ -17,27 +38,49 @@
   </UserControl.Styles>
 
   <DockPanel Margin="12">
+    <!-- Which network: several can run at once, each in its own tab -->
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
+      <TextBlock Text="Network" VerticalAlignment="Center" Opacity="0.8" />
+      <ComboBox ItemsSource="{Binding Networks}" SelectedItem="{Binding SwitchTo}" MinWidth="180"
+                ToolTip.Tip="Open another simulator network">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:SimulatorViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Ellipse Width="8" Height="8" Fill="#16A34A" IsVisible="{Binding IsListening}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Name}" />
+            </StackPanel>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock Text="Name" VerticalAlignment="Center" Opacity="0.8" Margin="8,0,0,0" />
+      <TextBox Text="{Binding Name}" Width="170" />
+      <Button Content="+ New network" Command="{Binding NewNetworkCommand}"
+              ToolTip.Tip="Another simulator with its own transport, port and slaves, in its own tab" />
+      <Button Content="Remove network" Command="{Binding RemoveNetworkCommand}"
+              ToolTip.Tip="Stop this network and remove it with its slaves" />
+    </StackPanel>
+
     <!-- Transport settings + Start/Stop -->
     <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
       <StackPanel Classes="field">
         <TextBlock Text="Transport" />
-        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="90"
-                  IsEnabled="{Binding !IsRunning}" />
+        <ComboBox ItemsSource="{Binding Transports}" SelectedItem="{Binding Transport}" MinWidth="150"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
-      <!-- TCP -->
-      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+      <!-- TCP / UDP -->
+      <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Bind address" />
         <TextBox Text="{Binding BindAddress}" Width="130" IsEnabled="{Binding !IsRunning}"
                  ToolTip.Tip="127.0.0.1 = this computer only, 0.0.0.0 = all network interfaces" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsTcp}">
+      <StackPanel Classes="field" IsVisible="{Binding IsNetwork}">
         <TextBlock Text="Port" />
         <TextBox Text="{Binding TcpPort}" Width="80" IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
 
-      <!-- Serial RTU -->
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <!-- Serial RTU / ASCII -->
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Serial port" />
         <StackPanel Orientation="Horizontal" Spacing="4">
           <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="180"
@@ -45,22 +88,22 @@
           <Button Content="↻" Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding !IsRunning}" />
         </StackPanel>
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Baud" />
         <ComboBox ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Parity" />
         <ComboBox ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Data bits" />
         <ComboBox ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
-      <StackPanel Classes="field" IsVisible="{Binding IsRtu}">
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
         <TextBlock Text="Stop bits" />
         <ComboBox ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
@@ -127,11 +170,84 @@
         <!-- Slave header: table switch + register count -->
         <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
           <TabStrip SelectedIndex="{Binding TableIndex}">
-            <TabStripItem Content="Holding registers (4x)" />
-            <TabStripItem Content="Input registers (3x)" />
+            <TabStripItem Content="Holding (4x)" ToolTip.Tip="Holding registers" />
+            <TabStripItem Content="Input (3x)" ToolTip.Tip="Input registers" />
+            <TabStripItem Content="Coils (0x)" />
+            <TabStripItem Content="Discrete (1x)" ToolTip.Tip="Discrete inputs" />
           </TabStrip>
+          <TextBlock Grid.Column="1" Text="{Binding FaultSummary}" Foreground="#D97706" VerticalAlignment="Center"
+                     Margin="12,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FaultSummary}" />
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <Button Content="Identity…" Margin="0,0,8,0"
+                    ToolTip.Tip="What this slave reports for FC43/14 Read Device Identification and FC17 Report Server ID">
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <Grid ColumnDefinitions="150,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
+                    <TextBlock Text="VendorName (0)" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="1" Text="{Binding VendorName}" />
+                    <TextBlock Grid.Row="1" Text="ProductCode (1)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProductCode}" />
+                    <TextBlock Grid.Row="2" Text="Revision (2)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Revision}" />
+                    <TextBlock Grid.Row="3" Text="VendorUrl (3)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding VendorUrl}" />
+                    <TextBlock Grid.Row="4" Text="ProductName (4)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ProductName}" />
+                    <TextBlock Grid.Row="5" Text="ModelName (5)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ModelName}" />
+                    <TextBlock Grid.Row="6" Text="UserApplication (6)" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding UserApplicationName}" />
+                    <TextBlock Grid.Row="7" Text="Server ID (FC17)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="7" Grid.Column="1" Value="{Binding ServerId}" Minimum="0" Maximum="255" FormatString="0"
+                                   PlaceholderText="unit ID" />
+                    <CheckBox Grid.Row="8" Grid.Column="1" Content="Run indicator ON" IsChecked="{Binding RunIndicator}" />
+                    <TextBlock Grid.Row="9" Text="Exception status (FC07)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="9" Grid.Column="1" Value="{Binding ExceptionStatus}" Minimum="0" Maximum="255" FormatString="0"
+                                   ToolTip.Tip="Eight device-specific bits, 0-255" />
+                  </Grid>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button Margin="0,0,8,0" ToolTip.Tip="Make this slave misbehave: slow answers, dropped requests, forced exceptions, bad checksums">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Text="⚠" Foreground="#D97706" IsVisible="{Binding HasFaults}" />
+                <TextBlock Text="Faults…" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <Grid ColumnDefinitions="170,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6" Margin="4">
+                    <TextBlock Text="Response delay (ms)" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Column="1" Value="{Binding FaultDelayMs}" Minimum="0" Maximum="10000" Increment="50" FormatString="0" />
+                    <TextBlock Grid.Row="1" Text="Drop 1 request in N" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding FaultDropEvery}" Minimum="0" Maximum="1000" FormatString="0"
+                                   ToolTip.Tip="0 = never, 1 = every request, 3 = every third request" />
+                    <TextBlock Grid.Row="2" Text="Forced exception" VerticalAlignment="Center" />
+                    <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:SimSlaveViewModel.ExceptionChoices}"
+                              SelectedItem="{Binding FaultException}" HorizontalAlignment="Stretch" />
+                    <TextBlock Grid.Row="3" Text="… for addresses" VerticalAlignment="Center" />
+                    <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <NumericUpDown Value="{Binding FaultFrom}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="from"
+                                     ShowButtonSpinner="False" />
+                      <NumericUpDown Value="{Binding FaultTo}" Minimum="0" Maximum="65535" FormatString="0" Width="117" PlaceholderText="to"
+                                     ShowButtonSpinner="False" />
+                    </StackPanel>
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="Both empty: every request." FontSize="12" Opacity="0.6" />
+                    <CheckBox Grid.Row="5" Grid.Column="1" Content="Corrupt the CRC/LRC of answers" IsChecked="{Binding FaultCorrupt}" />
+                    <Button Grid.Row="6" Grid.Column="1" Content="Clear faults" Command="{Binding ClearFaultsCommand}" />
+                  </Grid>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button Content="Map ▾" Margin="0,0,8,0"
+                    ToolTip.Tip="This slave's registers (names, formats, values, comments, colours) and coils as an Excel sheet">
+              <Button.Flyout>
+                <MenuFlyout>
+                  <MenuItem Header="Import from Excel…" Click="OnImportMap" />
+                  <MenuItem Header="Export to Excel…" Click="OnExportMap" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
             <TextBlock Text="Registers" VerticalAlignment="Center" Opacity="0.8" />
             <TextBox Text="{Binding RegisterCount}" Width="80"
                      ToolTip.Tip="Addresses 0 to count-1. Reads past the end get exception 02 (illegal data address)." />
@@ -139,23 +255,56 @@
         </Grid>
 
         <!-- Row editor -->
-        <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10">
+        <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10" IsVisible="{Binding IsRegisterTable}">
           <Panel>
             <TextBlock Text="Select a register to name it, set its format and value, or attach a generator."
                        TextWrapping="Wrap" Opacity="0.6"
                        IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNull}}" />
             <ScrollViewer IsVisible="{Binding SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
               <StackPanel Spacing="6" DataContext="{Binding SelectedRow}" x:DataType="vm:SimRegisterViewModel">
-                <TextBlock Text="{Binding Address, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
+                <TextBlock Text="{Binding AddressText, StringFormat='Register {0}'}" FontWeight="SemiBold" FontSize="15" />
                 <TextBlock Text="{Binding TableText}" Opacity="0.6" FontSize="12" />
                 <TextBlock Text="Name" />
                 <TextBox Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
+                <TextBlock Text="Comment" />
+                <TextBox Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
+                <TextBlock Text="Text colour · background" />
+                <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.TextColors}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                              Command="{Binding $parent[ItemsControl].((vm:SimRegisterViewModel)DataContext).SetForegroundCommand}">
+                        <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                          <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.BackgroundColors}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                              Command="{Binding $parent[ItemsControl].((vm:SimRegisterViewModel)DataContext).SetBackgroundCommand}">
+                        <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                          <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <TextBlock Text="Format" />
                 <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch"
                           IsEnabled="{Binding !IsContinuation}" />
-                <TextBlock Text="Byte order (32/64-bit)" />
+                <StackPanel Spacing="4" IsVisible="{Binding IsString}">
+                  <TextBlock Text="Length (registers, 2 characters each)" />
+                  <NumericUpDown Value="{Binding StringLength}" Minimum="1" Maximum="64" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
+                </StackPanel>
+                <TextBlock Text="Byte order (32/64-bit, string byte swap)" />
                 <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" HorizontalAlignment="Stretch"
-                          IsEnabled="{Binding IsMultiWord}" />
+                          IsEnabled="{Binding UsesByteOrder}" />
                 <TextBlock Text="Value" />
                 <TextBox Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}" FontFamily="monospace"
                          IsReadOnly="{Binding !IsEditable}" KeyDown="OnValueKeyDown"
@@ -178,15 +327,57 @@
           </Panel>
         </Border>
 
-        <!-- Register table -->
-        <Border Classes="panel">
+        <Panel>
+        <!-- Coils / discrete inputs: a grid of switches -->
+        <Border Classes="panel" IsVisible="{Binding IsBitTable}">
           <DockPanel>
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="70,150,80,*,210" Margin="12,6">
+            <TextBlock DockPanel.Dock="Top" Margin="12,8" Opacity="0.7" TextWrapping="Wrap"
+                       Text="Click a bit to switch it. Masters see the change at their next read; writes from a master show here." />
+            <ListBox ItemsSource="{Binding BitRows}">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="12,2" />
+                  <Setter Property="Background" Value="Transparent" />
+                </Style>
+                <Style Selector="ToggleButton.bit">
+                  <Setter Property="Width" Value="50" />
+                  <Setter Property="Height" Value="28" />
+                  <Setter Property="Margin" Value="0,0,3,0" />
+                  <Setter Property="VerticalContentAlignment" Value="Center" />
+                  <Setter Property="Padding" Value="0" />
+                  <Setter Property="FontSize" Value="12" />
+                  <Setter Property="HorizontalContentAlignment" Value="Center" />
+                </Style>
+              </ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SimBitRowViewModel">
+                  <ItemsControl ItemsSource="{Binding Bits}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SimBitViewModel">
+                        <ToggleButton Classes="bit" IsChecked="{Binding IsOn}" Content="{Binding AddressText}"
+                                      ToolTip.Tip="{Binding IsOn, StringFormat='On: {0}'}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <!-- Register table -->
+        <Border Classes="panel" IsVisible="{Binding IsRegisterTable}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="74,150,80,2*,170,*" Margin="12,6">
               <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
               <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" />
               <TextBlock Grid.Column="2" Text="Format" FontWeight="SemiBold" />
               <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
               <TextBlock Grid.Column="4" Text="Generator" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="5" Text="Comment" FontWeight="SemiBold" />
             </Grid>
             <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" DoubleTapped="OnRowDoubleTapped">
               <ListBox.Styles>
@@ -214,9 +405,11 @@
               </ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:SimRegisterViewModel">
-                  <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2">
-                    <Grid ColumnDefinitions="70,150,80,*,210">
-                      <TextBlock Grid.Column="0" Text="{Binding Address}" VerticalAlignment="Center" />
+                  <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2"
+                          Background="{Binding Background, Converter={x:Static views:ColorBrushes.FromHex}}">
+                    <Grid ColumnDefinitions="74,150,80,2*,170,*"
+                          TextElement.Foreground="{Binding Foreground, Converter={x:Static views:ColorBrushes.FromHex}}">
+                      <TextBlock Grid.Column="0" Text="{Binding AddressText}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.6" VerticalAlignment="Center" />
                       <TextBox Grid.Column="3" Classes="cell" Text="{Binding ValueText, UpdateSourceTrigger=LostFocus}"
@@ -225,6 +418,8 @@
                                  Text="{Binding GeneratorSummary}" Opacity="0.5"
                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                  ToolTip.Tip="Double-click a row to edit its generator" />
+                      <TextBlock Grid.Column="5" Text="{Binding Comment}" Opacity="0.75" TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center" ToolTip.Tip="{Binding Comment}" />
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -232,6 +427,7 @@
             </ListBox>
           </DockPanel>
         </Border>
+        </Panel>
       </DockPanel>
       </Panel>
     </Panel>

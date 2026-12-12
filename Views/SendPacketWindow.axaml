@@ -45,12 +45,12 @@
                     <TextBlock Text="Function" />
                     <ComboBox ItemsSource="{Binding Functions}" SelectedItem="{Binding SelectedFunction}" MinWidth="220" />
                 </StackPanel>
-                <StackPanel Classes="field">
-                    <TextBlock Text="Address" />
+                <StackPanel Classes="field" IsVisible="{Binding UsesAddress}">
+                    <TextBlock Text="{Binding AddressLabel}" />
                     <TextBox Text="{Binding Address}" Width="80" />
                 </StackPanel>
                 <StackPanel Classes="field" IsVisible="{Binding UsesQuantity}">
-                    <TextBlock Text="Quantity" />
+                    <TextBlock Text="{Binding QuantityLabel}" />
                     <TextBox Text="{Binding Quantity}" Width="80" />
                 </StackPanel>
                 <StackPanel Classes="field" IsVisible="{Binding IsTcp}">

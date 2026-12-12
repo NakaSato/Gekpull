@@ -1,0 +1,193 @@
+---
+layout: default
+title: Gekpull
+description: Desktop Modbus master / poll tool with a slave simulator, protocol analyzer, bus scanner and scripting. Free for Windows, macOS and Linux.
+---
+{% assign dl = "https://github.com/" | append: site.repository | append: "/releases/latest/download/" %}
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1>Modbus master, slave simulator<br>and protocol analyzer</h1>
+      <p class="lead">Gekpull polls Modbus devices over serial and Ethernet, simulates slaves to test without
+        hardware, and shows every frame on the wire decoded. Free for Windows, macOS and Linux, with the source on GitHub.</p>
+      <div class="buttons">
+        <a class="btn primary" href="#download">Download</a>
+        <a class="btn" href="{{ '/spec/' | relative_url }}">Read the documentation</a>
+      </div>
+      <p class="version" id="version">Latest release on <a href="https://github.com/{{ site.repository }}/releases/latest">GitHub</a></p>
+      <img class="shot" src="{{ '/images/poll.png' | relative_url }}" width="1280" height="760"
+           alt="Gekpull's main window: a connection tree on the left and a register table with formats and inspector cards">
+    </div>
+  </section>
+
+  <section class="band alt" id="features">
+    <div class="wrap">
+      <h2>Everything for a Modbus bench</h2>
+      <p class="sub">One app for polling devices, simulating them, and seeing exactly what goes over the wire.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Every common transport</h3>
+          <p>RTU and ASCII over serial, Modbus TCP and UDP, and RTU over TCP/UDP for serial-to-Ethernet gateways.</p>
+        </div>
+        <div class="card">
+          <h3>Several connections and polls</h3>
+          <p>A connection tree with status lights; each poll in its own tab. Polls on one line take turns on the bus.</p>
+        </div>
+        <div class="card">
+          <h3>27 data formats</h3>
+          <p>8 to 64-bit integers, floats, BCD, Modicon Mod10, strings, Unix time, IPv4 and MAC, in any byte order,
+            with scaling, units, alarms, names, groups and colours.</p>
+        </div>
+        <div class="card">
+          <h3>Safe writes</h3>
+          <p>See the exact request and what the device will read back before writing. Read-only connections and an
+            optional log of every write for commissioning live plants.</p>
+        </div>
+        <div class="card">
+          <h3>Slave simulator</h3>
+          <p>Serve many unit IDs over TCP, UDP or serial, with value generators, JavaScript-driven registers,
+            device identity and fault injection: delays, dropped replies, exceptions and bad checksums.</p>
+        </div>
+        <div class="card">
+          <h3>Protocol analyzer</h3>
+          <p>Every Tx/Rx frame decoded next to the raw hex, with CRC/LRC/MBAP checks and exception names. Build any
+            request by hand with Send Packet.</p>
+        </div>
+        <div class="card">
+          <h3>Device functions</h3>
+          <p>Beyond reads and writes: diagnostics (FC08), event counter, server ID, device identification (FC43/14),
+            mask write, read/write multiple, file records and FIFO queues.</p>
+        </div>
+        <div class="card">
+          <h3>Bus scanner</h3>
+          <p>Find which slave IDs answer on a line, identify each device, then add a poll for it in one click.</p>
+        </div>
+        <div class="card">
+          <h3>Live graph</h3>
+          <p>Plot any registers from any polls together, with a second Y axis, A/B cursors, and PNG or CSV export.</p>
+        </div>
+        <div class="card">
+          <h3>Scripts</h3>
+          <p>JavaScript to read and write devices, react to poll reads or timers, and drive the simulator. Device
+            writes need an explicit tick.</p>
+        </div>
+        <div class="card">
+          <h3>Workspaces and maps</h3>
+          <p>Save connections, polls, the simulator and scripts to one file. Log polls to CSV, and import or export
+            register maps as Excel workbooks.</p>
+        </div>
+        <div class="card">
+          <h3>AI access over MCP</h3>
+          <p>A local MCP server lets AI assistants read values, watch traffic, scan the bus and drive the simulator.
+            No MCP tool writes to a real device.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="download">
+    <div class="wrap">
+      <h2>Download</h2>
+      <p class="sub">Self-contained: no .NET install needed. Installed copies update themselves from GitHub Releases.</p>
+      <div class="platforms">
+        <div class="platform">
+          <h3>Windows</h3>
+          <ul>
+            <li><a href="{{ dl }}Gekpull-win-x64-Setup.exe">Installer (x64)</a></li>
+            <li><a href="{{ dl }}Gekpull-win-arm64-Setup.exe">Installer (ARM64)</a></li>
+            <li><a href="{{ dl }}Gekpull-win-x64-Portable.zip">Portable zip (x64)</a> <span>· no install</span></li>
+            <li><a href="{{ dl }}Gekpull-win-arm64-Portable.zip">Portable zip (ARM64)</a></li>
+          </ul>
+        </div>
+        <div class="platform">
+          <h3>macOS</h3>
+          <ul>
+            <li><a href="{{ dl }}Gekpull-osx-arm64-Setup.pkg">Installer (Apple silicon)</a></li>
+            <li><a href="{{ dl }}Gekpull-osx-x64-Setup.pkg">Installer (Intel)</a></li>
+            <li><a href="{{ dl }}Gekpull-osx-arm64-Portable.zip">Portable zip (Apple silicon)</a></li>
+            <li><a href="{{ dl }}Gekpull-osx-x64-Portable.zip">Portable zip (Intel)</a></li>
+          </ul>
+        </div>
+        <div class="platform">
+          <h3>Linux</h3>
+          <ul>
+            <li><a href="{{ dl }}Gekpull-linux-x64.AppImage">AppImage (x64)</a></li>
+            <li><a href="{{ dl }}Gekpull-linux-arm64.AppImage">AppImage (ARM64)</a></li>
+          </ul>
+          <p class="note">Make it executable (<code>chmod +x</code>), then run it. Serial ports usually need
+            membership of the <code>dialout</code> group (<code>uucp</code> on Arch).</p>
+        </div>
+      </div>
+      <p class="note">The builds aren't code-signed yet. On Windows, SmartScreen asks you to click
+        <strong>More info → Run anyway</strong>. On macOS, approve the app under
+        <strong>System Settings → Privacy &amp; Security</strong>.
+        Older versions and release notes: <a href="https://github.com/{{ site.repository }}/releases">all releases</a>.</p>
+    </div>
+  </section>
+
+  <section class="band alt">
+    <div class="wrap split">
+      <div>
+        <h2>Try it without hardware</h2>
+        <p class="sub">The simulator and the master run side by side in the same window.</p>
+        <ol class="steps">
+          <li>Open <strong>Simulator</strong>, keep TCP port 1502 and press <strong>Start</strong>. Unit 1 serves
+            100 registers; give some a value or a generator.</li>
+          <li>Select the connection in the tree, press <strong>Settings</strong>, choose <strong>Modbus TCP</strong>,
+            host <code>127.0.0.1</code>, port <code>1502</code>, then <strong>Connect</strong>.</li>
+          <li>The poll table fills. Set formats with the toolbar, open <strong>Graph</strong> and
+            <strong>Traffic</strong>, or double-click a row to write a value back to the simulator.</li>
+        </ol>
+        <h3>A script</h3>
+<pre><code>// log a meter's value whenever a poll reads a new one
+let last;
+on('poll', 'Meter', e =&gt; {
+  const v = value(e.poll, 0);
+  if (v !== last) log(now().toISOString(), v);
+  last = v;
+});</code></pre>
+        <h3>Connect an AI assistant</h3>
+<pre><code>claude mcp add --transport http gekpull http://127.0.0.1:5020/mcp</code></pre>
+      </div>
+      <div class="gallery">
+        <figure>
+          <img src="{{ '/images/graph.png' | relative_url }}" width="1280" height="760" alt="Real-time graph of several registers" loading="lazy">
+          <figcaption>Real-time graph of scaled values</figcaption>
+        </figure>
+        <figure>
+          <img src="{{ '/images/traffic.png' | relative_url }}" width="1280" height="760" alt="Traffic log with decoded Modbus frames" loading="lazy">
+          <figcaption>Traffic: frames from the master and the simulator, decoded</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <h2>Documentation</h2>
+      <p class="sub">The full specification: what Gekpull does, which Modbus standards it follows, and what's planned.</p>
+      <div class="buttons" style="justify-content:flex-start">
+        <a class="btn primary" href="{{ '/spec/' | relative_url }}">Open the specification</a>
+        <a class="btn" href="{{ '/spec/08-scripting.html' | relative_url }}">Script API</a>
+        <a class="btn" href="{{ '/spec/09-mcp-server.html' | relative_url }}">MCP tools</a>
+        <a class="btn" href="{{ '/spec/13-roadmap.html' | relative_url }}">Roadmap</a>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+  // Shows the latest version next to the buttons; the page works the same if this fails.
+  fetch('https://api.github.com/repos/{{ site.repository }}/releases/latest')
+    .then(r => r.ok ? r.json() : null)
+    .then(r => {
+      if (!r || !r.tag_name) return;
+      const el = document.getElementById('version');
+      const date = r.published_at ? new Date(r.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+      el.textContent = '';
+      const a = document.createElement('a');
+      a.href = r.html_url;
+      a.textContent = r.tag_name;
+      el.append('Latest: ', a, date ? ' · ' + date : '');
+    })
+    .catch(() => {});
+</script>

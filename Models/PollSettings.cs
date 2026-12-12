@@ -23,7 +23,7 @@ public sealed record PollRequest(
 }
 
 /// <summary>One successful read of poll <paramref name="PollId"/>. For coils/inputs, Values holds 0 or 1 per address.</summary>
-public sealed record PollResult(Guid PollId, DateTime Timestamp, ushort StartAddress, ushort[] Values);
+public sealed record PollResult(Guid PollId, DateTime Timestamp, ushort StartAddress, ushort[] Values, TimeSpan Elapsed = default);
 
 /// <summary>A failed read (timeout, CRC, exception response). PollId is null when the connection itself failed.</summary>
 public sealed record PollFailure(Guid? PollId, Exception Error);
@@ -56,7 +56,8 @@ public enum ProbeOutcome
 }
 
 /// <summary>Result of probing one slave ID during a bus scan.</summary>
-public sealed record ProbeResult(byte SlaveId, ProbeOutcome Outcome, string Detail, TimeSpan Elapsed, ushort[]? Values = null)
+public sealed record ProbeResult(byte SlaveId, ProbeOutcome Outcome, string Detail, TimeSpan Elapsed, ushort[]? Values = null,
+    string? Identity = null)
 {
     public bool Found => Outcome is ProbeOutcome.Response or ProbeOutcome.Exception;
 }

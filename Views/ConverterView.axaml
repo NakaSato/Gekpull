@@ -1,0 +1,124 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             x:Class="Gekpull.Views.ConverterView"
+             x:DataType="vm:ConverterViewModel">
+  <UserControl.Styles>
+      <Style Selector="Border.card">
+          <Setter Property="Padding" Value="14,12" />
+          <Setter Property="CornerRadius" Value="6" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+          <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+          <Setter Property="Margin" Value="0,0,0,12" />
+      </Style>
+      <Style Selector="TextBlock.h">
+          <Setter Property="FontWeight" Value="SemiBold" />
+          <Setter Property="FontSize" Value="15" />
+          <Setter Property="Margin" Value="0,0,0,4" />
+      </Style>
+      <Style Selector="TextBlock.k">
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="Opacity" Value="0.7" />
+          <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
+      <Style Selector="TextBlock.err">
+          <Setter Property="Foreground" Value="#E5484D" />
+          <Setter Property="FontSize" Value="12" />
+      </Style>
+      <Style Selector="SelectableTextBlock.out">
+          <Setter Property="FontFamily" Value="monospace" />
+          <Setter Property="VerticalAlignment" Value="Center" />
+      </Style>
+  </UserControl.Styles>
+  <ScrollViewer>
+    <StackPanel Margin="12,10" MaxWidth="900" HorizontalAlignment="Left">
+
+      <!-- value → registers -->
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="h" Text="Value → registers" />
+          <WrapPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,0">
+              <TextBlock Classes="k" Text="Value" />
+              <TextBox Text="{Binding ValueText}" Width="220" FontFamily="monospace"
+                       ToolTip.Tip="A decimal number, or 0x… for the raw bits" />
+            </StackPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,0">
+              <TextBlock Classes="k" Text="Format" />
+              <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" MinWidth="130" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Classes="k" Text="Byte order (32/64-bit)" />
+              <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding ByteOrder}" MinWidth="100" />
+            </StackPanel>
+          </WrapPanel>
+          <TextBlock Classes="err" Text="{Binding EncodeError}" IsVisible="{Binding EncodeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+            <TextBlock Classes="k" Text="Registers (hex)" />
+            <SelectableTextBlock Classes="out" Grid.Column="1" Text="{Binding RegistersHex}" FontWeight="SemiBold" />
+            <TextBlock Classes="k" Grid.Row="1" Text="Registers (decimal)" />
+            <SelectableTextBlock Classes="out" Grid.Row="1" Grid.Column="1" Text="{Binding RegistersDecimal}" />
+            <TextBlock Classes="k" Grid.Row="2" Text="Bytes on the wire" />
+            <SelectableTextBlock Classes="out" Grid.Row="2" Grid.Column="1" Text="{Binding WireBytes}" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- registers → value -->
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="h" Text="Registers → value" />
+          <WrapPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,0">
+              <TextBlock Classes="k" Text="Registers (hex, 1-4)" />
+              <TextBox Text="{Binding WordsText}" Width="260" FontFamily="monospace" PlaceholderText="4366 8000" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Classes="k" Text="Byte order" />
+              <ComboBox ItemsSource="{Binding ByteOrders}" SelectedItem="{Binding DecodeOrder}" MinWidth="100" />
+            </StackPanel>
+          </WrapPanel>
+          <TextBlock Classes="err" Text="{Binding DecodeError}" IsVisible="{Binding DecodeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <ItemsControl ItemsSource="{Binding Decoded}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:DecodedValue">
+                <Grid ColumnDefinitions="150,*" Margin="0,1">
+                  <TextBlock Classes="k" Text="{Binding Format}" />
+                  <SelectableTextBlock Classes="out" Grid.Column="1" Text="{Binding Value}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <!-- checksums -->
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="h" Text="Checksum (CRC / LRC)" />
+          <DockPanel>
+            <CheckBox DockPanel.Dock="Right" Content="Input is text" IsChecked="{Binding ChecksumIsText}" Margin="12,0,0,0"
+                      ToolTip.Tip="Checksum the characters you type instead of reading them as hex bytes" />
+            <TextBox Text="{Binding ChecksumInput}" FontFamily="monospace" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60"
+                     PlaceholderText="01 03 00 00 00 0A   or an ASCII frame :01030000000AF2" />
+          </DockPanel>
+          <TextBlock Classes="err" Text="{Binding ChecksumError}" IsVisible="{Binding ChecksumError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="4">
+            <TextBlock Classes="k" Text="Bytes" />
+            <SelectableTextBlock Classes="out" Grid.Column="1" Text="{Binding ByteCount}" />
+            <TextBlock Classes="k" Grid.Row="1" Text="CRC16 (Modbus RTU)" />
+            <SelectableTextBlock Classes="out" Grid.Row="1" Grid.Column="1" Text="{Binding Crc16Text}" FontWeight="SemiBold" />
+            <TextBlock Classes="k" Grid.Row="2" Text="LRC (Modbus ASCII)" />
+            <SelectableTextBlock Classes="out" Grid.Row="2" Grid.Column="1" Text="{Binding LrcText}" FontWeight="SemiBold" />
+            <TextBlock Classes="k" Grid.Row="3" Text="Sum (8-bit)" />
+            <SelectableTextBlock Classes="out" Grid.Row="3" Grid.Column="1" Text="{Binding Sum8Text}" />
+            <TextBlock Classes="k" Grid.Row="4" Text="XOR (8-bit)" />
+            <SelectableTextBlock Classes="out" Grid.Row="4" Grid.Column="1" Text="{Binding Xor8Text}" />
+          </Grid>
+          <TextBlock Text="{Binding FrameCheck}" FontSize="12" IsVisible="{Binding FrameCheck, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

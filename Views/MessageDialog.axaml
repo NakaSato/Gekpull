@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Gekpull.Views.MessageDialog"
+        Width="560" SizeToContent="Height" MaxHeight="600" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="16">
+        <TextBlock x:Name="Heading" DockPanel.Dock="Top" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" Margin="0,0,0,8" />
+        <Button DockPanel.Dock="Bottom" Content="OK" HorizontalAlignment="Right" Margin="0,12,0,0" Click="OnOk"
+                IsDefault="True" IsCancel="True" />
+        <ScrollViewer MaxHeight="420">
+            <SelectableTextBlock x:Name="Body" TextWrapping="Wrap" FontFamily="monospace" FontSize="12" />
+        </ScrollViewer>
+    </DockPanel>
+</Window>

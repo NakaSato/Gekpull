@@ -22,6 +22,17 @@ public enum ConnectionKind
 /// <summary>The framing of the bytes on the wire, which decides checksum and header handling.</summary>
 public enum FrameProtocol { Rtu, Ascii, Tcp }
 
+/// <summary>RS-485 direction control by RTS, for adapters without automatic direction switching (spec 14 §8, MT-4).</summary>
+public enum RtsControl
+{
+    /// <summary>RTS is left alone (the adapter switches direction itself).</summary>
+    Off,
+    /// <summary>RTS high while a frame is sent, low to receive (the usual wiring).</summary>
+    HighWhileSending,
+    /// <summary>RTS low while a frame is sent, high to receive (inverted adapters).</summary>
+    LowWhileSending,
+}
+
 /// <summary>Modbus read function used by a poll.</summary>
 public enum PollFunction : byte
 {
@@ -43,7 +54,8 @@ public sealed record ConnectionSettings(
     StopBits StopBits = StopBits.One,
     string? Host = null,
     int TcpPort = 502,
-    int InterFrameDelayMs = 0)
+    int InterFrameDelayMs = 0,
+    RtsControl Rts = RtsControl.Off)
 {
     /// <summary>
     /// Slave 0 is a broadcast on serial lines (RTU/ASCII, also tunnelled over TCP/UDP): nobody answers.
@@ -71,7 +83,7 @@ public sealed record ConnectionSettings(
     public string Describe() => Kind switch
     {
         ConnectionKind.RtuSerial or ConnectionKind.AsciiSerial =>
-            $"{(Kind == ConnectionKind.RtuSerial ? "RTU" : "ASCII")} {PortName} {BaudRate} {SerialFormat}",
+            $"{(Kind == ConnectionKind.RtuSerial ? "RTU" : "ASCII")} {PortName} {BaudRate} {SerialFormat}{RtsText(Rts)}",
         ConnectionKind.Tcp => $"TCP {Host}:{TcpPort}",
         ConnectionKind.Udp => $"UDP {Host}:{TcpPort}",
         ConnectionKind.RtuOverTcp => $"RTU over TCP {Host}:{TcpPort}",
@@ -80,6 +92,14 @@ public sealed record ConnectionSettings(
 
     /// <summary>e.g. "8N1", "7E1", "8N2".</summary>
     public string SerialFormat => $"{DataBits}{Parity.ToString()[0]}{StopBitsText(StopBits)}";
+
+    /// <summary>" · RTS" or " · RTS inverted" when direction control is on.</summary>
+    public static string RtsText(RtsControl r) => r switch
+    {
+        RtsControl.HighWhileSending => " · RTS",
+        RtsControl.LowWhileSending => " · RTS inverted",
+        _ => "",
+    };
 
     public static string StopBitsText(StopBits s) => s switch
     {

@@ -60,6 +60,9 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Minimum gap (ms) after a transaction before the next request, 0-1000: for slow devices and RS-485 turnaround.</summary>
     [ObservableProperty] public partial int InterFrameDelayMs { get; set; }
+    /// <summary>RS-485 direction control by RTS (serial only).</summary>
+    [ObservableProperty][NotifyPropertyChangedFor(nameof(Description))] public partial RtsControl Rts { get; set; }
+    public RtsControl[] RtsChoices { get; } = Enum.GetValues<RtsControl>();
 
     /// <summary>Blocks every device write on this connection (UI, scripts, Send Packet). Can change while connected.</summary>
     [ObservableProperty]
@@ -97,7 +100,7 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>The connection described by the current fields.</summary>
     public ConnectionSettings CurrentSettings => new(ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits, Host.Trim(), TcpPort,
-        Math.Clamp(InterFrameDelayMs, 0, 1000));
+        Math.Clamp(InterFrameDelayMs, 0, 1000), Rts);
 
     /// <summary>e.g. "RTU /dev/cu.usbserial 9600 8N1", with " · read-only" when writes are blocked.</summary>
     public string Description => CurrentSettings.Describe() + (IsReadOnly ? " · read-only" : "");
@@ -167,7 +170,7 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
     private Task DisconnectAsync() => Service.StopAsync();
 
     public WorkspaceConnection ToModel() => new(Name, ConnectionKind, PortName, BaudRate, Parity, DataBits, StopBits,
-        Host, TcpPort, TimeoutMs, [.. Polls.Select(p => p.ToModel())], InterFrameDelayMs, IsReadOnly);
+        Host, TcpPort, TimeoutMs, [.. Polls.Select(p => p.ToModel())], InterFrameDelayMs, IsReadOnly, Rts);
 
     /// <summary>Applies saved settings (the connection must be closed) and creates its polls.</summary>
     public void Apply(WorkspaceConnection m)
@@ -183,6 +186,7 @@ public partial class ConnectionViewModel : ViewModelBase, IAsyncDisposable
         TimeoutMs = m.TimeoutMs;
         InterFrameDelayMs = m.InterFrameDelayMs;
         IsReadOnly = m.ReadOnly;
+        Rts = m.Rts;
         if (m.PortName is { } port)
         {
             if (!Ports.Contains(port))

@@ -108,6 +108,12 @@
         <ComboBox AutomationProperties.Name="Stop bits" ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="80"
                   IsEnabled="{Binding !IsRunning}" />
       </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsSerial}">
+        <TextBlock Text="RS-485 RTS" />
+        <ComboBox AutomationProperties.Name="RS-485 RTS" ItemsSource="{Binding RtsChoices}" SelectedItem="{Binding Rts}" MinWidth="120"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding !IsRunning}"
+                  ToolTip.Tip="Direction control for RS-485 adapters that don't switch on their own: RTS is set to transmit while each answer is sent, then back to receive." />
+      </StackPanel>
 
       <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
         <Button Content="Start" Command="{Binding StartCommand}" Classes="accent" />

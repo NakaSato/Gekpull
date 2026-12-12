@@ -112,6 +112,14 @@ public sealed class GekpullTools(MainViewModel main)
         _ => throw new McpException("stopBits must be 1, 1.5 or 2"),
     };
 
+    internal static RtsControl ParseRts(string r) => r.Trim().ToLowerInvariant() switch
+    {
+        "off" or "none" => RtsControl.Off,
+        "high" or "on" => RtsControl.HighWhileSending,
+        "low" or "inverted" => RtsControl.LowWhileSending,
+        _ => throw new McpException($"Unknown rts '{r}'. Use off, high or low."),
+    };
+
     private static PollFunction ParseFunction(string f) => f.Trim().ToLowerInvariant() switch
     {
         "1" or "01" or "fc01" or "coils" or "coil" => PollFunction.Coils,
@@ -178,7 +186,8 @@ public sealed class GekpullTools(MainViewModel main)
         [Description("Serial data bits: 7 or 8.")] int? dataBits = null,
         [Description("Serial stop bits: 1, 1.5 or 2.")] double? stopBits = null,
         [Description("Read function: 1/coils, 2/discrete, 3/holding (default), 4/input.")] string? function = null,
-        [Description("Response timeout in ms, 50-30000.")] int? timeoutMs = null) =>
+        [Description("Response timeout in ms, 50-30000.")] int? timeoutMs = null,
+        [Description("Serial RS-485 direction control by RTS: off (adapter switches itself), high (RTS high while sending) or low (inverted).")] string? rts = null) =>
         Ui(async () =>
         {
             if (startAddress is < 0 or > 65535) throw new McpException("startAddress must be 0-65535");
@@ -197,6 +206,7 @@ public sealed class GekpullTools(MainViewModel main)
             if (slaveId is { } sid && (sid < 0 || sid > maxSlave)) throw new McpException($"slaveId must be 0-{maxSlave}");
             Parity? par = parity is null ? null : ParseParity(parity);
             StopBits? sb = stopBits is { } sbv ? ParseStopBits(sbv) : null;
+            RtsControl? rtsMode = rts is null ? null : ParseRts(rts);
 
             // poll: named (create if new), else the active poll if it belongs here, else the first, else a new one
             ModbusPollViewModel target = poll is not null
@@ -222,6 +232,7 @@ public sealed class GekpullTools(MainViewModel main)
             if (par is { } pv) conn.Parity = pv;
             if (dataBits is { } db) conn.DataBits = db;
             if (sb is { } sbs) conn.StopBits = sbs;
+            if (rtsMode is { } rm) conn.Rts = rm;
             if (host is not null) conn.Host = host;
             if (tcpPort is { } tp) conn.TcpPort = tp;
             if (timeoutMs is { } to) conn.TimeoutMs = to;

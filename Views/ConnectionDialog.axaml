@@ -36,7 +36,7 @@
         </Grid>
 
         <!-- serial -->
-        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+        <Grid Classes="form" ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
               IsVisible="{Binding IsSerial}" IsEnabled="{Binding IsClosed}">
             <TextBlock Classes="label" Text="Serial port" />
             <DockPanel Grid.Column="1">
@@ -53,6 +53,10 @@
             <TextBlock Grid.Row="4" Classes="label" Text="Stop bits" />
             <ComboBox AutomationProperties.Name="Stop bits" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding StopBitsOptions}" SelectedItem="{Binding StopBits}"
                       ItemTemplate="{StaticResource EnumLabel}" />
+            <TextBlock Grid.Row="5" Classes="label" Text="RS-485 RTS" />
+            <ComboBox AutomationProperties.Name="RS-485 RTS" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding RtsChoices}" SelectedItem="{Binding Rts}"
+                      ItemTemplate="{StaticResource EnumLabel}"
+                      ToolTip.Tip="Direction control for RS-485 adapters that don't switch on their own: RTS is set to transmit while each request is sent, then back to receive. Leave Off for adapters with automatic direction control." />
         </Grid>
 
         <!-- network -->

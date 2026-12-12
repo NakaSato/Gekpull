@@ -142,6 +142,9 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
     [ObservableProperty] public partial Parity Parity { get; set; } = Parity.None;
     [ObservableProperty] public partial int DataBits { get; set; } = 8;
     [ObservableProperty] public partial StopBits StopBits { get; set; } = StopBits.One;
+    /// <summary>RS-485 direction control by RTS on serial transports.</summary>
+    [ObservableProperty] public partial RtsControl Rts { get; set; }
+    public RtsControl[] RtsChoices { get; } = Enum.GetValues<RtsControl>();
 
     public bool IsSerial => SimulatorSettings.IsSerialTransport(Transport);
     public bool IsNetwork => !IsSerial;
@@ -215,6 +218,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
             Parity = Parity,
             DataBits = DataBits,
             StopBits = StopBits,
+            Rts = Rts,
             Slaves = Slaves.Select(s => new SimSlave(s.UnitId, s.Store)).ToArray(),
         };
         try
@@ -348,7 +352,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
     // ---------- workspace ----------
 
     public WorkspaceSimulator ToModel() => new(Transport, BindAddress, TcpPort, PortName, BaudRate, Parity, DataBits, StopBits,
-        IsRunning, [.. Slaves.Select(s => s.ToModel())], Name == DefaultName ? null : Name);
+        IsRunning, [.. Slaves.Select(s => s.ToModel())], Name == DefaultName ? null : Name, Rts);
 
     /// <summary>Replaces the simulator's settings and slaves with saved ones; starts it if it was running when saved.</summary>
     public async Task ApplyAsync(WorkspaceSimulator m)
@@ -367,6 +371,7 @@ public partial class SimulatorViewModel : ViewModelBase, IDocument, IAsyncDispos
         Parity = m.Parity;
         DataBits = m.DataBits;
         StopBits = m.StopBits;
+        Rts = m.Rts;
         if (m.PortName is { } port)
         {
             if (!Ports.Contains(port))

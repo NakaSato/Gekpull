@@ -29,6 +29,8 @@ public sealed record SimulatorSettings
     public Parity Parity { get; init; } = Parity.None;
     public int DataBits { get; init; } = 8;
     public StopBits StopBits { get; init; } = StopBits.One;
+    /// <summary>RS-485 direction control by RTS on serial transports.</summary>
+    public RtsControl Rts { get; init; } = RtsControl.Off;
     public IReadOnlyList<SimSlave> Slaves { get; init; } = [];
 
     public bool IsSerial => IsSerialTransport(Transport);
@@ -50,7 +52,7 @@ public sealed record SimulatorSettings
         SimTransport.RtuOverTcp => $"RTU over TCP {BindAddress}:{TcpPort}",
         SimTransport.RtuOverUdp => $"RTU over UDP {BindAddress}:{TcpPort}",
         _ => $"{(Transport == SimTransport.Ascii ? "ASCII" : "RTU")} {PortName} {BaudRate} {DataBits}{Parity.ToString()[0]}" +
-             (StopBits == StopBits.OnePointFive ? "1.5" : ((int)StopBits).ToString()),
+             (StopBits == StopBits.OnePointFive ? "1.5" : ((int)StopBits).ToString()) + ConnectionSettings.RtsText(Rts),
     };
 }
 
@@ -397,6 +399,10 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             WriteTimeout = 1000,
         };
         port.Open();
+        RtsDirection.SetIdle(port, s.Rts); // listen until we answer
+        var line = new SerialLine(port);
+        double bitsPerChar = SerialTiming.BitsPerChar(s.DataBits, s.Parity, s.StopBits);
+        void Send(byte[] reply) => RtsDirection.Send(line, s.Rts, reply, 0, reply.Length, bitsPerChar, s.BaudRate);
         // No ct.Register(port.Close): closing a SerialPort from another thread while Read is pending can block
         // (macOS), and Cancel() would block with it. The short ReadTimeout lets this loop see the token instead.
         Log(TrafficKind.Info, $"Simulator serving {s.Describe()}, unit IDs {UnitList(s)}");
@@ -417,7 +423,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
                 // ASCII frames only end at CRLF (the 1 s inter-character timeout is not enforced).
                 if (rx.Count > 0 && s.Framing == FrameProtocol.Rtu)
                 {
-                    ServeSerialFrame(port, FrameProtocol.Rtu, slaves, [.. rx], ct);
+                    ServeSerialFrame(Send, FrameProtocol.Rtu, slaves, [.. rx], ct);
                     rx.Clear();
                 }
                 continue;
@@ -427,7 +433,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             {
                 var frame = rx.GetRange(0, len).ToArray();
                 rx.RemoveRange(0, len);
-                ServeSerialFrame(port, s.Framing, slaves, frame, ct);
+                ServeSerialFrame(Send, s.Framing, slaves, frame, ct);
             }
             if (rx.Count > 1024)
                 rx.Clear(); // noise
@@ -458,7 +464,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
     /// <summary>3.5 characters of silence end a frame; at least 20 ms, since OS serial timeouts are coarse.</summary>
     private static int SilenceMs(int baud) => Math.Max(20, (int)Math.Ceiling(3.5 * 11 * 1000.0 / Math.Max(baud, 300)));
 
-    private void ServeSerialFrame(SerialPort port, FrameProtocol p, Dictionary<byte, SlaveDataStore> slaves, byte[] frame,
+    private void ServeSerialFrame(Action<byte[]> send, FrameProtocol p, Dictionary<byte, SlaveDataStore> slaves, byte[] frame,
         CancellationToken ct)
     {
         var (reply, delay) = Answer(p, frame, slaves);
@@ -466,7 +472,7 @@ public sealed class ModbusSimulatorService : IAsyncDisposable
             return;
         if (delay > 0 && ct.WaitHandle.WaitOne(delay))
             return; // stopping
-        port.Write(reply, 0, reply.Length);
+        send(reply);
         Traffic?.Invoke(this, new TrafficEntry(DateTime.Now, TrafficKind.Tx, reply, Protocol: p));
     }
 

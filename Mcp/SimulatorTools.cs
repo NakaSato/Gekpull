@@ -41,6 +41,7 @@ public sealed class SimulatorTools(MainViewModel main)
         [Description("RTU: None, Even or Odd.")] string? parity = null,
         [Description("RTU: 7 or 8.")] int? dataBits = null,
         [Description("RTU: 1 or 2.")] int? stopBits = null,
+        [Description("Serial RS-485 direction control by RTS: off, high (RTS high while sending) or low (inverted).")] string? rts = null,
         [Description("Simulator network name (default: the first network).")] string? network = null) =>
         Ui(async () =>
         {
@@ -77,6 +78,7 @@ public sealed class SimulatorTools(MainViewModel main)
                 sim.DataBits = db is 7 or 8 ? db : throw new McpException("dataBits must be 7 or 8");
             if (stopBits is { } sb)
                 sim.StopBits = sb switch { 1 => StopBits.One, 2 => StopBits.Two, _ => throw new McpException("stopBits must be 1 or 2") };
+            if (rts is not null) sim.Rts = GekpullTools.ParseRts(rts);
 
             sim.Start();
             if (!sim.IsRunning)

@@ -53,6 +53,30 @@ defaults to 8N1 because most field devices ship with it. The user can choose eit
   - Passive monitoring (phase 5) splits frames by content and marks timing as approximate; see
     [14 §2–3](14-serial-monitoring.md#2-framing-on-a-monitored-line).
 
+### 2.2a RS-485 direction control (RTS)
+
+Most USB-RS-485 adapters switch between transmit and receive on their own. For those that don't, the serial
+connection (Connection dialog) and the serial simulator have an **RS-485 RTS** setting (MT-4):
+
+| Setting | RTS while sending | RTS while receiving |
+|---------|-------------------|---------------------|
+| Off (default) | left alone | left alone |
+| High while sending | high | low |
+| Low while sending | low | high (inverted adapters) |
+
+- RTS is set to "receive" as soon as the port opens, to "transmit" just before each frame is written (master requests,
+  Send Packet, simulator answers), and back to "receive" once the frame has left the line.
+- The OS gives no "last bit sent" event, so the release waits until the driver's buffer is empty **and** the frame's
+  wire time plus one character has passed since the write began (`RtsDirection`). The last few milliseconds are
+  spun rather than slept, because `Thread.Sleep` can overshoot by 15 ms on Windows.
+- Limits: the timing is the OS's and the adapter's. A device that answers within a millisecond or two of the request
+  may still lose its first byte; use an adapter with automatic direction control for those. Adapters that echo the
+  transmitted frame back to the receiver are not handled (no echo suppression).
+- A port with no RTS line (virtual, Bluetooth, pseudo-terminal) refuses the setting: connecting or starting fails
+  with "*port* can't drive RTS … Set RS-485 RTS to Off for this port."
+- The description reads e.g. `RTU COM3 9600 8N1 · RTS` (`· RTS inverted` for the low mode). Saved in the workspace
+  per connection and simulator network; MCP `start_polling` and `sim_start` take `rts` (off, high, low).
+
 ### 2.3 ASCII
 
 - Frames start with `:` and end with CR LF. The address, PDU and LRC are sent as uppercase hex pairs.

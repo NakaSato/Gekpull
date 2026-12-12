@@ -42,7 +42,7 @@ public sealed record Workspace(int Version, WorkspaceConnection[] Connections, W
 
 public sealed record WorkspaceConnection(
     string Name, ConnectionKind Kind, string? PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits,
-    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false);
+    string Host, int TcpPort, int TimeoutMs, WorkspacePoll[] Polls, int InterFrameDelayMs = 0, bool ReadOnly = false, RtsControl Rts = RtsControl.Off);
 
 public sealed record WorkspacePoll(
     string Name, byte SlaveId, PollFunction Function, ushort StartAddress, ushort Count, int IntervalMs, bool IsActive,
@@ -59,7 +59,7 @@ public sealed record WorkspaceRegister(
 /// <summary>The slave simulator: transport, slaves and their registers. Absent in files saved before 0.3; then the simulator is left as it is.</summary>
 public sealed record WorkspaceSimulator(
     SimTransport Transport, string BindAddress, int TcpPort, string? PortName, int BaudRate, Parity Parity, int DataBits,
-    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null);
+    StopBits StopBits, bool Running, WorkspaceSimSlave[] Slaves, string? Name = null, RtsControl Rts = RtsControl.Off);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(

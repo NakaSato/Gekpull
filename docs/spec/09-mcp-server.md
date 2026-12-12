@@ -55,6 +55,7 @@ always shows what the AI did**.
 | `sim_set_register` | set a value, optionally with format, string length, byte order, name |
 | `sim_set_generator` | attach a ramp, sine, random or easing generator |
 | `sim_set_identity` | FC43/14 objects, FC17 server ID and run indicator, FC07 status byte |
+| `sim_set_bits` | switch coils or discrete inputs on or off |
 | `sim_set_faults` | response delay, drop 1 in N, forced exception (optionally for an address range), corrupt checksum |
 | `sim_get_counters` | identity, FC08/FC11 counters, listen-only flag, files written (read-only) |
 

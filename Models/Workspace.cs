@@ -68,7 +68,8 @@ public sealed record WorkspaceSimSlave(
 /// <summary>A simulator register that isn't all defaults: its raw word, how it's shown, and its generator.</summary>
 public sealed record WorkspaceSimRegister(
     ushort Address, ushort Raw = 0, string? Name = null, DataFormat Format = DataFormat.UInt16,
-    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null, int? Length = null);
+    ByteOrder ByteOrder = ByteOrder.ABCD, GeneratorSettings? Generator = null, int? Length = null,
+    string? Comment = null, string? Foreground = null, string? Background = null);
 
 /// <summary>A register plotted on the Graph page, by connection and poll name.</summary>
 public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address);

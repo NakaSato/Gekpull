@@ -58,6 +58,7 @@ It serves the codes marked ✔ in the S column of [01 §3](01-standards-and-conf
 
 Each holding and input register has a row:
 - name;
+- comment, text colour and background (the master table's swatches, or `#RRGGBB`/`#AARRGGBB`);
 - format (any of the 19, see [06](06-data-formats-and-addressing.md));
 - byte order;
 - string length;
@@ -67,9 +68,13 @@ Each holding and input register has a row:
 A multi-word format owns the rows after it, which are shown as continuation rows. A value is typed in the row's format,
 or as hex.
 
-Planned (phase 4): comment and colours per row, as in the master table; coil and discrete input editing in a bit grid.
+### 3.2 Coils and discrete inputs
 
-### 3.2 Master writes
+The **Coils (0x)** and **Discrete inputs (1x)** tabs show a grid of switches, 16 a row, labelled with the address in
+the current address mode. Clicking one switches it. Master writes (FC05/15) show at once. MCP `sim_set_bits` sets
+them too.
+
+### 3.3 Master writes
 
 - Writes from a master change the store and are shown at once.
 - A register with a generator keeps it: the generator overwrites the master's value on its next tick (100 ms).

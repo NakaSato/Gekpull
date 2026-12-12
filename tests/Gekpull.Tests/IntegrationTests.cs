@@ -665,6 +665,44 @@ public sealed class IntegrationTests : IAsyncDisposable
         await Until(() => Poll.OkCount > 0, "polls recover", 5000);
     }
 
+    [AvaloniaFact]
+    public async Task Bit_grid_and_master_see_the_same_coils()
+    {
+        await StartBenchAsync();
+        Unit1.TableIndex = 2;
+        Assert.True(Unit1.IsBitTable);
+        Assert.Same(Unit1.CoilRows, Unit1.BitRows);
+        Assert.Equal(7, Unit1.CoilRows.Count); // 100 bits, 16 a row
+        Assert.Equal(4, Unit1.CoilRows[^1].Bits.Length);
+
+        Unit1.CoilRows[0].Bits[3].IsOn = true; // clicked in the grid
+        Assert.Equal(new ushort[] { 0, 0, 0, 1 }, await Conn.Service.ReadOnceAsync(1, PollFunction.Coils, 0, 4));
+
+        Assert.Null(await Conn.Service.WriteAsync(new WriteRequest(1, true, 20, [1]))); // FC05 from the master
+        await Until(() => Unit1.CoilRows[1].Bits[4].IsOn, "master write shows in the grid");
+
+        Unit1.TableIndex = 3;
+        Assert.Same(Unit1.DiscreteRows, Unit1.BitRows);
+        Unit1.DiscreteRows[0].Bits[1].IsOn = true;
+        Assert.Equal(new ushort[] { 0, 1 }, await Conn.Service.ReadOnceAsync(1, PollFunction.DiscreteInputs, 0, 2));
+
+        // comments and colours on simulator registers are saved
+        var row = Unit1.HoldingRows[4];
+        row.Comment = "Setpoint";
+        row.SetForegroundCommand.Execute("#2563EB");
+        row.SetBackgroundCommand.Execute("");
+        var saved = _vm.Simulator.ToModel().Slaves[0];
+        var reg = saved.Holding.Single(r => r.Address == 4);
+        Assert.Equal(("Setpoint", "#2563EB", (string?)null), (reg.Comment, reg.Foreground, reg.Background));
+        Assert.Equal([3, 20], saved.Coils!);
+        Assert.Equal([1], saved.DiscreteInputs!);
+
+        var copy = new SimSlaveViewModel(9, 100);
+        copy.Apply(saved);
+        Assert.Equal("Setpoint", copy.HoldingRows[4].Comment);
+        Assert.True(copy.CoilRows[1].Bits[4].IsOn);
+    }
+
     /// <summary>A serial-to-Ethernet gateway in transparent mode: RTU frames over TCP, answered by the slave engine.</summary>
     private sealed class RtuGateway : IAsyncDisposable
     {

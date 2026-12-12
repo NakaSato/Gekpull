@@ -56,6 +56,20 @@ public partial class SimRegisterViewModel : ViewModelBase
 
     [ObservableProperty] public partial ByteOrder ByteOrder { get; set; } = ByteOrder.ABCD;
 
+    [ObservableProperty] public partial string? Comment { get; set; }
+
+    /// <summary>Row text colour, "#RRGGBB" (null = theme default).</summary>
+    [ObservableProperty] public partial string? Foreground { get; set; }
+
+    /// <summary>Row background, "#AARRGGBB" (null = none).</summary>
+    [ObservableProperty] public partial string? Background { get; set; }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void SetForeground(string? color) => Foreground = string.IsNullOrEmpty(color) ? null : color;
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void SetBackground(string? color) => Background = string.IsNullOrEmpty(color) ? null : color;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RawHex))]
     public partial ushort Raw { get; set; }
@@ -79,9 +93,12 @@ public partial class SimRegisterViewModel : ViewModelBase
     public WorkspaceSimRegister? ToModel(ushort raw)
     {
         var m = new WorkspaceSimRegister(Address, raw, string.IsNullOrWhiteSpace(Name) ? null : Name, Format, ByteOrder,
-            HasGenerator ? Generator : null, IsString ? StringLength : null);
+            HasGenerator ? Generator : null, IsString ? StringLength : null,
+            string.IsNullOrWhiteSpace(Comment) ? null : Comment, NullIfBlank(Foreground), NullIfBlank(Background));
         return m == new WorkspaceSimRegister(Address) ? null : m;
     }
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     public string TableText => Table == SimTable.InputRegisters ? "Input register (3x)" : "Holding register (4x)";
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"Reg {AddressText}" : Name;

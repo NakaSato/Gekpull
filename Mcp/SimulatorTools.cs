@@ -261,6 +261,32 @@ public sealed class SimulatorTools(SimulatorViewModel sim)
         return Identity(s);
     });
 
+    [McpServerTool(Name = "sim_set_bits")]
+    [Description("Switch coils (0x) or discrete inputs (1x) of a simulated slave on or off, starting at an address, and " +
+                 "return which bits of the table are on. Changes only the simulator.")]
+    public Task<string> SetBits(
+        [Description("Unit ID of the simulated slave.")] int unitId,
+        [Description("coils or discrete.")] string table,
+        [Description("First address (0-based).")] int address,
+        [Description("Values from that address on, e.g. [true, false, true].")] bool[] values) => Ui(() =>
+    {
+        var s = Slave(unitId);
+        var bits = table.Trim().ToLowerInvariant() switch
+        {
+            "coils" or "coil" or "0x" => s.Store.Coils,
+            "discrete" or "discreteinputs" or "discrete_inputs" or "inputs" or "1x" => s.Store.DiscreteInputs,
+            _ => throw new McpException($"Unknown table '{table}': use coils or discrete."),
+        };
+        if (values.Length == 0 || address < 0 || address + values.Length > bits.Count)
+            throw new McpException($"Addresses {address}..{address + values.Length - 1} are outside 0..{bits.Count - 1}.");
+        bits.Set(address, values);
+        s.RefreshBits();
+        sim.SelectedSlave = s;
+        var on = bits.Snapshot(0, bits.Count).Select((b, i) => b ? i : -1).Where(i => i >= 0).ToArray();
+        sim.Status = $"[MCP] unit {unitId} {bits.Table}: {values.Length} bit(s) set from {address}";
+        return on.Length == 0 ? $"Unit {unitId} {bits.Table}: all off" : $"Unit {unitId} {bits.Table} on: {string.Join(", ", on)}";
+    });
+
     [McpServerTool(Name = "sim_set_faults")]
     [Description("Make a simulated slave misbehave, to test how a master copes: delay its answers, drop 1 request in N, " +
                  "answer with a forced exception (for an address range, or every request), or corrupt the CRC/LRC of its " +

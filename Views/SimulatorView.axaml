@@ -10,6 +10,22 @@
     </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
+    <Style Selector="Button.swatch">
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="Margin" Value="0,0,3,3" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="Button.swatch > Border">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="Button.swatch TextBlock">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
     <Style Selector="StackPanel.field">
       <Setter Property="Margin" Value="0,0,12,8" />
       <Setter Property="Spacing" Value="4" />
@@ -134,6 +150,8 @@
           <TabStrip SelectedIndex="{Binding TableIndex}">
             <TabStripItem Content="Holding registers (4x)" />
             <TabStripItem Content="Input registers (3x)" />
+            <TabStripItem Content="Coils (0x)" />
+            <TabStripItem Content="Discrete inputs (1x)" />
           </TabStrip>
           <TextBlock Grid.Column="1" Text="{Binding FaultSummary}" Foreground="#D97706" VerticalAlignment="Center"
                      Margin="12,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FaultSummary}" />
@@ -206,7 +224,7 @@
         </Grid>
 
         <!-- Row editor -->
-        <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10">
+        <Border DockPanel.Dock="Right" Classes="panel" Width="260" Margin="8,0,0,0" Padding="10" IsVisible="{Binding IsRegisterTable}">
           <Panel>
             <TextBlock Text="Select a register to name it, set its format and value, or attach a generator."
                        TextWrapping="Wrap" Opacity="0.6"
@@ -217,6 +235,35 @@
                 <TextBlock Text="{Binding TableText}" Opacity="0.6" FontSize="12" />
                 <TextBlock Text="Name" />
                 <TextBox Text="{Binding Name}" PlaceholderText="e.g. Tank level" />
+                <TextBlock Text="Comment" />
+                <TextBox Text="{Binding Comment}" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Notes about this register" />
+                <TextBlock Text="Text colour · background" />
+                <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.TextColors}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                              Command="{Binding $parent[ItemsControl].((vm:SimRegisterViewModel)DataContext).SetForegroundCommand}">
+                        <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                          <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ItemsControl ItemsSource="{x:Static vm:RegisterItemViewModel.BackgroundColors}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Button Classes="swatch" CommandParameter="{Binding}" ToolTip.Tip="{Binding}"
+                              Command="{Binding $parent[ItemsControl].((vm:SimRegisterViewModel)DataContext).SetBackgroundCommand}">
+                        <Border Background="{Binding Converter={x:Static views:ColorBrushes.Swatch}}">
+                          <TextBlock Text="∅" IsVisible="{Binding Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                        </Border>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <TextBlock Text="Format" />
                 <ComboBox ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" HorizontalAlignment="Stretch"
                           IsEnabled="{Binding !IsContinuation}" />
@@ -249,15 +296,57 @@
           </Panel>
         </Border>
 
-        <!-- Register table -->
-        <Border Classes="panel">
+        <Panel>
+        <!-- Coils / discrete inputs: a grid of switches -->
+        <Border Classes="panel" IsVisible="{Binding IsBitTable}">
           <DockPanel>
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="74,150,80,*,210" Margin="12,6">
+            <TextBlock DockPanel.Dock="Top" Margin="12,8" Opacity="0.7" TextWrapping="Wrap"
+                       Text="Click a bit to switch it. Masters see the change at their next read; writes from a master show here." />
+            <ListBox ItemsSource="{Binding BitRows}">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="12,2" />
+                  <Setter Property="Background" Value="Transparent" />
+                </Style>
+                <Style Selector="ToggleButton.bit">
+                  <Setter Property="Width" Value="50" />
+                  <Setter Property="Height" Value="28" />
+                  <Setter Property="Margin" Value="0,0,3,0" />
+                  <Setter Property="VerticalContentAlignment" Value="Center" />
+                  <Setter Property="Padding" Value="0" />
+                  <Setter Property="FontSize" Value="12" />
+                  <Setter Property="HorizontalContentAlignment" Value="Center" />
+                </Style>
+              </ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SimBitRowViewModel">
+                  <ItemsControl ItemsSource="{Binding Bits}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SimBitViewModel">
+                        <ToggleButton Classes="bit" IsChecked="{Binding IsOn}" Content="{Binding AddressText}"
+                                      ToolTip.Tip="{Binding IsOn, StringFormat='On: {0}'}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <!-- Register table -->
+        <Border Classes="panel" IsVisible="{Binding IsRegisterTable}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="74,150,80,2*,170,*" Margin="12,6">
               <TextBlock Grid.Column="0" Text="Address" FontWeight="SemiBold" />
               <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" />
               <TextBlock Grid.Column="2" Text="Format" FontWeight="SemiBold" />
               <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
               <TextBlock Grid.Column="4" Text="Generator" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="5" Text="Comment" FontWeight="SemiBold" />
             </Grid>
             <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" DoubleTapped="OnRowDoubleTapped">
               <ListBox.Styles>
@@ -285,8 +374,10 @@
               </ListBox.Styles>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="vm:SimRegisterViewModel">
-                  <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2">
-                    <Grid ColumnDefinitions="74,150,80,*,210">
+                  <Border Classes="row" Classes.continuation="{Binding IsContinuation}" Padding="12,2"
+                          Background="{Binding Background, Converter={x:Static views:ColorBrushes.FromHex}}">
+                    <Grid ColumnDefinitions="74,150,80,2*,170,*"
+                          TextElement.Foreground="{Binding Foreground, Converter={x:Static views:ColorBrushes.FromHex}}">
                       <TextBlock Grid.Column="0" Text="{Binding AddressText}" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="{Binding Format}" Opacity="0.6" VerticalAlignment="Center" />
@@ -296,6 +387,8 @@
                                  Text="{Binding GeneratorSummary}" Opacity="0.5"
                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                  ToolTip.Tip="Double-click a row to edit its generator" />
+                      <TextBlock Grid.Column="5" Text="{Binding Comment}" Opacity="0.75" TextTrimming="CharacterEllipsis"
+                                 VerticalAlignment="Center" ToolTip.Tip="{Binding Comment}" />
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -303,6 +396,7 @@
             </ListBox>
           </DockPanel>
         </Border>
+        </Panel>
       </DockPanel>
       </Panel>
     </Panel>

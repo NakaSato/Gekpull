@@ -151,10 +151,54 @@ public partial class SimSlaveViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(Summary))]
     public partial int RegisterCount { get; set; }
 
-    /// <summary>0 = Holding registers (4x), 1 = Input registers (3x).</summary>
+    /// <summary>0 = Holding registers (4x), 1 = Input registers (3x), 2 = Coils (0x), 3 = Discrete inputs (1x).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Rows), nameof(Table))]
+    [NotifyPropertyChangedFor(nameof(Rows), nameof(Table), nameof(IsBitTable), nameof(IsRegisterTable), nameof(BitRows))]
     public partial int TableIndex { get; set; }
+
+    public bool IsBitTable => TableIndex >= 2;
+    public bool IsRegisterTable => !IsBitTable;
+
+    /// <summary>The coil or discrete-input grid, 16 bits a row.</summary>
+    public ObservableCollection<SimBitRowViewModel> BitRows => TableIndex == 3 ? DiscreteRows : CoilRows;
+
+    public ObservableCollection<SimBitRowViewModel> CoilRows { get; } = [];
+    public ObservableCollection<SimBitRowViewModel> DiscreteRows { get; } = [];
+
+    private void SyncBits(SimPointSource<bool> store, ObservableCollection<SimBitRowViewModel> rows)
+    {
+        int n = RegisterCount;
+        int rowCount = (n + 15) / 16;
+        if (rows.Count == rowCount && rows.Count > 0 && rows[^1].Bits.Length == n - (rowCount - 1) * 16)
+        {
+            RefreshBits(store, rows);
+            return;
+        }
+        rows.Clear();
+        for (int start = 0; start < n; start += 16)
+        {
+            var bits = new SimBitViewModel[Math.Min(16, n - start)];
+            for (int k = 0; k < bits.Length; k++)
+                bits[k] = new SimBitViewModel(store, (ushort)(start + k));
+            rows.Add(new SimBitRowViewModel((ushort)start, bits));
+        }
+        RefreshBits(store, rows);
+    }
+
+    private static void RefreshBits(SimPointSource<bool> store, ObservableCollection<SimBitRowViewModel> rows)
+    {
+        var on = store.Snapshot(0, store.Count);
+        foreach (var row in rows)
+            foreach (var b in row.Bits)
+                b.Show(b.Address < on.Length && on[b.Address]);
+    }
+
+    /// <summary>Re-reads the coils and discrete inputs (after a master write, a workspace load or a script).</summary>
+    public void RefreshBits()
+    {
+        RefreshBits(Store.Coils, CoilRows);
+        RefreshBits(Store.DiscreteInputs, DiscreteRows);
+    }
 
     [ObservableProperty] public partial SimRegisterViewModel? SelectedRow { get; set; }
 
@@ -186,6 +230,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     {
         Sync(SimTable.HoldingRegisters, _holdingCache, HoldingRows);
         Sync(SimTable.InputRegisters, _inputCache, InputRows);
+        SyncBits(Store.Coils, CoilRows);
+        SyncBits(Store.DiscreteInputs, DiscreteRows);
     }
 
     private void Sync(SimTable table, List<SimRegisterViewModel> cache, ObservableCollection<SimRegisterViewModel> rows)
@@ -230,6 +276,8 @@ public partial class SimSlaveViewModel : ViewModelBase
     {
         if (e.Table is SimTable.HoldingRegisters or SimTable.InputRegisters)
             Relayout(e.Table); // a write can land in the middle of a 32/64-bit value; the walk is cheap
+        else
+            RefreshBits();
     }
 
     private void OnValueEdited(SimRegisterViewModel row, string text)
@@ -305,6 +353,7 @@ public partial class SimSlaveViewModel : ViewModelBase
         foreach (var a in m.DiscreteInputs ?? [])
             if (a >= 0 && a < Store.DiscreteInputs.Count)
                 Store.DiscreteInputs.Set(a, [true]);
+        RefreshBits();
     }
 
     private void Apply(SimTable table, WorkspaceSimRegister[] saved)
@@ -319,6 +368,9 @@ public partial class SimSlaveViewModel : ViewModelBase
             row.StringLength = r.Length ?? RegisterDecoder.DefaultStringLength;
             row.Format = r.Format;
             row.ByteOrder = r.ByteOrder;
+            row.Comment = r.Comment;
+            row.Foreground = r.Foreground;
+            row.Background = r.Background;
             if (r.Generator is { IsActive: true } g)
                 SetGenerator(row, g);
         }

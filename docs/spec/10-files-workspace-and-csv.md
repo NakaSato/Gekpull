@@ -69,7 +69,7 @@ SlaveIdentity
   serverId? (null = unit ID), runIndicator, exceptionStatus (default 0)
 
 WorkspaceSimRegister
-  address, raw, name?, format, byteOrder, generator?: GeneratorSettings, length?
+  address, raw, name?, format, byteOrder, generator?: GeneratorSettings, length?, comment?, foreground?, background?
 
 WorkspaceChartSeries
   connection, poll, address                 (matched by names on load)

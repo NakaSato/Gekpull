@@ -199,6 +199,10 @@ public sealed class ModbusPollingService : IAsyncDisposable
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                // queued work (Send Packet, writes, scans, scripts) reconnects a dropped connection too:
+                // while scanning there are no polls to do it
+                if (raw.Reader.TryPeek(out _) && conn is null or { IsBroken: true })
+                    conn = await EnsureConnectedAsync(conn, null, s, timeoutMs, ct).ConfigureAwait(false);
                 if (await ServeRequestsAsync(conn, raw.Reader).ConfigureAwait(false))
                     next.Clear(); // something was written: re-read every poll now
 
@@ -258,7 +262,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
     /// <summary>One read. Returns the connection to use next (reopened after a lost TCP connection, or null while it is down).</summary>
     private async Task<ModbusConnection?> PollOnceAsync(ModbusConnection? conn, PollRequest p, ConnectionSettings s, int timeoutMs, CancellationToken ct)
     {
-        conn = await EnsureConnectedAsync(conn, p, s, timeoutMs, ct).ConfigureAwait(false);
+        conn = await EnsureConnectedAsync(conn, p.Id, s, timeoutMs, ct).ConfigureAwait(false);
         if (conn is null)
             return null;
         try
@@ -277,7 +281,8 @@ public sealed class ModbusPollingService : IAsyncDisposable
         return conn;
     }
 
-    private async Task<ModbusConnection?> EnsureConnectedAsync(ModbusConnection? conn, PollRequest p, ConnectionSettings s, int timeoutMs, CancellationToken ct)
+    /// <summary>Returns <paramref name="conn"/> if it is usable, else tries to reopen it (null when that fails).</summary>
+    private async Task<ModbusConnection?> EnsureConnectedAsync(ModbusConnection? conn, Guid? pollId, ConnectionSettings s, int timeoutMs, CancellationToken ct)
     {
         if (conn is { IsBroken: false })
             return conn;
@@ -295,7 +300,7 @@ public sealed class ModbusPollingService : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or TimeoutException)
         {
             Log(TrafficKind.Error, $"Reconnect failed: {ex.Message}");
-            PollFailed?.Invoke(this, new PollFailure(p.Id, ex));
+            PollFailed?.Invoke(this, new PollFailure(pollId, ex));
             return null;
         }
     }
@@ -311,63 +316,82 @@ public sealed class ModbusPollingService : IAsyncDisposable
                 request.Fail("Connection is down.");
                 continue;
             }
-            switch (request)
+            try
             {
-                case RawRequest r:
-                    try
-                    {
-                        Log(TrafficKind.Info, $"Send Packet: {r.Wire.Length} bytes");
-                        r.Done.TrySetResult(conn.ExchangeRaw(r.Wire, r.TimeoutMs));
-                    }
-                    catch (Exception ex) when (IsCommError(ex))
-                    {
-                        conn.Flush();
-                        Log(TrafficKind.Error, $"Send Packet: {ex.Message}");
-                        r.Fail(ex.Message);
-                    }
-                    break;
-
-                case ProbeJob p:
-                    var result = await conn.ProbeAsync(p.SlaveId, p.Function, p.Address, p.TimeoutMs).ConfigureAwait(false);
-                    if (result.Outcome is ProbeOutcome.Timeout or ProbeOutcome.Garbled)
-                        conn.DiscardInBuffer(); // a late reply would spoil the next probe
-                    p.Done.TrySetResult(result);
-                    break;
-
-                case ReadJob rd:
-                    try
-                    {
-                        var values = await conn.ReadAsync(rd.Function, rd.SlaveId, rd.Address, rd.Count).ConfigureAwait(false);
-                        conn.Flush();
-                        rd.Done.TrySetResult(values);
-                    }
-                    catch (Exception ex) when (IsCommError(ex))
-                    {
-                        conn.Flush();
-                        conn.DiscardInBuffer();
-                        rd.Fail(ex is TimeoutException ? "Timeout: no response" : ModbusFrameDecoder.ErrorText(ex));
-                    }
-                    break;
-
-                case WriteJob w:
-                    try
-                    {
-                        Log(TrafficKind.Info, $"Write {w.Request.Describe()}");
-                        await conn.WriteAsync(w.Request).ConfigureAwait(false);
-                        conn.Flush();
-                        w.Done.TrySetResult(null);
-                        wrote = true;
-                    }
-                    catch (Exception ex) when (IsCommError(ex))
-                    {
-                        conn.Flush();
-                        var message = ex is TimeoutException ? "Timeout: no response to the write" : ModbusFrameDecoder.ErrorText(ex);
-                        Log(TrafficKind.Error, $"Write failed: {message}");
-                        conn.DiscardInBuffer();
-                        w.Fail(message);
-                    }
-                    break;
+                wrote |= await ServeOneAsync(conn, request).ConfigureAwait(false);
             }
+            catch (Exception ex) when (IsCommError(ex) || ex is ObjectDisposedException)
+            {
+                // never leave a caller waiting: whatever went wrong, the request completes
+                conn.Flush();
+                Log(TrafficKind.Error, ModbusFrameDecoder.ErrorText(ex));
+                conn.DiscardInBuffer();
+                request.Fail(ModbusFrameDecoder.ErrorText(ex));
+            }
+        }
+        return wrote;
+    }
+
+    /// <summary>Serves one queued request. Returns true when it was a successful write.</summary>
+    private async Task<bool> ServeOneAsync(ModbusConnection conn, LoopRequest request)
+    {
+        bool wrote = false;
+        switch (request)
+        {
+            case RawRequest r:
+                try
+                {
+                    Log(TrafficKind.Info, $"Send Packet: {r.Wire.Length} bytes");
+                    r.Done.TrySetResult(conn.ExchangeRaw(r.Wire, r.TimeoutMs));
+                }
+                catch (Exception ex) when (IsCommError(ex))
+                {
+                    conn.Flush();
+                    Log(TrafficKind.Error, $"Send Packet: {ex.Message}");
+                    r.Fail(ex.Message);
+                }
+                break;
+
+            case ProbeJob p:
+                var result = await conn.ProbeAsync(p.SlaveId, p.Function, p.Address, p.TimeoutMs).ConfigureAwait(false);
+                if (result.Outcome is ProbeOutcome.Timeout or ProbeOutcome.Garbled)
+                    conn.DiscardInBuffer(); // a late reply would spoil the next probe
+                p.Done.TrySetResult(result);
+                break;
+
+            case ReadJob rd:
+                try
+                {
+                    var values = await conn.ReadAsync(rd.Function, rd.SlaveId, rd.Address, rd.Count).ConfigureAwait(false);
+                    conn.Flush();
+                    rd.Done.TrySetResult(values);
+                }
+                catch (Exception ex) when (IsCommError(ex))
+                {
+                    conn.Flush();
+                    conn.DiscardInBuffer();
+                    rd.Fail(ex is TimeoutException ? "Timeout: no response" : ModbusFrameDecoder.ErrorText(ex));
+                }
+                break;
+
+            case WriteJob w:
+                try
+                {
+                    Log(TrafficKind.Info, $"Write {w.Request.Describe()}");
+                    await conn.WriteAsync(w.Request).ConfigureAwait(false);
+                    conn.Flush();
+                    w.Done.TrySetResult(null);
+                    wrote = true;
+                }
+                catch (Exception ex) when (IsCommError(ex))
+                {
+                    conn.Flush();
+                    var message = ex is TimeoutException ? "Timeout: no response to the write" : ModbusFrameDecoder.ErrorText(ex);
+                    Log(TrafficKind.Error, $"Write failed: {message}");
+                    conn.DiscardInBuffer();
+                    w.Fail(message);
+                }
+                break;
         }
         return wrote;
     }

@@ -179,6 +179,10 @@ public sealed class ModbusConnection : IDisposable
         {
             return new ProbeResult(slave, ProbeOutcome.Timeout, "no response", sw.Elapsed);
         }
+        catch (IOException) when (IsBroken)
+        {
+            throw; // the connection dropped: not an answer from this ID (the loop reconnects)
+        }
         catch (Exception ex) when (ex is IOException or FormatException or InvalidOperationException)
         {
             // a reply with a bad CRC, a reply from another ID, or a collision of several devices
@@ -187,7 +191,7 @@ public sealed class ModbusConnection : IDisposable
         finally
         {
             Flush();
-            try { _master.Transport.ReadTimeout = normal; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { }
+            try { _master.Transport.ReadTimeout = normal; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException or IOException or SocketException) { }
         }
     }
 

@@ -19,8 +19,21 @@ internal sealed class TcpStreamResource(TcpClient client) : IStreamResource
     public bool IsBroken { get; private set; }
 
     public int InfiniteTimeout => Timeout.Infinite;
-    public int ReadTimeout { get => _stream.ReadTimeout; set => _stream.ReadTimeout = value; }
-    public int WriteTimeout { get => _stream.WriteTimeout; set => _stream.WriteTimeout = value; }
+    // On a socket the peer has closed, setting a timeout throws (EINVAL on macOS): that means the connection is gone.
+    public int ReadTimeout { get => _stream.ReadTimeout; set => SetTimeout(() => _stream.ReadTimeout = value); }
+    public int WriteTimeout { get => _stream.WriteTimeout; set => SetTimeout(() => _stream.WriteTimeout = value); }
+
+    private void SetTimeout(Action set)
+    {
+        try
+        {
+            set();
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException)
+        {
+            IsBroken = true;
+        }
+    }
 
     public void DiscardInBuffer()
     {

@@ -1,0 +1,25 @@
+# Builds the app (0 warnings) and runs the tests on every push and pull request.
+# The integration tests need no hardware: they run the app's view models against the built-in simulator over TCP.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        run: dotnet build Gekpull.csproj -warnaserror
+
+      - name: Test
+        run: dotnet test tests/Gekpull.Tests --logger "console;verbosity=normal"
+        timeout-minutes: 10

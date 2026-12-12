@@ -102,6 +102,12 @@ public partial class ScannerViewModel : ViewModelBase, IDocument
             {
                 Status = $"Probing ID {id}…  ({Found.Count(r => r.Found)} found)";
                 var r = await conn.Service.ProbeAsync((byte)id, Function, Address, TimeoutMs);
+                // null: the connection dropped (e.g. a TCP gateway restarted). The loop reconnects; try this ID again.
+                for (int retry = 0; r is null && retry < 2 && conn.IsOpen && !ct.IsCancellationRequested; retry++)
+                {
+                    await Task.Delay(300, CancellationToken.None);
+                    r = await conn.Service.ProbeAsync((byte)id, Function, Address, TimeoutMs);
+                }
                 if (r is null)
                 {
                     Status = $"Stopped at ID {id}: {conn.Name} is not connected.";

@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Avalonia.Headless.XUnit;
+using Gekpull.Models;
+using Gekpull.Simulator;
+using Gekpull.ViewModels;
+
+namespace Gekpull.Tests;
+
+/// <summary>
+/// End to end with no hardware: the app's own view models, a simulator on a free TCP port and a master
+/// connection polling it. Runs on the headless Avalonia dispatcher ([AvaloniaFact]).
+/// </summary>
+public sealed class IntegrationTests : IAsyncDisposable
+{
+    private readonly MainViewModel _vm = new();
+    private ConnectionViewModel Conn => _vm.Connections[0];
+    private ModbusPollViewModel Poll => Conn.Polls[0];
+    private SimSlaveViewModel Unit1 => _vm.Simulator.Slaves[0];
+
+    public async ValueTask DisposeAsync() => await _vm.DisposeAsync();
+
+    private static int FreePort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    private static async Task Until(Func<bool> condition, string what, int timeoutMs = 5000)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs)
+                Assert.Fail($"Timed out waiting for: {what}");
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>Simulator on a free port with unit 1 holding Float32 230.5 at 0, and the master connected to it.</summary>
+    private async Task StartBenchAsync()
+    {
+        int port = FreePort();
+        var sim = _vm.Simulator;
+        sim.TcpPort = port;
+        var r0 = Unit1.Row(SimTable.HoldingRegisters, 0)!;
+        r0.Format = DataFormat.Float32;
+        Assert.True(Unit1.TrySetValue(r0, "230.5", out _));
+        sim.Start();
+        await Until(() => sim.IsListening, "simulator listening");
+
+        Conn.ConnectionKind = ConnectionKind.Tcp;
+        Conn.Host = "127.0.0.1";
+        Conn.TcpPort = port;
+        Poll.IntervalMs = 100;
+        Conn.ConnectCommand.Execute(null);
+        await Until(() => Poll.OkCount > 0, "first successful read");
+    }
+
+    [AvaloniaFact]
+    public async Task Polls_and_decodes_the_simulator()
+    {
+        await StartBenchAsync();
+        Poll.Registers[0].Format = DataFormat.Float32;
+        Poll.Registers[0].Unit = "V";
+        await Until(() => Poll.Registers[0].Display == "230.5 V", "Float32 decoded");
+        Assert.True(Poll.Registers[1].IsContinuation);
+        Assert.Equal(0, Poll.ErrorCount);
+    }
+
+    [AvaloniaFact]
+    public async Task Two_polls_share_one_connection()
+    {
+        await StartBenchAsync();
+        Unit1.Store.Input.Set(0, [(ushort)4321]);
+        var inputs = Conn.AddPoll("Inputs");
+        inputs.Function = PollFunction.InputRegisters;
+        inputs.Count = 1;
+        inputs.IntervalMs = 100;
+        await Until(() => inputs.OkCount >= 2 && Poll.OkCount >= 2, "both polls reading");
+        Assert.Equal((ushort)4321, inputs.Registers[0].Raw);
+    }
+
+    [AvaloniaFact]
+    public async Task Write_dialog_writes_scaled_values_and_respects_read_only_tables()
+    {
+        await StartBenchAsync();
+        var row = Poll.Registers[2];
+        row.Format = DataFormat.Int16;
+        row.Scale = 0.1;
+        var w = new WriteValueViewModel(Poll, row) { ValueText = "-12.3" };
+        Assert.StartsWith("FC06", w.Preview);
+        await w.WriteCommand.ExecuteAsync(null);
+        Assert.True(w.ResultOk, w.Result);
+        Assert.Equal((ushort)0xFF85, Unit1.Store.Holding.Snapshot(2, 1)[0]);
+        w.Detach();
+
+        w.ValueText = "99999";
+        Assert.Contains("doesn't fit", w.Warning);
+
+        var inputs = Conn.AddPoll("In");
+        inputs.Function = PollFunction.InputRegisters;
+        var ro = new WriteValueViewModel(inputs, inputs.Registers[0]);
+        Assert.False(ro.WriteCommand.CanExecute(null));
+        ro.Detach();
+    }
+
+    [AvaloniaFact]
+    public async Task Slave_exception_is_reported_in_one_line()
+    {
+        await StartBenchAsync();
+        var far = Conn.AddPoll("Far");
+        far.StartAddress = 500;
+        far.Count = 1;
+        far.IntervalMs = 100;
+        await Until(() => far.ErrorCount > 0, "exception response");
+        Assert.Equal("Error: Slave exception 2: Illegal data address", far.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task Connection_survives_a_slave_restart()
+    {
+        await StartBenchAsync();
+        await _vm.Simulator.Stop();
+        await Task.Delay(300);
+        _vm.Simulator.Start();
+        await Until(() => _vm.Simulator.IsListening, "simulator back");
+        long before = Poll.OkCount;
+        await Until(() => Poll.OkCount > before + 2, "polls recover after the restart");
+        Assert.True(Conn.IsOpen);
+
+        // queued work (here a script read) also gets through after a drop
+        await _vm.Simulator.Stop();
+        _vm.Simulator.Start();
+        await Until(() => _vm.Simulator.IsListening, "simulator back again");
+        await _vm.Scripts.RunAsync(new ScriptItem("after", "log(modbus.read(1, 0, 1)[0])"));
+        Assert.True(Conn.IsOpen, Conn.Status);
+        Assert.Equal("17254", Assert.Single(_vm.Scripts.Output)); // 0x4366, first word of 230.5
+    }
+
+    [AvaloniaFact]
+    public async Task Scanner_finds_the_simulated_units()
+    {
+        await StartBenchAsync();
+        await _vm.Simulator.AddSlaveAsync(5, 10);
+        await Until(() => _vm.Simulator.IsListening, "simulator restarted");
+        var sc = _vm.Scanner;
+        sc.Connection = Conn;
+        sc.FromId = 1;
+        sc.ToId = 6;
+        sc.TimeoutMs = 60;
+        sc.Address = 50; // unit 5 only has 10 registers: an exception, but still a device
+        var found = await sc.ScanAsync();
+        Assert.Equal([1, 5], found.Where(r => r.Found).Select(r => (int)r.SlaveId));
+        Assert.Equal(ProbeOutcome.Exception, found.Single(r => r.SlaveId == 5).Outcome);
+        Assert.False(Conn.IsScanning); // polls resumed
+    }
+
+    [AvaloniaFact]
+    public async Task Scripts_read_write_and_stop()
+    {
+        await StartBenchAsync();
+        var s = _vm.Scripts;
+
+        await s.RunAsync(new ScriptItem("read", "log(decode(modbus.read(1, 0, 2), 'Float32'))"));
+        Assert.Equal("230.5", Assert.Single(s.Output));
+
+        await s.RunAsync(new ScriptItem("blocked", "modbus.write(1, 10, 42)"));
+        Assert.Contains("Device writes are off", s.Status);
+        Assert.Equal((ushort)0, Unit1.Store.Holding.Snapshot(10, 1)[0]);
+
+        s.AllowWrites = true;
+        await s.RunAsync(new ScriptItem("write", "modbus.write(1, 10, 42)"));
+        Assert.Equal((ushort)42, Unit1.Store.Holding.Snapshot(10, 1)[0]);
+
+        await s.RunAsync(new ScriptItem("error", "log(1);\nnull.foo()"));
+        Assert.StartsWith("Error: line 2", s.Status);
+
+        var loop = s.RunAsync(new ScriptItem("loop", "while (true) {}"));
+        await Task.Delay(200);
+        s.Stop();
+        await loop;
+        Assert.Contains("stopped", s.Status);
+    }
+
+    [AvaloniaFact]
+    public async Task Workspace_save_and_open_restores_everything()
+    {
+        await StartBenchAsync();
+        Poll.Registers[0].Format = DataFormat.Float32;
+        Poll.Registers[0].Alias = "Voltage";
+        Unit1.SetGenerator(Unit1.Row(SimTable.HoldingRegisters, 5)!, new GeneratorSettings { Kind = GeneratorKind.Sine });
+        _vm.Scripts.Scripts.Add(new ScriptItem("Mine", "log(2)"));
+
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-it-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+            await _vm.NewWorkspaceCommand.ExecuteAsync(null);
+            Assert.Single(_vm.Scripts.Scripts);
+
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal("Voltage", Conn.Polls[0].Registers[0].Alias);
+            Assert.Equal(ConnectionKind.Tcp, Conn.ConnectionKind);
+            Assert.True(Unit1.Row(SimTable.HoldingRegisters, 5)!.HasGenerator);
+            Assert.Contains(_vm.Scripts.Scripts, x => x.Name == "Mine");
+            await Until(() => _vm.Simulator.IsListening, "simulator restarted from the workspace");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

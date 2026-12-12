@@ -29,6 +29,8 @@ public partial class ChartViewModel : ViewModelBase, IDocument
     private readonly ConcurrentQueue<(ModbusPollViewModel Poll, PollResult Result)> _pending = new();
     /// <summary>What is ticked, kept apart from the rows so it survives range changes and rebuilt rows.</summary>
     private readonly HashSet<SeriesKey> _plotted = [];
+    /// <summary>Series drawn against the right-hand Y axis.</summary>
+    private readonly HashSet<SeriesKey> _right = [];
 
     public ChartViewModel(ObservableCollection<ModbusPollViewModel> allPolls)
     {
@@ -118,6 +120,98 @@ public partial class ChartViewModel : ViewModelBase, IDocument
 
     internal bool IsPlotted(SeriesKey key) => _plotted.Contains(key);
 
+    public bool IsOnRightAxis(SeriesKey key) => _right.Contains(key);
+
+    /// <summary>True when any plotted series uses the right axis (the view shows it then).</summary>
+    public bool UsesRightAxis => _plotted.Any(_right.Contains);
+
+    /// <summary>Called by a series item when its R toggle changes.</summary>
+    internal void SetRightAxis(SeriesKey key, bool on)
+    {
+        if (on ? _right.Add(key) : _right.Remove(key))
+        {
+            OnPropertyChanged(nameof(UsesRightAxis));
+            PlottedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    // ---------- cursors ----------
+
+    /// <summary>When on, clicks on the plot place cursor A, then B, then A again…</summary>
+    [ObservableProperty] public partial bool CursorsOn { get; set; }
+
+    /// <summary>Cursor positions in seconds since the first sample.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CursorText), nameof(HasCursor))]
+    public partial double? CursorA { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CursorText), nameof(HasCursor))]
+    public partial double? CursorB { get; set; }
+
+    private bool _nextIsB;
+
+    public bool HasCursor => CursorA is not null || CursorB is not null;
+
+    public string CursorText
+    {
+        get
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var parts = new List<string>();
+            if (CursorA is { } a) parts.Add($"A {a.ToString("0.###", inv)} s");
+            if (CursorB is { } b) parts.Add($"B {b.ToString("0.###", inv)} s");
+            if (CursorA is { } a2 && CursorB is { } b2) parts.Add($"Δt {(b2 - a2).ToString("0.###", inv)} s");
+            return string.Join("  ·  ", parts);
+        }
+    }
+
+    /// <summary>One row per plotted series: its value at each cursor and the difference (filled by the view).</summary>
+    public ObservableCollection<CursorReadout> Readout { get; } = [];
+
+    /// <summary>A click on the plot at time <paramref name="x"/>: places A, then B, alternately.</summary>
+    public void PlaceCursor(double x)
+    {
+        if (_nextIsB)
+            CursorB = x;
+        else
+            CursorA = x;
+        _nextIsB = !_nextIsB;
+    }
+
+    [RelayCommand]
+    private void ClearCursors()
+    {
+        CursorA = CursorB = null;
+        _nextIsB = false;
+        Readout.Clear();
+    }
+
+    partial void OnCursorsOnChanged(bool value)
+    {
+        if (!value)
+            ClearCursors();
+        else
+            Follow = false; // cursors sit at fixed times: stop the window from scrolling away
+    }
+
+    /// <summary>Rebuilds <see cref="Readout"/> from each series' history (time, value) pairs.</summary>
+    public void UpdateReadout(IEnumerable<(SeriesItemViewModel Item, IReadOnlyList<(double X, double Y)> Points)> series)
+    {
+        Readout.Clear();
+        if (!HasCursor)
+            return;
+        foreach (var (item, points) in series)
+        {
+            double? a = CursorA is { } x1 ? ChartData.ValueAt(points, x1) : null;
+            double? b = CursorB is { } x2 ? ChartData.ValueAt(points, x2) : null;
+            Readout.Add(new CursorReadout(item.Label, item.Brush, Num(a), Num(b), a is { } va && b is { } vb ? Num(vb - va) : ""));
+        }
+    }
+
+    private static string Num(double? v) =>
+        v is { } d ? d.ToString("G7", System.Globalization.CultureInfo.InvariantCulture) : "";
+
     /// <summary>Called by a series item when its tick box changes.</summary>
     internal void SetPlotted(SeriesKey key, bool on)
     {
@@ -199,23 +293,30 @@ public partial class ChartViewModel : ViewModelBase, IDocument
 
     public WorkspaceChartSeries[] ToModel() =>
         [.. Groups.SelectMany(g => _plotted.Where(k => k.Poll == g.Poll.Id).OrderBy(k => k.Address)
-            .Select(k => new WorkspaceChartSeries(g.Poll.Connection.Name, g.Poll.Name, k.Address)))];
+            .Select(k => new WorkspaceChartSeries(g.Poll.Connection.Name, g.Poll.Name, k.Address, _right.Contains(k))))];
 
     public void Apply(IEnumerable<WorkspaceChartSeries> series)
     {
         _plotted.Clear();
+        _right.Clear();
         foreach (var s in series)
             if (Groups.FirstOrDefault(g => g.Poll.Name == s.Poll && g.Poll.Connection.Name == s.Connection) is { } g)
             {
                 _plotted.Add(new SeriesKey(g.Poll.Id, s.Address));
+                if (s.RightAxis)
+                    _right.Add(new SeriesKey(g.Poll.Id, s.Address));
                 g.IsExpanded = true;
             }
         foreach (var g in Groups)
             g.Rebuild();
         OnPropertyChanged(nameof(HasSeries));
+        OnPropertyChanged(nameof(UsesRightAxis));
         PlottedChanged?.Invoke(this, EventArgs.Empty);
     }
 }
+
+/// <summary>A series' values at the cursors.</summary>
+public sealed record CursorReadout(string Label, IBrush? Brush, string AtA, string AtB, string Delta);
 
 /// <summary>A poll in the chart's series panel, with a tick box per register of its current range.</summary>
 public partial class ChartPollGroup : ViewModelBase
@@ -253,6 +354,7 @@ public partial class SeriesItemViewModel : ViewModelBase
         Row = row;
         Key = new SeriesKey(poll.Id, row.Address);
         IsPlotted = chart.IsPlotted(Key);
+        OnRightAxis = chart.IsOnRightAxis(Key);
     }
 
     public ModbusPollViewModel Poll { get; }
@@ -271,5 +373,9 @@ public partial class SeriesItemViewModel : ViewModelBase
     /// <summary>Legend text, e.g. "Meter / Voltage L1".</summary>
     public string Label => $"{Poll.Name} / {Row.DisplayName}";
 
+    /// <summary>Drawn against the right-hand Y axis (for a value on a very different scale).</summary>
+    [ObservableProperty] public partial bool OnRightAxis { get; set; }
+
     partial void OnIsPlottedChanged(bool value) => _chart.SetPlotted(Key, value);
+    partial void OnOnRightAxisChanged(bool value) => _chart.SetRightAxis(Key, value);
 }

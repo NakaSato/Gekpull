@@ -380,10 +380,31 @@ public sealed class IntegrationTests : IAsyncDisposable
         var saved = chart.ToModel();
         Assert.Equal([new WorkspaceChartSeries("Conn 1", "Poll 1", 0), new WorkspaceChartSeries("Conn 1", "Inputs", 0)], saved);
 
+        // the right axis is per series and saved with it
+        chart.PlottedSeries.Single(x => x.Poll == inputs).OnRightAxis = true;
+        Assert.True(chart.UsesRightAxis);
+        Assert.Equal(new WorkspaceChartSeries("Conn 1", "Inputs", 0, RightAxis: true), chart.ToModel()[1]);
+
         Conn.Polls.Remove(inputs);
         Assert.Single(chart.PlottedSeries);
-        chart.Apply([new WorkspaceChartSeries("Conn 1", "Poll 1", 2)]);
-        Assert.Equal((ushort)2, Assert.Single(chart.PlottedSeries).Row.Address);
+        Assert.False(chart.UsesRightAxis);
+        chart.Apply([new WorkspaceChartSeries("Conn 1", "Poll 1", 2, RightAxis: true)]);
+        var only = Assert.Single(chart.PlottedSeries);
+        Assert.Equal((ushort)2, only.Row.Address);
+        Assert.True(only.OnRightAxis);
+
+        // cursors: clicks place A then B; the readout holds each series' value at both times
+        chart.CursorsOn = true;
+        Assert.False(chart.Follow);
+        chart.PlaceCursor(1);
+        chart.PlaceCursor(3);
+        Assert.Equal("A 1 s  ·  B 3 s  ·  Δt 2 s", chart.CursorText);
+        chart.UpdateReadout([(only, [(0.5, 10.0), (2.0, 12.5)])]);
+        var r = Assert.Single(chart.Readout);
+        Assert.Equal(("10", "12.5", "2.5"), (r.AtA, r.AtB, r.Delta));
+        chart.CursorsOn = false;
+        Assert.False(chart.HasCursor);
+        Assert.Empty(chart.Readout);
     }
 
     [AvaloniaFact]

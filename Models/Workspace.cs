@@ -73,7 +73,7 @@ public sealed record WorkspaceSimRegister(
     string? Comment = null, string? Foreground = null, string? Background = null);
 
 /// <summary>A register plotted on the Graph page, by connection and poll name.</summary>
-public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address);
+public sealed record WorkspaceChartSeries(string Connection, string Poll, ushort Address, bool RightAxis = false);
 
 /// <summary>A JavaScript script from the Scripts tab.</summary>
 public sealed record WorkspaceScript(string Name, string Code);

@@ -92,8 +92,17 @@ For the selected row:
 - **Time window:** 10, 30, 60 or 300 s.
 - **Controls:** **Fit all** rescales the Y axis to the data; **Clear** drops the history but keeps the series; **Untick all**.
 - **Plotted values:** engineering values, using each register's current settings.
-- **Saved in the workspace:** the ticked series, by connection name, poll name and address.
-- **Planned:** a second Y axis, cursors with value readout, export to PNG/CSV (phase 4).
+- **Right Y axis:** the **R** toggle next to a ticked series draws it against a second axis on the right ("Value (R)"),
+  for a value on a very different scale (e.g. a pulse counter beside a temperature). Each axis fits its own series.
+- **Cursors:** with **Cursors** on, a click on the plot (not a drag, which pans) places cursor A, the next click B, then A
+  again. Turning cursors on stops **Follow live data**, so the cursors stay in view. A readout under the plot shows the
+  A/B times, Δt, and each plotted series' value at A, at B and B − A. A value at a cursor is the series' last sample at
+  or before that time (a register holds its value between reads). **Clear** and **Clear cursors** remove them.
+- **Export ▾:** **Image (PNG)** saves the plot at its on-screen size with a legend (the series panel isn't in the
+  picture); **Data (CSV)** saves the plotted history: `Time` (local, ms), `Seconds` since the first sample, then one
+  column per series, one row per sample time, empty where a series has no sample at that time.
+- **Saved in the workspace:** the ticked series, by connection name, poll name and address, and whether each is on
+  the right axis (`rightAxis`, optional). Cursors and the history are not saved.
 
 ## 5. Menus and shortcuts
 

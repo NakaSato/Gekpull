@@ -74,6 +74,7 @@ WorkspaceSimRegister
 
 WorkspaceChartSeries
   connection, poll, address                 (matched by names on load)
+  rightAxis?                                (plotted against the right Y axis)
 
 WorkspaceScript
   name, code

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using Gekpull.Models;
+using Gekpull.Services;
 using Gekpull.ViewModels;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -662,13 +663,24 @@ public sealed class GekpullTools(MainViewModel main)
             .ToArray();
         var slaves = m.SlaveStats.Select(s => new MonitorSlaveDto(s.Slave, s.Requests, s.Responses, s.Exceptions, s.BadFrames, s.NoResponse,
             s.Timing.Length == 0 ? null : s.Timing)).ToArray();
+        bool? State(ControlLinePort p, ControlLine l) => p.Lines.First(i => i.Line == l).State;
+        var ports = m.ControlLinePorts.Select(p => new ControlLinePortDto(p.Port == BusPort.Bus ? "bus" : p.Port.ToString(),
+            State(p, ControlLine.Cts), State(p, ControlLine.Dsr), State(p, ControlLine.Dcd), State(p, ControlLine.Ri))).ToArray();
+        var changes = m.ControlLineLog.TakeLast(Math.Max(count, 20))
+            .Select(e => new ControlLineChangeDto(e.Time, e.Port == BusPort.Bus ? "bus" : e.Port.ToString(), ControlLineLogEntry.LineName(e.Line), e.State))
+            .ToArray();
         return new MonitorDto(m.IsRunning, m.Status, m.Settings.Describe(), m.Frames, m.BadFrames, m.NoResponses, m.GarbageBytes,
-            m.FilterText.Length == 0 ? null : m.FilterText, slaves, lines);
+            m.FilterText.Length == 0 ? null : m.FilterText, slaves, lines, ports, changes);
     }
 }
 
 public sealed record MonitorDto(bool Running, string Status, string Settings, long Frames, long BadFrames, long NoResponses, long GarbageBytes,
-    string? Filter, MonitorSlaveDto[] Slaves, MonitorFrameDto[] Recent);
+    string? Filter, MonitorSlaveDto[] Slaves, MonitorFrameDto[] Recent, ControlLinePortDto[] ControlLines, ControlLineChangeDto[] LineChanges);
+
+/// <summary>Input control lines of one capture port (spec 14 V-4): null = not reported by the port.</summary>
+public sealed record ControlLinePortDto(string Port, bool? Cts, bool? Dsr, bool? Dcd, bool? Ri);
+
+public sealed record ControlLineChangeDto(string Time, string Port, string Line, bool State);
 
 public sealed record MonitorSlaveDto(int Slave, int Requests, int Responses, int Exceptions, int BadFrames, int NoResponse, string? ResponseMinAvgMax);
 

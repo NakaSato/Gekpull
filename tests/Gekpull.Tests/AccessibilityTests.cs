@@ -76,6 +76,7 @@ public sealed class AccessibilityTests : IAsyncDisposable
                 ("Device Functions", () => _vm.OpenDeviceFunctionsCommand.Execute(null)),
                 ("Bus Monitor", () => _vm.OpenBusMonitorCommand.Execute(null)),
                 ("TCP Pass-through", () => _vm.OpenPassThroughCommand.Execute(null)),
+                ("Serial Pass-through", () => _vm.OpenSerialPassThroughCommand.Execute(null)),
             })
             {
                 open.Item2();

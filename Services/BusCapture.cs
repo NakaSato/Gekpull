@@ -20,6 +20,13 @@ namespace Gekpull.Services;
 public sealed record CaptureChunk(long Us, string Hex,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BusPort Port = BusPort.Bus);
 
+/// <summary>
+/// A control-line change heard during the capture (spec 14 V-4): microseconds since the start, the line, its new level
+/// (a ring on RI is a pulse, always true) and the port (left out for the one bus port, like <see cref="CaptureChunk.Port"/>).
+/// </summary>
+public sealed record CaptureLineChange(long Us, ControlLine Line, bool State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BusPort Port = BusPort.Bus);
+
 /// <summary>The port settings a capture was made with; <see cref="PortB"/> is set for a two-port tap (CAP-2).</summary>
 public sealed record CaptureSettings(string PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits, FrameProtocol Framing,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PortB = null);
@@ -27,8 +34,10 @@ public sealed record CaptureSettings(string PortName, int BaudRate, Parity Parit
 /// <summary>
 /// A saved Bus Monitor session (spec 14 SE-1, <c>*.gekpull-capture</c>, JSON): the settings and every raw chunk with its
 /// time, not the decoded frames, so a capture can be split and decoded again offline, with RTU or ASCII.
+/// <see cref="ControlLines"/> holds the control-line changes; left out when there were none, so such files are unchanged.
 /// </summary>
-public sealed record BusCaptureFile(int Version, DateTimeOffset Started, CaptureSettings Settings, CaptureChunk[] Chunks, string? App = null)
+public sealed record BusCaptureFile(int Version, DateTimeOffset Started, CaptureSettings Settings, CaptureChunk[] Chunks, string? App = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureLineChange[]? ControlLines = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull-capture";

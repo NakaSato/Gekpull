@@ -16,7 +16,7 @@ namespace Gekpull.Models;
 public sealed record Workspace(int Version, WorkspaceConnection[] Connections, WorkspaceSimulator? Simulator = null, WorkspaceScript[]? Scripts = null,
     AddressMode AddressMode = AddressMode.Protocol, WorkspaceChartSeries[]? Chart = null,
     WorkspaceSimulator[]? MoreSimulators = null, WorkspaceLayout? Layout = null, WorkspaceMonitor? Monitor = null,
-    WorkspacePassThrough? PassThrough = null)
+    WorkspacePassThrough? PassThrough = null, WorkspaceSerialPassThrough? SerialPassThrough = null)
 {
     public const int CurrentVersion = 1;
     public const string Extension = ".gekpull.json";
@@ -70,6 +70,14 @@ public sealed record WorkspaceMonitor(string? PortName, int BaudRate = 9600, Par
 /// <summary>The TCP pass-through's settings (spec 14 CAP-4); what it relayed is not saved.</summary>
 public sealed record WorkspacePassThrough(string BindAddress, int ListenPort, string TargetHost, int TargetPort,
     FrameProtocol Framing = FrameProtocol.Tcp);
+
+/// <summary>
+/// The serial pass-through's settings (spec 14 CAP-3): the device port and how to talk to it, and the application side
+/// (a pty Gekpull creates, or Gekpull's end of a virtual pair such as com0com). What it relayed is not saved.
+/// </summary>
+public sealed record WorkspaceSerialPassThrough(string? DevicePort, int BaudRate = 9600, Parity Parity = Parity.None, int DataBits = 8,
+    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu, RtsControl Rts = RtsControl.Off,
+    bool UsePty = true, string? ApplicationPort = null);
 
 /// <summary>One simulated slave. Coils and discrete inputs are saved as the addresses that are on.</summary>
 public sealed record WorkspaceSimSlave(

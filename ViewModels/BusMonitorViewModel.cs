@@ -63,6 +63,59 @@ public sealed partial class MonitorSlaveStats(byte slave) : ObservableObject
         (Timing.Length > 0 ? $", response min/avg/max {Timing}" : "");
 }
 
+/// <summary>One input control line's indicator on one capture port (spec 14 V-4): on, off, or unknown (not reported).</summary>
+public sealed partial class ControlLineIndicator(BusPort port, ControlLine line) : ObservableObject
+{
+    public BusPort Port { get; } = port;
+    public ControlLine Line { get; } = line;
+    public string Label => ControlLineLogEntry.LineName(Line);
+
+    /// <summary>True = asserted, false = not, null = the port hasn't reported it. RI is on only briefly after a ring.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOn), nameof(IsOff), nameof(IsUnknown), nameof(AccessibleName))]
+    public partial bool? State { get; set; }
+
+    public bool IsOn => State == true;
+    public bool IsOff => State == false;
+    public bool IsUnknown => State is null;
+
+    /// <summary>Stopwatch time a ring's "on" ends (RI is a pulse).</summary>
+    internal long RingOffAt { get; set; }
+
+    /// <summary>What a screen reader says, e.g. "Port A CTS on".</summary>
+    public string AccessibleName => ToString();
+
+    public override string ToString() =>
+        $"{ControlLineLogEntry.PortPrefix(Port)}{Label} {(State switch { true => "on", false => "off", null => "unknown" })}";
+}
+
+/// <summary>The indicators of one capture port: the bus port, or A / B of a two-port tap.</summary>
+public sealed class ControlLinePort(BusPort port)
+{
+    public BusPort Port { get; } = port;
+    public string Title => Port == BusPort.Bus ? "Port" : $"Port {Port}";
+    public ControlLineIndicator[] Lines { get; } = [.. Enum.GetValues<ControlLine>().Select(l => new ControlLineIndicator(port, l))];
+    public override string ToString() => $"{Title}: {string.Join(", ", Lines.Select(l => l.ToString()))}";
+}
+
+/// <summary>One line of the control-line change log: time (seconds, like the frames), port, line and its new state.</summary>
+public sealed record ControlLineLogEntry(string Time, BusPort Port, ControlLine Line, bool State)
+{
+    public string PortText => Port == BusPort.Bus ? "" : Port.ToString();
+    public string Text => Line == ControlLine.Ri ? "RI ring" : $"{LineName(Line)} {(State ? "on" : "off")}";
+    public override string ToString() => $"{Time} s {PortPrefix(Port)}{Text}";
+
+    public static string LineName(ControlLine l) => l switch
+    {
+        ControlLine.Cts => "CTS",
+        ControlLine.Dsr => "DSR",
+        ControlLine.Dcd => "DCD",
+        _ => "RI",
+    };
+
+    internal static string PortPrefix(BusPort p) => p == BusPort.Bus ? "" : $"Port {p} ";
+}
+
 /// <summary>
 /// The Bus Monitor document (spec 14, CAP-1 bus tap): listens on a serial port receive-only and shows every frame on the
 /// line, both directions, including traffic between other devices. Frames are queued on the monitor's task and added in
@@ -79,6 +132,9 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     private readonly ConcurrentQueue<BusFrame> _incoming = new();
     private readonly ConcurrentQueue<byte> _noResponse = new();
     private readonly ConcurrentQueue<CaptureChunk> _incomingChunks = new();
+    private readonly ConcurrentQueue<ControlLineEvent> _lineEvents = new();
+    /// <summary>The control-line changes of this recording (or of the opened capture), for the capture file.</summary>
+    private readonly List<CaptureLineChange> _lineChanges = [];
     /// <summary>The raw chunks of this session (or of the opened capture), for saving and decoding again.</summary>
     private readonly List<CaptureChunk> _chunks = [];
     private long _chunkChars;
@@ -100,11 +156,13 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         _service = new BusMonitorService(open);
         _service.FramesCaptured += frames => { foreach (var f in frames) _incoming.Enqueue(f); };
         _service.NoResponse += _noResponse.Enqueue;
+        _service.ControlLineChanged += _lineEvents.Enqueue;
         _service.ChunkReceived += (data, ticks, port) => _incomingChunks.Enqueue(new CaptureChunk(BusCapture.Microseconds(ticks - _startTicks), BusCapture.Hex(data), port));
         _service.Listening += () => Dispatcher.UIThread.Post(() => Status = $"Listening on {_settingsText} · receive-only");
         _service.Stopped += ex => Dispatcher.UIThread.Post(() => OnStopped(ex));
         _timer.Tick += (_, _) => Drain();
         RefreshPorts();
+        RebuildControlLinePorts();
     }
 
     // ---------- settings ----------
@@ -124,6 +182,8 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     public partial BusTapMode Mode { get; set; } = BusTapMode.Bus;
 
     public bool IsTwoPort => Mode == BusTapMode.TwoPort;
+
+    partial void OnModeChanged(BusTapMode value) => RebuildControlLinePorts();
 
     /// <summary>The first port's label (and screen-reader name): the bus port, or port A of a two-port tap.</summary>
     public string PortLabel => IsTwoPort ? "Port A (master → slave)" : "Serial port";
@@ -209,6 +269,9 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         }
         _startTicks = _recordTicks;
         _lastRequest.Clear();
+        foreach (var p in ControlLinePorts)
+            foreach (var l in p.Lines)
+                l.State = null; // until the new session reads them
         Status = s.IsTwoPort ? $"Opening {s.PortName} and {s.PortB}…" : $"Opening {s.PortName}…";
         IsRunning = true;
         _timer.Start();
@@ -335,6 +398,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 _chunkChars -= _chunks[drop++].Hex.Length;
             _chunks.RemoveRange(0, drop);
         }
+        DrainControlLines();
         while (_noResponse.TryDequeue(out byte slave))
         {
             NoResponses++;
@@ -370,6 +434,73 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         if (_hintsDirty && Stopwatch.GetElapsedTime(_hintsAt) >= HintInterval)
             UpdateHints();
     }
+
+    // ---------- control lines (spec 14 V-4) ----------
+
+    /// <summary>Change-log lines kept on screen; the capture file keeps up to <see cref="MaxCaptureLineChanges"/>.</summary>
+    public const int MaxControlLineLog = 500;
+    public const int MaxCaptureLineChanges = 100_000;
+    /// <summary>How long RI shows "on" after a ring (it has no level, only pulses).</summary>
+    public static readonly TimeSpan RingShownFor = TimeSpan.FromSeconds(1);
+
+    /// <summary>The indicators per capture port: one port in bus mode, A and B in two-port mode.</summary>
+    public ObservableCollection<ControlLinePort> ControlLinePorts { get; } = [];
+    /// <summary>Control-line changes in time order (initial levels set the indicators but aren't changes).</summary>
+    public ObservableCollection<ControlLineLogEntry> ControlLineLog { get; } = [];
+
+    private void RebuildControlLinePorts()
+    {
+        ControlLinePorts.Clear();
+        if (IsTwoPort)
+        {
+            ControlLinePorts.Add(new ControlLinePort(BusPort.A));
+            ControlLinePorts.Add(new ControlLinePort(BusPort.B));
+        }
+        else
+            ControlLinePorts.Add(new ControlLinePort(BusPort.Bus));
+    }
+
+    private ControlLineIndicator Indicator(BusPort port, ControlLine line)
+    {
+        var p = ControlLinePorts.FirstOrDefault(x => x.Port == port);
+        if (p is null)
+        {
+            p = new ControlLinePort(port);
+            ControlLinePorts.Add(p);
+        }
+        return p.Lines[(int)line];
+    }
+
+    private void DrainControlLines()
+    {
+        long now = Stopwatch.GetTimestamp();
+        while (_lineEvents.TryDequeue(out var e))
+        {
+            var ind = Indicator(e.Port, e.Line);
+            ind.State = e.State;
+            if (e.Line == ControlLine.Ri)
+                ind.RingOffAt = now + (long)(RingShownFor.TotalSeconds * Stopwatch.Frequency);
+            if (e.Initial)
+                continue;
+            long ticks = e.Ticks - _startTicks;
+            AddLogEntry(new ControlLineLogEntry(SecondsText(ticks / (double)Stopwatch.Frequency), e.Port, e.Line, e.State));
+            _lineChanges.Add(new CaptureLineChange(BusCapture.Microseconds(ticks), e.Line, e.State, e.Port));
+            if (_lineChanges.Count > MaxCaptureLineChanges)
+                _lineChanges.RemoveRange(0, _lineChanges.Count - MaxCaptureLineChanges);
+        }
+        foreach (var p in ControlLinePorts)
+            if (p.Lines[(int)ControlLine.Ri] is { State: true } ri && now >= ri.RingOffAt)
+                ri.State = false;
+    }
+
+    private void AddLogEntry(ControlLineLogEntry entry)
+    {
+        if (ControlLineLog.Count >= MaxControlLineLog)
+            ControlLineLog.RemoveAt(0);
+        ControlLineLog.Add(entry);
+    }
+
+    private static string SecondsText(double s) => s.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture);
 
     // ---------- troubleshooting assistant (spec 14 §7) ----------
 
@@ -437,7 +568,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 problem = d.IsProblem || f.Kind == BusFrameKind.BadChecksum || d.Text.Contains("EXCEPTION", StringComparison.Ordinal);
                 break;
         }
-        return new MonitorLine { Frame = f, Time = s.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
+        return new MonitorLine { Frame = f, Time = SecondsText(s), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
     }
 
     private void Count(MonitorLine line)
@@ -489,6 +620,8 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         ClearFrames();
         _chunks.Clear();
         _chunkChars = 0;
+        _lineChanges.Clear();
+        ControlLineLog.Clear();
         _recorded = null;
         CaptureName = null;
         OnPropertyChanged(nameof(HasCapture));
@@ -525,7 +658,8 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         var r = _recorded ?? Settings;
         return new(BusCaptureFile.CurrentVersion, _started,
             new CaptureSettings(r.PortName, r.BaudRate, r.Parity, r.DataBits, r.StopBits, _chunks.Count > 0 ? _framing : Framing, r.PortB),
-        [.. _chunks], "Gekpull " + (typeof(BusMonitorViewModel).Assembly.GetName().Version?.ToString(3) ?? ""));
+        [.. _chunks], "Gekpull " + (typeof(BusMonitorViewModel).Assembly.GetName().Version?.ToString(3) ?? ""),
+            _lineChanges.Count > 0 ? [.. _lineChanges] : null);
     }
 
     public async Task SaveCaptureAsync(string path)
@@ -546,6 +680,8 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
             if (c?.Hex is null || c.Hex.Length % 2 != 0 || !System.Text.RegularExpressions.Regex.IsMatch(c.Hex, "^[0-9A-Fa-f]*$"))
                 throw new System.IO.InvalidDataException($"Chunk {i + 1} of the capture is damaged (its bytes aren't hex).");
         }
+        if (file.ControlLines?.FirstOrDefault(c => c is not null && !Enum.IsDefined(c.Line)) is { } badLine)
+            throw new System.IO.InvalidDataException($"The capture names an unknown control line ({(int)badLine.Line}).");
         if (IsRunning)
             await StopAsync();
         Clear();
@@ -570,6 +706,17 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
             PortNameB = s.PortB;
         }
         _chunks.AddRange(file.Chunks);
+        RebuildControlLinePorts(); // the file's lines, not the last live session's
+        foreach (var c in file.ControlLines ?? [])
+        {
+            if (c is null)
+                continue;
+            var port = c.Port is BusPort.A or BusPort.B ? c.Port : BusPort.Bus;
+            _lineChanges.Add(c with { Port = port });
+            AddLogEntry(new ControlLineLogEntry(SecondsText(c.Us / 1e6), port, c.Line, c.State));
+            // the indicators show the levels the capture ended with; a ring was a pulse, long over
+            Indicator(port, c.Line).State = c.Line == ControlLine.Ri ? false : c.State;
+        }
         _chunkChars = file.Chunks.Sum(c => (long)c.Hex.Length);
         _started = file.Started;
         _recorded = new BusMonitorSettings(s.PortName ?? "", s.BaudRate, s.Parity, s.DataBits, s.StopBits, Framing, twoPort ? s.PortB ?? "" : null);
@@ -593,10 +740,11 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     {
         ClearFrames();
         _framing = Framing;
-        _startTicks = 0;
+        // on the recording's own clock, so a live session that continues it (Start) lines up with these frames
+        _startTicks = _recordTicks;
         var noResponse = new List<byte>();
         foreach (var f in BusCapture.Split(_chunks, Framing, BaudRate, Settings.BitsPerChar, noResponse.Add))
-            _incoming.Enqueue(f);
+            _incoming.Enqueue(f with { StartTicks = f.StartTicks + _recordTicks, EndTicks = f.EndTicks + _recordTicks });
         foreach (var slave in noResponse)
             _noResponse.Enqueue(slave);
         Drain();

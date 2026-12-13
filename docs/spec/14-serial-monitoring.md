@@ -76,7 +76,7 @@ honest about this.
 | V-1 | **Modbus** | The analyzer view of [05](05-traffic-analyzer.md), with direction, slave, function, decoded fields, check verdict and response time. |
 | V-2 | **Hex dump** | Raw bytes with offsets, frame boundaries and gap markers. The ASCII column is shown beside the hex. |
 | V-3 | **Terminal** | The stream as text, for ASCII mode and non-Modbus devices on the same line. |
-| V-4 | **Control lines** (pass-through and two-port modes) | CTS, DSR, DCD, RI states from the port, as coloured indicators with a change log. RTS/DTR as set by the application, when CAP-3 can observe them. |
+| V-4 | **Control lines** (pass-through and two-port modes) | CTS, DSR, DCD, RI states from the port, as coloured indicators with a change log. RTS/DTR as set by the application, when CAP-3 can observe them. **Implemented** in the Bus Monitor (both modes): CTS, DSR, DCD per capture port as dots (on, off, unknown), read every 20 ms on the receive thread and never set; RI from the port's ring event, logged as "RI ring" (.NET may never raise it on macOS/Linux, so RI can stay unknown there). A change log (last 500, frame clock) is saved in captures (`controlLines`, omitted when empty) and in MCP `get_monitor`. Ports that can't report lines (e.g. a pty) leave them unknown and keep capturing. |
 | V-5 | **Statistics** | Per slave: requests, responses, exceptions, CRC errors, timeouts (requests with no response), min/avg/max response time. Per bus: frames per second, utilisation (%), garbage bytes. |
 
 Colours for date/time, header, fields, checksum and errors shall be distinct and follow the app theme.

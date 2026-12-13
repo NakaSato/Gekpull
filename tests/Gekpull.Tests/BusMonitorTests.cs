@@ -215,6 +215,13 @@ public sealed class BusMonitorTests : IAsyncDisposable
         var dto = await tools.GetMonitor();
         Assert.False(dto.Running);
         Assert.Empty(dto.Recent);
+        var lines = Assert.Single(dto.ControlLines); // one bus port, nothing reported yet
+        Assert.Equal("bus", lines.Port);
+        Assert.Null(lines.Cts);
+        Assert.Empty(dto.LineChanges);
+        _vm.Monitor.Mode = BusTapMode.TwoPort;
+        Assert.Equal(["A", "B"], (await tools.GetMonitor()).ControlLines.Select(c => c.Port));
+        _vm.Monitor.Mode = BusTapMode.Bus;
         var ex = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.MonitorStart(port: "/dev/does-not-exist"));
         Assert.Contains("not found", ex.Message);
         Assert.False(_vm.Monitor.IsRunning);

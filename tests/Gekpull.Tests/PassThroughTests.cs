@@ -99,16 +99,20 @@ public sealed class PassThroughTests : IAsyncDisposable
     public async Task An_unreachable_device_is_logged_and_the_application_stays_connected()
     {
         int listenPort = FreePort(), deadPort = FreePort();
+        while (deadPort == listenPort)
+            deadPort = FreePort();
         var pass = _vm.PassThrough;
         pass.ListenPort = listenPort;
         pass.TargetHost = "127.0.0.1";
         pass.TargetPort = deadPort; // nothing listens there
         pass.Start();
+        Assert.True(pass.IsRunning, pass.Status);
         using var app = new TcpClient();
         await app.ConnectAsync(IPAddress.Loopback, listenPort);
         await app.GetStream().WriteAsync(new byte[] { 0, 1, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1 });
         await Until(() => { pass.Drain(); return pass.Log.Any(l => l.Contains("Can't reach the device")); }, "unreachable logged");
-        Assert.Equal(1, pass.Applications);
+        // the counts arrive by a posted update, the log by the queue drained above
+        await Until(() => pass.Applications == 1, "application counted");
         Assert.Equal(0, pass.DeviceLinks);
         Assert.Equal("REQ", Assert.Single(pass.Lines).Dir);
         await pass.StopAsync();

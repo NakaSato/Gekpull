@@ -33,7 +33,7 @@ public sealed class PassThroughTools(MainViewModel main)
         [Description("Port to listen on, 1-65535; point the application here instead of at the device.")] int listenPort,
         [Description("Host name or IP address of the device or gateway.")] string targetHost,
         [Description("Port of the device, 1-65535 (default 502).")] int targetPort = 502,
-        [Description("Address to listen on: 127.0.0.1 (default, this computer only) or 0.0.0.0 (also other computers).")] string bindAddress = "127.0.0.1",
+        [Description("Loopback address to listen on: 127.0.0.1 (default) or ::1. Listening for other computers is a user action in the document, never an MCP one.")] string bindAddress = "127.0.0.1",
         [Description("tcp (Modbus TCP, MBAP; default) or rtu (RTU frames inside TCP, serial gateways in transparent mode).")] string framing = "tcp") =>
         Ui(async () =>
         {
@@ -46,6 +46,9 @@ public sealed class PassThroughTools(MainViewModel main)
             if (listenPort is < 1 or > 65535) throw new McpException("listenPort must be 1-65535");
             if (targetPort is < 1 or > 65535) throw new McpException("targetPort must be 1-65535");
             if (string.IsNullOrWhiteSpace(targetHost)) throw new McpException("targetHost is required");
+            // only this computer: a relay other computers could reach would let them write to the device
+            if (!System.Net.IPAddress.TryParse(bindAddress.Trim(), out var bind) || !System.Net.IPAddress.IsLoopback(bind))
+                throw new McpException("bindAddress must be a loopback address (127.0.0.1 or ::1). To let other computers connect, the user sets the listen address in the TCP Pass-through document.");
             var p = main.PassThrough;
             if (p.IsRunning)
             {

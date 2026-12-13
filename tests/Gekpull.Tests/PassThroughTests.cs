@@ -334,6 +334,11 @@ public sealed class PassThroughTests : IAsyncDisposable
         Assert.Empty(dto.Recent);
         await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Start(1503, "127.0.0.1", framing: "ascii"));
         await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Start(1503, "127.0.0.1", bindAddress: "not-an-ip"));
+        // MCP can't open the relay to other computers: that would let them write to the device
+        var wide = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Start(1503, "127.0.0.1", bindAddress: "0.0.0.0"));
+        Assert.Contains("loopback", wide.Message);
+        await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Start(1503, "127.0.0.1", bindAddress: "192.168.1.5"));
+        Assert.False(_vm.PassThrough.IsRunning);
         Assert.False(_vm.PassThrough.IsRunning);
 
         int devicePort = FreePort(), listenPort = FreePort();

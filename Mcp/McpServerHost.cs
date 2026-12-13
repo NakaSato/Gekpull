@@ -16,7 +16,7 @@ namespace Gekpull.Mcp;
 /// Requests that carry a non-loopback Origin header are rejected, so a web page in a browser
 /// can't drive the app (DNS-rebinding protection, as the MCP spec asks for local servers).
 /// </summary>
-public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools) : IAsyncDisposable
+public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools, PassThroughTools passTools) : IAsyncDisposable
 {
     public const int DefaultPort = 5020;
 
@@ -58,11 +58,14 @@ public sealed class McpServerHost(GekpullTools tools, SimulatorTools simTools) :
                     "start_polling (re)starts polling with new settings; the user sees every change in the app. " +
                     "Use get_traffic to diagnose timeouts, CRC errors and exception responses. " +
                     "The sim_* tools drive the built-in Modbus slave simulator (TCP or RTU), a separate test device " +
-                    "whose registers they may write; call sim_get_status first.";
+                    "whose registers they may write; call sim_get_status first. " +
+                    "The passthrough_* tools and get_passthrough run the TCP Pass-through, which only relays an application's " +
+                    "own traffic to a device and decodes it (it never sends bytes of its own).";
             })
             .WithHttpTransport()
             .WithTools(tools)
-            .WithTools(simTools);
+            .WithTools(simTools)
+            .WithTools(passTools);
 
         var app = builder.Build();
         app.Use(async (ctx, next) =>

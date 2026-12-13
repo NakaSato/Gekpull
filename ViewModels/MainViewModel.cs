@@ -37,7 +37,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         DeviceFunctions = new DeviceFunctionsViewModel(this);
         Monitor = new BusMonitorViewModel();
         PassThrough = new PassThroughViewModel();
-        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this));
+        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this), new PassThroughTools(this));
 
         // Start with one serial connection and one poll, opened as a document.
         var conn = AddConnection();

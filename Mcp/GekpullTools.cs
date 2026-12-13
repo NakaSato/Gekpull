@@ -530,15 +530,17 @@ public sealed class GekpullTools(MainViewModel main)
 
     [McpServerTool(Name = "monitor_start")]
     [Description("Start the Bus Monitor: listen on a serial port wired in parallel to an RS-485 bus and decode every frame on it " +
-                 "(both directions, also traffic between other devices). Receive-only: it never sends on that port. Omitted " +
-                 "arguments keep their current values. Restarts the monitor if it is running.")]
+                 "(both directions, also traffic between other devices). Receive-only: it never sends on that port. With portB " +
+                 "it is a two-port tap: port is the master's line (requests), portB the slaves' line (responses), both " +
+                 "receive-only. Omitted arguments keep their current values. Restarts the monitor if it is running.")]
     public Task<MonitorDto> MonitorStart(
         [Description("Serial port of the listening adapter, e.g. /dev/cu.usbserial-110 or COM4.")] string? port = null,
         [Description("Baud rate, e.g. 9600, 19200.")] int? baudRate = null,
         [Description("Parity: none, even or odd.")] string? parity = null,
         [Description("Data bits: 7 or 8.")] int? dataBits = null,
         [Description("Stop bits: 1 or 2.")] double? stopBits = null,
-        [Description("rtu (default) or ascii.")] string? framing = null) =>
+        [Description("rtu (default) or ascii.")] string? framing = null,
+        [Description("Two-port tap: the serial port on the slaves' line (slave → master). An empty string goes back to one bus port.")] string? portB = null) =>
         Ui(async () =>
         {
             var m = main.Monitor;
@@ -553,6 +555,19 @@ public sealed class GekpullTools(MainViewModel main)
                 if (!m.Ports.Contains(port))
                     throw new McpException($"Serial port '{port}' not found. Available: {string.Join(", ", m.Ports)}");
                 m.PortName = port;
+            }
+            if (portB is not null)
+            {
+                if (portB.Length == 0)
+                    m.Mode = Gekpull.Services.BusTapMode.Bus;
+                else
+                {
+                    m.RefreshPortsCommand.Execute(null);
+                    if (!m.Ports.Contains(portB))
+                        throw new McpException($"Serial port '{portB}' not found. Available: {string.Join(", ", m.Ports)}");
+                    m.PortNameB = portB;
+                    m.Mode = Gekpull.Services.BusTapMode.TwoPort;
+                }
             }
             if (baudRate is { } b) m.BaudRate = b is >= 300 and <= 1_000_000 ? b : throw new McpException("baudRate must be 300-1000000");
             if (parity is not null) m.Parity = ParseParity(parity);
@@ -571,6 +586,8 @@ public sealed class GekpullTools(MainViewModel main)
                 throw new McpException("Auto-detect is using the port: wait for it to finish (get_monitor) and try again.");
             main.Open(m);
             m.Start();
+            if (!m.IsRunning)
+                throw new McpException(m.Status); // refused before opening (e.g. the same port twice)
             // the port opens on the monitor's task: give it a moment so the status says Listening or why not
             for (int i = 0; i < 25 && m.IsRunning && !m.Status.StartsWith("Listening", StringComparison.Ordinal); i++)
                 await Task.Delay(20);

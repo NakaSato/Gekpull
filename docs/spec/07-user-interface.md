@@ -1,5 +1,7 @@
 # 07 · User interface
 
+> **Planned redesign:** the look, the tokens and the new window layouts (Easy, Monitor, Split) and Inspector are specified in [16](16-design-system.md).
+
 ## 1. Window layout
 
 ```text

@@ -100,7 +100,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         _service = new BusMonitorService(open);
         _service.FramesCaptured += frames => { foreach (var f in frames) _incoming.Enqueue(f); };
         _service.NoResponse += _noResponse.Enqueue;
-        _service.ChunkReceived += (data, ticks) => _incomingChunks.Enqueue(new CaptureChunk(BusCapture.Microseconds(ticks - _startTicks), BusCapture.Hex(data)));
+        _service.ChunkReceived += (data, ticks, port) => _incomingChunks.Enqueue(new CaptureChunk(BusCapture.Microseconds(ticks - _startTicks), BusCapture.Hex(data), port));
         _service.Listening += () => Dispatcher.UIThread.Post(() => Status = $"Listening on {_settingsText} · receive-only");
         _service.Stopped += ex => Dispatcher.UIThread.Post(() => OnStopped(ex));
         _timer.Tick += (_, _) => Drain();
@@ -116,8 +116,26 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     public StopBits[] StopBitsChoices { get; } = [StopBits.One, StopBits.Two];
     public FrameProtocol[] Framings { get; } = [FrameProtocol.Rtu, FrameProtocol.Ascii];
     public MonitorDirectionFilter[] DirectionFilters { get; } = Enum.GetValues<MonitorDirectionFilter>();
+    public BusTapMode[] Modes { get; } = Enum.GetValues<BusTapMode>();
 
+    /// <summary>Bus (one port in parallel on the bus) or two-port tap (A = master's line, B = slaves' line; spec 14 CAP-2).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTwoPort), nameof(WiringHelp), nameof(PortLabel))]
+    public partial BusTapMode Mode { get; set; } = BusTapMode.Bus;
+
+    public bool IsTwoPort => Mode == BusTapMode.TwoPort;
+
+    /// <summary>The first port's label (and screen-reader name): the bus port, or port A of a two-port tap.</summary>
+    public string PortLabel => IsTwoPort ? "Port A (master → slave)" : "Serial port";
+
+    /// <summary>Port A in two-port mode (master → slave), else the one bus port.</summary>
     [ObservableProperty] public partial string? PortName { get; set; }
+    /// <summary>Port B of a two-port tap (slave → master); kept while in bus mode.</summary>
+    [ObservableProperty] public partial string? PortNameB { get; set; }
+
+    public string WiringHelp => IsTwoPort
+        ? "Two receive-only ports, one on each signal direction: port A on the master's transmit line (requests), port B on the slaves' (responses), e.g. the TX and RX of an RS-232 or 4-wire RS-422/485 link through a Y-cable or a dual-channel tap. Both use the serial settings above. Times are approximate (OS and adapter buffering)."
+        : "Wire a spare USB-RS485 adapter in parallel on the bus (A to A, B to B, no extra termination). Frames are split by content; times come from the OS and the adapter's buffering, so they are approximate.";
     [ObservableProperty] public partial int BaudRate { get; set; } = 9600;
     [ObservableProperty] public partial Parity Parity { get; set; } = Parity.None;
     [ObservableProperty] public partial int DataBits { get; set; } = 8;
@@ -132,19 +150,23 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
 
     [ObservableProperty] public partial string Status { get; set; } = "Stopped. The monitor only listens: it never sends on its port.";
 
-    public BusMonitorSettings Settings => new(PortName ?? "", BaudRate, Parity, DataBits, StopBits, Framing);
+    public BusMonitorSettings Settings => new(PortName ?? "", BaudRate, Parity, DataBits, StopBits, Framing, IsTwoPort ? PortNameB ?? "" : null);
     private string _settingsText = "";
 
     [RelayCommand]
     private void RefreshPorts()
     {
         var current = PortName;
+        var currentB = PortNameB;
         Ports.Clear();
         foreach (var p in SerialPort.GetPortNames().Where(p => !p.StartsWith("/dev/tty.", StringComparison.Ordinal)).Order())
             Ports.Add(p);
         if (current is not null && !Ports.Contains(current))
             Ports.Add(current);
+        if (currentB is not null && !Ports.Contains(currentB))
+            Ports.Add(currentB);
         PortName = current ?? Ports.FirstOrDefault();
+        PortNameB = currentB ?? Ports.FirstOrDefault(p => p != PortName);
     }
 
     // ---------- session ----------
@@ -154,7 +176,17 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     {
         if (string.IsNullOrWhiteSpace(PortName))
         {
-            Status = "Choose the serial port of the adapter wired to the bus.";
+            Status = IsTwoPort ? "Choose port A: the adapter on the master's transmit line." : "Choose the serial port of the adapter wired to the bus.";
+            return;
+        }
+        if (IsTwoPort && string.IsNullOrWhiteSpace(PortNameB))
+        {
+            Status = "Choose port B: the adapter on the slaves' transmit line.";
+            return;
+        }
+        if (IsTwoPort && PortNameB == PortName)
+        {
+            Status = "Ports A and B must be two different ports, one on each signal direction.";
             return;
         }
         var s = Settings;
@@ -177,7 +209,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         }
         _startTicks = _recordTicks;
         _lastRequest.Clear();
-        Status = $"Opening {s.PortName}…";
+        Status = s.IsTwoPort ? $"Opening {s.PortName} and {s.PortB}…" : $"Opening {s.PortName}…";
         IsRunning = true;
         _timer.Start();
         _service.Start(s);
@@ -358,6 +390,20 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         var hints = BusDiagnostics.Analyze(_all.Count > BusDiagnostics.Window
             ? _all.GetRange(_all.Count - BusDiagnostics.Window, BusDiagnostics.Window).ConvertAll(l => l.Frame)
             : _all.ConvertAll(l => l.Frame));
+        // TM-3, per port: each adapter has its own timer
+        int from = Math.Max(0, _chunks.Count - 4 * BusDiagnostics.Window);
+        foreach (var port in new[] { BusPort.Bus, BusPort.A, BusPort.B })
+        {
+            var times = new List<long>();
+            for (int i = from; i < _chunks.Count; i++)
+                if (_chunks[i].Port == port)
+                    times.Add(_chunks[i].Us);
+            if (BusDiagnostics.LatencyHint(times) is { } latency)
+            {
+                hints.Add(port == BusPort.Bus ? latency : latency with { Title = $"Port {port}: {latency.Title}" });
+                break; // one is enough: both adapters are usually the same kind
+            }
+        }
         if (hints.SequenceEqual(Hints))
             return;
         Hints.Clear();
@@ -381,7 +427,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 problem = true;
                 break;
             default:
-                bool isRequest = f.Direction != BusDirection.Response && (f.Function ?? 0) < 0x80;
+                bool isRequest = f.Direction != BusDirection.Response && f.Port != BusPort.B && (f.Function ?? 0) < 0x80;
                 var last = f.AnsweredRequest ?? (f.Slave is { } sl && _lastRequest.TryGetValue(sl, out var r) ? r : null);
                 var d = ModbusFrameDecoder.Decode(_framing, f.Data, isRequest, isRequest ? null : last);
                 if (isRequest && d.Request is { } req && f.Direction == BusDirection.Request)
@@ -478,7 +524,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     {
         var r = _recorded ?? Settings;
         return new(BusCaptureFile.CurrentVersion, _started,
-            new CaptureSettings(r.PortName, r.BaudRate, r.Parity, r.DataBits, r.StopBits, _chunks.Count > 0 ? _framing : Framing),
+            new CaptureSettings(r.PortName, r.BaudRate, r.Parity, r.DataBits, r.StopBits, _chunks.Count > 0 ? _framing : Framing, r.PortB),
         [.. _chunks], "Gekpull " + (typeof(BusMonitorViewModel).Assembly.GetName().Version?.ToString(3) ?? ""));
     }
 
@@ -515,13 +561,22 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
                 Ports.Add(s.PortName);
             PortName = s.PortName;
         }
+        bool twoPort = s.PortB is not null || file.Chunks.Any(c => c.Port != BusPort.Bus);
+        Mode = twoPort ? BusTapMode.TwoPort : BusTapMode.Bus;
+        if (!string.IsNullOrEmpty(s.PortB))
+        {
+            if (!Ports.Contains(s.PortB))
+                Ports.Add(s.PortB);
+            PortNameB = s.PortB;
+        }
         _chunks.AddRange(file.Chunks);
         _chunkChars = file.Chunks.Sum(c => (long)c.Hex.Length);
         _started = file.Started;
-        _recorded = new BusMonitorSettings(s.PortName ?? "", s.BaudRate, s.Parity, s.DataBits, s.StopBits, Framing);
+        _recorded = new BusMonitorSettings(s.PortName ?? "", s.BaudRate, s.Parity, s.DataBits, s.StopBits, Framing, twoPort ? s.PortB ?? "" : null);
         CaptureName = System.IO.Path.GetFileName(path);
         Replay();
-        Status = $"Opened {CaptureName}: recorded {file.Started.ToLocalTime():yyyy-MM-dd HH:mm:ss} on {s.PortName}, {_all.Count} frames.";
+        Status = $"Opened {CaptureName}: recorded {file.Started.ToLocalTime():yyyy-MM-dd HH:mm:ss} on " +
+                 (twoPort ? $"{s.PortName} (A) and {s.PortB} (B)" : s.PortName) + $", {_all.Count} frames.";
     }
 
     /// <summary>Splits and decodes the captured chunks again with the current framing (RTU or ASCII) and serial settings.</summary>
@@ -642,7 +697,7 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
 
     // ---------- workspace ----------
 
-    public WorkspaceMonitor ToModel() => new(PortName, BaudRate, Parity, DataBits, StopBits, Framing);
+    public WorkspaceMonitor ToModel() => new(PortName, BaudRate, Parity, DataBits, StopBits, Framing, Mode, PortNameB);
 
     public async Task ApplyAsync(WorkspaceMonitor m)
     {
@@ -658,6 +713,13 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
             if (!Ports.Contains(port))
                 Ports.Add(port);
             PortName = port;
+        }
+        Mode = m.Mode == BusTapMode.TwoPort ? BusTapMode.TwoPort : BusTapMode.Bus;
+        if (m.PortNameB is { } portB)
+        {
+            if (!Ports.Contains(portB))
+                Ports.Add(portB);
+            PortNameB = portB;
         }
     }
 

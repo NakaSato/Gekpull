@@ -1,0 +1,128 @@
+/* Gekpull — generated from tokens.json */
+:root, [data-theme="light"] {
+  --bg-canvas: #f6f7f9;
+  --bg-surface: #ffffff;
+  --bg-sunken: #eef1f4;
+  --bg-hover: #e6eaef;
+  --bg-selected: #e0f2fe;
+  --bg-alarm: #fde4e4;
+  --border-subtle: #e3e7ec;
+  --border-default: #cdd3db;
+  --border-strong: #8a94a3;
+  --ink: #0f172a;
+  --ink-muted: #475569;
+  --ink-faint: #64748b;
+  --accent: #0e7490;
+  --accent-hover: #155e75;
+  --on-accent: #ffffff;
+  --focus-ring: var(--accent);
+  --write-fill: #b45309;
+  --on-write: #ffffff;
+  --readonly-fill: #e0e7ff;
+  --brand-navy: #1e293b;
+  --brand-deep: #0b1220;
+  --brand-sky: #38bdf8;
+  --brand-cyan: #22d3ee;
+  --brand-green: #4ade80;
+  --status-ok: #16a34a;
+  --status-warn: #d97706;
+  --status-error: #e5484d;
+  --status-idle: #6b7280;
+  --status-tx: #3b82f6;
+  --status-ok-text: #15803d;
+  --status-warn-text: #b45309;
+  --status-error-text: #c42b30;
+  --status-tx-text: #1d4ed8;
+  --swatch-red: #e5484d;
+  --swatch-orange: #ea580c;
+  --swatch-yellow: #ca8a04;
+  --swatch-green: #16a34a;
+  --swatch-teal: #0d9488;
+  --swatch-blue: #2563eb;
+  --swatch-violet: #7c3aed;
+  --swatch-grey: #808080;
+  --shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.12);
+  --shadow-dialog: 0 12px 32px rgba(15, 23, 42, 0.18);
+}
+[data-theme="dark"] {
+  --bg-canvas: #0b1220;
+  --bg-surface: #111a2b;
+  --bg-sunken: #0e1626;
+  --bg-hover: #1a2538;
+  --bg-selected: #0c3247;
+  --bg-alarm: #4a1d22;
+  --border-subtle: #1f2a3c;
+  --border-default: #2c3a50;
+  --border-strong: #5b6b82;
+  --ink: #e6edf5;
+  --ink-muted: #a3b1c2;
+  --ink-faint: #7f8ea3;
+  --accent: #22d3ee;
+  --accent-hover: #67e8f9;
+  --on-accent: #0b1220;
+  --focus-ring: var(--accent);
+  --write-fill: #fbbf24;
+  --on-write: #0b1220;
+  --readonly-fill: #1e2a55;
+  --brand-navy: #1e293b;
+  --brand-deep: #0b1220;
+  --brand-sky: #38bdf8;
+  --brand-cyan: #22d3ee;
+  --brand-green: #4ade80;
+  --status-ok: #4ade80;
+  --status-warn: #fbbf24;
+  --status-error: #ff6b6f;
+  --status-idle: #6b7a90;
+  --status-tx: #60a5fa;
+  --status-ok-text: #4ade80;
+  --status-warn-text: #fbbf24;
+  --status-error-text: #ff6b6f;
+  --status-tx-text: #60a5fa;
+  --swatch-red: #e5484d;
+  --swatch-orange: #ea580c;
+  --swatch-yellow: #ca8a04;
+  --swatch-green: #16a34a;
+  --swatch-teal: #0d9488;
+  --swatch-blue: #2563eb;
+  --swatch-violet: #7c3aed;
+  --swatch-grey: #808080;
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+:root {
+  --space-0\.5: 2px;
+  --space-1: 4px;
+  --space-1\.5: 6px;
+  --space-2: 8px;
+  --space-2\.5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-pill: 12px;
+  --row-height: 28px;
+  --row-height-compact: 22px;
+  --control-height: 30px;
+  --toolbar-height: 52px;
+  --tab-height: 34px;
+  --statusbar-height: 24px;
+  --sidebar-width: 240px;
+  --inspector-width: 280px;
+  --icon-size: 18px;
+  --font-sans: Inter, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+.title { font-family: var(--font-sans); font-size: 18px; line-height: 24px; font-weight: 600; }
+.heading { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.body-strong { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 600; }
+.small { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.caption { font-family: var(--font-sans); font-size: 11px; line-height: 14px; font-weight: 500; }
+.overline { font-family: var(--font-sans); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; }
+.badge { font-family: var(--font-sans); font-size: 10px; line-height: 12px; font-weight: 600; }
+.data { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 400; }
+.data-strong { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 600; }
+.data-small { font-family: var(--font-mono); font-size: 11px; line-height: 14px; font-weight: 400; }
+.readout { font-family: var(--font-mono); font-size: 22px; line-height: 28px; font-weight: 500; }

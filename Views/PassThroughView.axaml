@@ -53,6 +53,9 @@
     </WrapPanel>
 
     <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" FontSize="12" Opacity="0.8" Margin="0,0,0,2" TextWrapping="Wrap" />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,2"
+               Text="{Binding CaptureName, StringFormat='Showing the capture file {0} (not live)'}"
+               IsVisible="{Binding CaptureName, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock DockPanel.Dock="Top" FontSize="12" Margin="0,0,0,8">
       <Run Text="Applications connected:" /> <Run Text="{Binding Applications}" FontWeight="SemiBold" />
       <Run Text="   Device links open:" /> <Run Text="{Binding DeviceLinks}" FontWeight="SemiBold" />
@@ -67,6 +70,20 @@
       </WrapPanel.Styles>
       <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
       <Button Content="Clear" Command="{Binding ClearCommand}" />
+      <Button Content="Open capture…" Click="OnOpenCapture" IsEnabled="{Binding IsStopped}"
+              ToolTip.Tip="Open a saved .gekpull-tcpcapture file and decode it again" />
+      <Button Content="Save capture…" Click="OnSaveCapture" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Save the relayed bytes with their times and connections, to open and decode again later" />
+      <Button Content="Decode again" Command="{Binding RedecodeCommand}" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Split and decode the recorded bytes again with the Framing chosen above (Modbus TCP or RTU over TCP)" />
+      <Button Content="Export ▾" IsEnabled="{Binding HasCapture}">
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuItem Header="Frames shown as CSV…" Click="OnExportCsv" />
+            <MenuItem Header="Frames shown as PCAP (Wireshark)…" Click="OnExportPcap" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
       <TextBlock Text="{Binding Frames, StringFormat='Frames: {0}'}" />
       <TextBlock Text="{Binding Problems, StringFormat='Problems: {0}'}" />
     </WrapPanel>

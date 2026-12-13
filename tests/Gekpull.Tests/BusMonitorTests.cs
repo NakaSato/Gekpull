@@ -310,6 +310,37 @@ public sealed class BusMonitorTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_capture_behind_a_16_ms_latency_timer_shows_the_hint()
+    {
+        var req = BusCapture.Hex(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        var rsp = BusCapture.Hex(Crc(0x01, 0x03, 0x02, 0x00, 0x2A));
+        var rnd = new Random(3);
+        var chunks = new List<CaptureChunk>();
+        long t = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            t += 6 * 16_000 + rnd.Next(0, 3) * 16_000; // every chunk lands on the adapter's 16 ms grid
+            chunks.Add(new CaptureChunk(t, req));
+            chunks.Add(new CaptureChunk(t + (1 + rnd.Next(0, 3)) * 16_000, rsp));
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-lat-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await new BusCaptureFile(BusCaptureFile.CurrentVersion, DateTimeOffset.Now,
+                new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
+                [.. chunks]).SaveAsync(path);
+            await using var monitor = new BusMonitorViewModel(_ => new FakeLine());
+            await monitor.OpenCaptureAsync(path);
+            var hint = Assert.Single(monitor.Hints, h => h.Id == "latency");
+            Assert.Contains("every 16 ms", hint.Title);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task A_damaged_capture_leaves_the_monitor_as_it_was()
     {
         var path = Path.Combine(Path.GetTempPath(), $"gekpull-bad-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
@@ -495,6 +526,147 @@ public sealed class BusMonitorTests : IAsyncDisposable
             Assert.Equal((19200, System.IO.Ports.Parity.Even, FrameProtocol.Ascii, "/dev/cu.tap"),
                 (_vm.Monitor.BaudRate, _vm.Monitor.Parity, _vm.Monitor.Framing, _vm.Monitor.PortName));
             Assert.Contains(_vm.Monitor, _vm.Documents);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // ---------- two-port tap (spec 14 CAP-2) ----------
+
+    [AvaloniaFact]
+    public async Task Two_port_tap_knows_directions_times_answers_and_saves_them()
+    {
+        var lineA = new FakeLine();
+        var lineB = new FakeLine();
+        var opened = new List<string>();
+        await using var monitor = new BusMonitorViewModel(s =>
+        {
+            opened.Add(s.PortName);
+            Assert.Null(s.PortB); // each factory call is one port alone
+            return s.PortName == "COM-A" ? lineA : s.PortName == "COM-B" ? lineB : throw new InvalidOperationException(s.PortName);
+        }) { PortName = "COM-A", PortNameB = "COM-B", Mode = BusTapMode.TwoPort, BaudRate = 19200 };
+        Assert.Equal("RTU A=COM-A B=COM-B 19200 8N1", monitor.Settings.Describe());
+        Assert.Equal("Port A (master → slave)", monitor.PortLabel);
+
+        monitor.Start();
+        await Until(() => monitor.Status.StartsWith("Listening", StringComparison.Ordinal), "monitor listening");
+        Assert.Equal(["COM-A", "COM-B"], opened);
+
+        async Task Send(FakeLine line, byte[] frame, int frames)
+        {
+            line.Chunks.Enqueue(frame);
+            await Until(() => { monitor.Drain(); return monitor.Frames >= frames; }, $"{frames} frames");
+        }
+        // an FC06 answer echoes its request: on one bus it could be either, here the port says which
+        await Send(lineA, Crc(0x01, 0x06, 0x00, 0x05, 0x12, 0x34), 1);
+        await Task.Delay(20);
+        await Send(lineB, Crc(0x01, 0x06, 0x00, 0x05, 0x12, 0x34), 2);
+        await Send(lineA, Crc(0x07, 0x03, 0x00, 0x10, 0x00, 0x01), 3);   // slave 7 never answers
+        await Send(lineA, Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x02), 4);
+        await Task.Delay(20);
+        await Send(lineB, Crc(0x01, 0x03, 0x04, 0x00, 0x0A, 0x00, 0x0B), 5);
+        await Send(lineA, Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x02), 6);
+        await Send(lineB, Crc(0x01, 0x83, 0x02), 7);
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+        Assert.True(lineA.Disposed && lineB.Disposed);
+
+        Assert.Equal(["REQ", "RSP", "REQ", "REQ", "RSP", "REQ", "RSP"], monitor.Lines.Select(l => l.Dir));
+        Assert.Equal([BusPort.A, BusPort.B, BusPort.A, BusPort.A, BusPort.B, BusPort.A, BusPort.B], monitor.Lines.Select(l => l.Frame.Port));
+        Assert.True(monitor.Lines[1].Frame.ResponseMs >= 15, $"response {monitor.Lines[1].Frame.ResponseMs} ms");
+        Assert.True(monitor.Lines[4].Frame.ResponseMs >= 15);
+        Assert.Contains("Read Holding Registers", monitor.Lines[4].Decoded);
+        Assert.Equal(1, monitor.NoResponses);
+        Assert.Equal(1, monitor.SlaveStats.Single(s => s.Slave == 7).NoResponse);
+        var one = monitor.SlaveStats.Single(s => s.Slave == 1);
+        Assert.Equal((3, 3, 1), (one.Requests, one.Responses, one.Exceptions));
+        Assert.NotEmpty(one.Timing);
+        Assert.All(monitor.ToCapture().Chunks, c => Assert.NotEqual(BusPort.Bus, c.Port));
+        Assert.Equal("COM-B", monitor.ToCapture().Settings.PortB);
+        var live = monitor.Lines.Select(l => (l.Dir, l.Hex, l.Decoded, l.ResponseText)).ToList();
+
+        // the capture reopens as a two-port capture with the same lines, times and counts
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-tap-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await monitor.SaveCaptureAsync(path);
+            Assert.Contains("\"port\": \"A\"", (await File.ReadAllTextAsync(path)).Replace("\":\"", "\": \""));
+            await using var other = new BusMonitorViewModel(_ => new FakeLine());
+            await other.OpenCaptureAsync(path);
+            Assert.Equal(BusTapMode.TwoPort, other.Mode);
+            Assert.Equal(("COM-A", "COM-B"), (other.PortName, other.PortNameB));
+            Assert.Equal(live, other.Lines.Select(l => (l.Dir, l.Hex, l.Decoded, l.ResponseText)).ToList());
+            Assert.Equal(1, other.NoResponses);
+            other.RedecodeCommand.Execute(null);
+            Assert.Equal(live, other.Lines.Select(l => (l.Dir, l.Hex, l.Decoded, l.ResponseText)).ToList());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Two_port_tap_refuses_one_port_twice_and_says_which_port_failed()
+    {
+        await using var same = new BusMonitorViewModel(_ => new FakeLine()) { PortName = "COM-A", PortNameB = "COM-A", Mode = BusTapMode.TwoPort };
+        same.Start();
+        Assert.False(same.IsRunning);
+        Assert.Contains("different", same.Status);
+
+        var a = new FakeLine();
+        await using var monitor = new BusMonitorViewModel(s => s.PortName == "COM-B" ? throw new UnauthorizedAccessException("Access denied.") : a)
+            { PortName = "COM-A", PortNameB = "COM-B", Mode = BusTapMode.TwoPort };
+        monitor.Start();
+        await Until(() => !monitor.IsRunning, "stopped");
+        Assert.Equal("Stopped: Port B (COM-B): Access denied.", monitor.Status);
+        Assert.True(a.Disposed); // port A is closed again when B fails to open
+    }
+
+    [Fact]
+    public async Task A_single_port_capture_file_is_unchanged()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-one-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await new BusCaptureFile(BusCaptureFile.CurrentVersion, DateTimeOffset.Now,
+                new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
+                [new CaptureChunk(0, "01")]).SaveAsync(path);
+            var json = await File.ReadAllTextAsync(path);
+            Assert.DoesNotContain("port\"", json.Replace("portName", ""), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("portB", json);
+            var back = await BusCaptureFile.LoadAsync(path);
+            Assert.Equal(BusPort.Bus, back.Chunks[0].Port);
+            Assert.Null(back.Settings.PortB);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Two_port_settings_are_saved_in_the_workspace()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-tap-{Guid.NewGuid():N}{Workspace.Extension}");
+        try
+        {
+            _vm.Monitor.Mode = BusTapMode.TwoPort;
+            _vm.Monitor.PortName = "/dev/cu.tx";
+            _vm.Monitor.PortNameB = "/dev/cu.rx";
+            Assert.True(await _vm.SaveWorkspaceAsync(path));
+            _vm.NewWorkspaceCommand.Execute(null);
+            _vm.Monitor.Mode = BusTapMode.Bus;
+            _vm.Monitor.PortNameB = null;
+            Assert.True(await _vm.LoadWorkspaceAsync(path));
+            Assert.Equal((BusTapMode.TwoPort, "/dev/cu.tx", "/dev/cu.rx"), (_vm.Monitor.Mode, _vm.Monitor.PortName, _vm.Monitor.PortNameB));
+
+            // an older workspace without the new members loads as one bus port
+            await _vm.Monitor.ApplyAsync(new WorkspaceMonitor("/dev/cu.tap"));
+            Assert.Equal(BusTapMode.Bus, _vm.Monitor.Mode);
+            Assert.Null(_vm.Monitor.Settings.PortB);
         }
         finally
         {

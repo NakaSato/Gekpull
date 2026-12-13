@@ -13,11 +13,16 @@ using Gekpull.Models;
 
 namespace Gekpull.Services;
 
-/// <summary>One chunk as the port delivered it: microseconds since the capture started, and its bytes (hex).</summary>
-public sealed record CaptureChunk(long Us, string Hex);
+/// <summary>
+/// One chunk as the port delivered it: microseconds since the capture started, its bytes (hex), and the port it came
+/// from (a two-port tap's A or B; left out of the file for the one bus port, so single-port files are unchanged).
+/// </summary>
+public sealed record CaptureChunk(long Us, string Hex,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BusPort Port = BusPort.Bus);
 
-/// <summary>The port settings a capture was made with.</summary>
-public sealed record CaptureSettings(string PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits, FrameProtocol Framing);
+/// <summary>The port settings a capture was made with; <see cref="PortB"/> is set for a two-port tap (CAP-2).</summary>
+public sealed record CaptureSettings(string PortName, int BaudRate, Parity Parity, int DataBits, StopBits StopBits, FrameProtocol Framing,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PortB = null);
 
 /// <summary>
 /// A saved Bus Monitor session (spec 14 SE-1, <c>*.gekpull-capture</c>, JSON): the settings and every raw chunk with its
@@ -60,11 +65,30 @@ public static class BusCapture
     /// <summary>128-bit intermediate: with a 1 GHz Stopwatch (macOS, Linux) ticks × 10⁶ overflows a long after 2.5 hours.</summary>
     public static long Microseconds(long ticks) => (long)((Int128)ticks * 1_000_000 / Stopwatch.Frequency);
 
-    /// <summary>Splits saved chunks again with <paramref name="framing"/>; frame ticks count from the capture's start (0).</summary>
-    public static List<BusFrame> Split(IEnumerable<CaptureChunk> chunks, FrameProtocol framing, int baud, double bitsPerChar,
+    /// <summary>
+    /// Splits saved chunks again with <paramref name="framing"/>; frame ticks count from the capture's start (0). Chunks
+    /// tagged A / B (a two-port tap) go through <see cref="BusTapMerger"/>, so they keep their directions.
+    /// </summary>
+    public static List<BusFrame> Split(IReadOnlyList<CaptureChunk> chunks, FrameProtocol framing, int baud, double bitsPerChar,
         Action<byte>? noResponse = null)
     {
         double silenceMs = BusFrameSplitter.SilenceMs(baud, bitsPerChar, BusMonitorService.SilenceFloorMs);
+        if (chunks.Any(c => c.Port != BusPort.Bus))
+        {
+            var merger = new BusTapMerger(framing, Ticks((long)(silenceMs * 1000)));
+            if (noResponse is not null)
+                merger.NoResponse += noResponse;
+            var merged = new List<BusFrame>();
+            foreach (var c in chunks)
+            {
+                long t = Ticks(c.Us);
+                // what the live session's idle calls would have ended before this chunk arrived
+                merged.AddRange(merger.Idle(t));
+                merged.AddRange(merger.Add(c.Port == BusPort.B ? BusPort.B : BusPort.A, Convert.FromHexString(c.Hex), t));
+            }
+            merged.AddRange(merger.Flush());
+            return merged;
+        }
         var splitter = new BusFrameSplitter(framing, Ticks((long)(silenceMs * 1000)));
         if (noResponse is not null)
             splitter.NoResponse += noResponse;

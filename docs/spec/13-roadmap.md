@@ -15,9 +15,8 @@
 
 ### Phase 5: monitoring
 
-Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, CAP-1) with content-based framing, per-slave statistics, filters, baud/format auto-detect, capture files, CSV/PCAP export, troubleshooting hints (§7), the TCP pass-through (CAP-4) and MCP `monitor_start`/`monitor_stop`/`monitor_auto_detect`/`get_monitor` (see 14 §9). Still to do:
-- Capture: two-port tap, serial pass-through through a virtual pair (CAP-2, CAP-3); capture files and MCP tools for the TCP pass-through.
-- A latency hint (TM-3).
+Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, CAP-1) with content-based framing, per-slave statistics, filters, the two-port tap (CAP-2), baud/format auto-detect, capture files, CSV/PCAP export, troubleshooting hints (§7) with the USB latency-timer hint (TM-3), the TCP pass-through (CAP-4) with its capture files and MCP `monitor_start`/`monitor_stop`/`monitor_auto_detect`/`get_monitor`/`passthrough_start`/`passthrough_stop`/`get_passthrough` (see 14 §9). Still to do:
+- Capture: serial pass-through through a virtual pair (CAP-3); control-line indicators (V-4).
 - Views: hex dump, terminal, control lines; bus utilisation in the statistics.
 - Function-code filters and saved presets; search.
 - Continuous logging with rotation, TXT/HTML export, compare, guarded replay.
@@ -28,6 +27,10 @@ Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, 
 - Modbus/TCP Security: TLS master and simulator, certificates, roles, test-certificate generator (SEC-1 to SEC-8).
 - Optional MCP bearer token.
 - Code signing (Windows) and notarization (macOS).
+
+### Phase 7: design system and layout
+
+Specified in [16](16-design-system.md): theme tokens in `Styles/Tokens.axaml` from `docs/design/tokens.json`; run-state button, state card, toolbar groups, Show as column; the new Inspector; the Easy layout (labelled rail, Ctrl+K, bottom dock) as default; first run; Monitor and Split layouts.
 
 ## 3. Open decisions
 

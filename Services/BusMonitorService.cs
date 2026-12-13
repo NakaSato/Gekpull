@@ -9,14 +9,32 @@ using Gekpull.Models;
 
 namespace Gekpull.Services;
 
-/// <summary>The port a monitor listens on: serial settings and RTU or ASCII framing (spec 14 MON-3).</summary>
+/// <summary>How a monitor session is wired (spec 14 MON-1).</summary>
+public enum BusTapMode
+{
+    /// <summary>One port in parallel on the bus: both directions mixed, direction inferred (CAP-1).</summary>
+    Bus,
+    /// <summary>Two ports, one per signal direction: A hears the master (requests), B the slaves (responses) (CAP-2).</summary>
+    TwoPort,
+}
+
+/// <summary>
+/// The port(s) a monitor listens on: serial settings and RTU or ASCII framing (spec 14 MON-3). With <see cref="PortB"/>
+/// set it is a two-port tap (CAP-2): <see cref="PortName"/> is port A (master → slave), <see cref="PortB"/> port B
+/// (slave → master); both use the same serial settings.
+/// </summary>
 public sealed record BusMonitorSettings(string PortName, int BaudRate = 9600, Parity Parity = Parity.None, int DataBits = 8,
-    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu)
+    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu, string? PortB = null)
 {
     public double BitsPerChar => SerialTiming.BitsPerChar(DataBits, Parity, StopBits);
 
+    public bool IsTwoPort => PortB is not null;
+
     public string Describe() =>
-        $"{(Framing == FrameProtocol.Ascii ? "ASCII" : "RTU")} {PortName} {BaudRate} {new ConnectionSettings(ConnectionKind.RtuSerial, DataBits: DataBits, Parity: Parity, StopBits: StopBits).SerialFormat}";
+        $"{(Framing == FrameProtocol.Ascii ? "ASCII" : "RTU")} {(IsTwoPort ? $"A={PortName} B={PortB}" : PortName)} {BaudRate} {new ConnectionSettings(ConnectionKind.RtuSerial, DataBits: DataBits, Parity: Parity, StopBits: StopBits).SerialFormat}";
+
+    /// <summary>The settings of one port alone (what a port factory is given): port B's name for <see cref="BusPort.B"/>.</summary>
+    public BusMonitorSettings ForPort(BusPort port) => port == BusPort.B ? this with { PortName = PortB ?? "", PortB = null } : this with { PortB = null };
 }
 
 /// <summary>Where monitored bytes come from. Read blocks briefly and returns 0 when nothing arrived (a fake in tests).</summary>
@@ -92,8 +110,8 @@ public sealed class BusMonitorService : IAsyncDisposable
 
     /// <summary>Frames completed since the last batch (on the monitor's task).</summary>
     public event Action<IReadOnlyList<BusFrame>>? FramesCaptured;
-    /// <summary>Every chunk as received, with its Stopwatch timestamp (on the monitor's task), for capture files.</summary>
-    public event Action<byte[], long>? ChunkReceived;
+    /// <summary>Every chunk as received, with its Stopwatch timestamp and port (on a monitor task), for capture files.</summary>
+    public event Action<byte[], long, BusPort>? ChunkReceived;
     /// <summary>A request that got no response before the next request, by slave (on the monitor's task).</summary>
     public event Action<byte>? NoResponse;
     /// <summary>The port is open and listening.</summary>
@@ -121,6 +139,11 @@ public sealed class BusMonitorService : IAsyncDisposable
 
     private void Run(BusMonitorSettings s, CancellationToken ct)
     {
+        if (s.IsTwoPort)
+        {
+            RunTwoPort(s, ct);
+            return;
+        }
         Exception? fatal = null;
         try
         {
@@ -135,7 +158,7 @@ public sealed class BusMonitorService : IAsyncDisposable
                 int n = source.Read(buf);
                 long now = Stopwatch.GetTimestamp();
                 if (n > 0)
-                    ChunkReceived?.Invoke(buf[..n], now);
+                    ChunkReceived?.Invoke(buf[..n], now, BusPort.Bus);
                 var frames = n > 0 ? splitter.Add(buf.AsSpan(0, n), now) : splitter.Idle(now);
                 if (frames.Count > 0)
                     FramesCaptured?.Invoke(frames);
@@ -149,6 +172,88 @@ public sealed class BusMonitorService : IAsyncDisposable
             fatal = ex;
         }
         Stopped?.Invoke(fatal);
+    }
+
+    /// <summary>
+    /// The two-port tap (CAP-2): both ports open receive-only, one reader per port, and one <see cref="BusTapMerger"/>
+    /// fed under a lock. The timestamp is taken inside the lock, so chunks reach the merger in the order of their times
+    /// across both ports. If either port fails, both stop.
+    /// </summary>
+    private void RunTwoPort(BusMonitorSettings s, CancellationToken ct)
+    {
+        Exception? fatal = null;
+        IBusSource? a = null, b = null;
+        try
+        {
+            if (string.Equals(s.PortName, s.PortB, StringComparison.Ordinal))
+                throw new ArgumentException("Ports A and B must be different ports.");
+            a = Open(s, BusPort.A);
+            b = Open(s, BusPort.B);
+            Listening?.Invoke();
+            double silenceMs = BusFrameSplitter.SilenceMs(s.BaudRate, s.BitsPerChar, SilenceFloorMs);
+            var merger = new BusTapMerger(s.Framing, (long)(silenceMs * Stopwatch.Frequency / 1000));
+            merger.NoResponse += slave => NoResponse?.Invoke(slave);
+            var gate = new object();
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Exception? failed = null;
+            void Read(IBusSource source, BusPort port)
+            {
+                try
+                {
+                    var buf = new byte[4096];
+                    while (!stop.IsCancellationRequested)
+                    {
+                        int n = source.Read(buf);
+                        lock (gate)
+                        {
+                            long now = Stopwatch.GetTimestamp();
+                            if (n > 0)
+                                ChunkReceived?.Invoke(buf[..n], now, port);
+                            var frames = n > 0 ? merger.Add(port, buf.AsSpan(0, n), now) : merger.Idle(port, now);
+                            if (frames.Count > 0)
+                                FramesCaptured?.Invoke(frames);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref failed, new Exception($"Port {port} ({(port == BusPort.A ? s.PortName : s.PortB)}): {ex.Message}", ex), null);
+                    stop.Cancel();
+                }
+            }
+            var readerB = Task.Run(() => Read(b, BusPort.B), CancellationToken.None);
+            Read(a, BusPort.A);
+            readerB.Wait(CancellationToken.None);
+            lock (gate)
+            {
+                var rest = merger.Flush();
+                if (rest.Count > 0)
+                    FramesCaptured?.Invoke(rest);
+            }
+            fatal = failed;
+        }
+        catch (Exception ex)
+        {
+            fatal = ex;
+        }
+        finally
+        {
+            a?.Dispose();
+            b?.Dispose();
+        }
+        Stopped?.Invoke(fatal);
+    }
+
+    private IBusSource Open(BusMonitorSettings s, BusPort port)
+    {
+        try
+        {
+            return _open(s.ForPort(port));
+        }
+        catch (Exception ex)
+        {
+            throw new Exception($"Port {port} ({(port == BusPort.A ? s.PortName : s.PortB)}): {ex.Message}", ex);
+        }
     }
 
     // ---------- auto-detect (MON-3) ----------

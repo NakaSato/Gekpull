@@ -80,6 +80,81 @@ public static class BusDiagnostics
     }
 
     /// <summary>The hints for these frames (in bus order); only the last <see cref="Window"/> are used.</summary>
+    // ---------- latency timer (spec 14 TM-3) ----------
+
+    /// <summary>Gaps between received chunks that the latency check looks at (ms): shorter ones are one burst, longer ones idle time.</summary>
+    public const double MinChunkGapMs = 2, MaxChunkGapMs = 250;
+    public const int MinChunkGaps = 30;
+    /// <summary>Share of gaps that must sit on one grid, and how close (ms) a gap must be to a multiple of it.</summary>
+    public const double LatencyShare = 0.8, LatencyToleranceMs = 1.0;
+    /// <summary>Latency timers looked for (ms): FTDI's default is 16, other adapters use 8-32.</summary>
+    public const double MinLatencyMs = 8, MaxLatencyMs = 32;
+
+    /// <summary>
+    /// TM-3: a USB adapter holding received bytes until its latency timer fires delivers them on a fixed grid, so the gaps
+    /// between chunks are whole multiples of the timer. Needs several different multiples, so a master and a device that
+    /// both keep a steady rhythm (e.g. 20 and 80 ms, always) don't look like a grid. Null when there's no such pattern.
+    /// </summary>
+    /// <param name="chunkUs">Arrival times of the received chunks of one port, in microseconds, oldest first.</param>
+    public static BusHint? LatencyHint(IReadOnlyList<long> chunkUs)
+    {
+        var gaps = new List<double>();
+        for (int i = Math.Max(1, chunkUs.Count - Window); i < chunkUs.Count; i++)
+        {
+            double g = (chunkUs[i] - chunkUs[i - 1]) / 1000.0;
+            if (g is >= MinChunkGapMs and <= MaxChunkGapMs)
+                gaps.Add(g);
+        }
+        if (gaps.Count < MinChunkGaps)
+            return null;
+
+        (double Share, int Multiples) Fit(double grid)
+        {
+            int on = 0;
+            var counts = new Dictionary<int, int>();
+            foreach (var g in gaps)
+            {
+                int k = (int)Math.Round(g / grid);
+                if (k >= 1 && Math.Abs(g - k * grid) <= LatencyToleranceMs)
+                {
+                    on++;
+                    counts[k] = counts.GetValueOrDefault(k) + 1;
+                }
+            }
+            return (on / (double)gaps.Count, counts.Count(c => c.Value >= 3));
+        }
+
+        // the largest grid that fits (a 16 ms grid also fits 8 ms), then the best fit right around it
+        double? found = null;
+        for (double grid = MaxLatencyMs; grid >= MinLatencyMs; grid -= 0.25)
+        {
+            var (share, multiples) = Fit(grid);
+            if (share >= LatencyShare && multiples >= 3)
+            {
+                found = grid;
+                break;
+            }
+        }
+        if (found is not { } top)
+            return null;
+        double best = top, bestShare = 0;
+        for (double grid = top - 1; grid <= top + 0.5; grid += 0.05)
+        {
+            var (share, multiples) = Fit(grid);
+            if (multiples >= 3 && share > bestShare)
+                (best, bestShare) = (grid, share);
+        }
+        return new BusHint("latency",
+            $"Bytes arrive in bursts every {best:0} ms: the USB adapter's latency timer",
+            "The adapter holds received bytes until its latency timer fires, so frame times, gaps and response times are " +
+            $"rounded to about {best:0} ms and frames can be split or merged by time. Set the latency timer to 1 ms: on Windows, " +
+            "Device Manager > Ports > the adapter > Port Settings > Advanced > Latency Timer; on Linux, " +
+            "echo 1 > /sys/bus/usb-serial/devices/ttyUSB0/latency_timer (as root; ttyUSB0 being the adapter); on macOS, " +
+            "FTDI's own driver reads it from its configuration (Apple's built-in driver has no setting). Gekpull splits " +
+            "frames by content, so decoding still works; only the timing is coarse.",
+            $"{bestShare:0%} of {gaps.Count} gaps between received chunks are multiples of {best:0.0} ms");
+    }
+
     public static List<BusHint> Analyze(IReadOnlyList<BusFrame> allFrames)
     {
         var frames = allFrames.Count > Window ? allFrames.Skip(allFrames.Count - Window).ToList() : allFrames;

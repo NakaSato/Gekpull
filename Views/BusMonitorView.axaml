@@ -25,13 +25,24 @@
         </Style>
       </WrapPanel.Styles>
       <StackPanel Classes="field">
-        <TextBlock Text="Serial port" />
+        <TextBlock Text="Mode" />
+        <ComboBox AutomationProperties.Name="Mode" ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" MinWidth="160"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding IsStopped}"
+                  ToolTip.Tip="Bus: one adapter in parallel on the bus, direction worked out from the frames. Two-port tap: one receive-only adapter on each signal direction, so requests and responses are known for certain." />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="{Binding PortLabel}" />
         <StackPanel Orientation="Horizontal" Spacing="4">
-          <ComboBox AutomationProperties.Name="Serial port" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="200"
+          <ComboBox AutomationProperties.Name="{Binding PortLabel}" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="200"
                     PlaceholderText="No serial ports found" IsEnabled="{Binding IsStopped}" />
           <Button AutomationProperties.Name="Refresh port list" ToolTip.Tip="Refresh port list" Content="↻"
                   Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding IsStopped}" />
         </StackPanel>
+      </StackPanel>
+      <StackPanel Classes="field" IsVisible="{Binding IsTwoPort}">
+        <TextBlock Text="Port B (slave → master)" />
+        <ComboBox AutomationProperties.Name="Port B (slave → master)" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortNameB}" MinWidth="200"
+                  PlaceholderText="No serial ports found" IsEnabled="{Binding IsStopped}" />
       </StackPanel>
       <StackPanel Classes="field">
         <TextBlock Text="Framing" />
@@ -68,8 +79,7 @@
     <TextBlock DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,2"
                Text="{Binding CaptureName, StringFormat='Showing the capture file {0} (not live)'}"
                IsVisible="{Binding CaptureName, Converter={x:Static ObjectConverters.IsNotNull}}" />
-    <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" Margin="0,0,0,8" TextWrapping="Wrap"
-               Text="Wire a spare USB-RS485 adapter in parallel on the bus (A to A, B to B, no extra termination). Frames are split by content; times come from the OS and the adapter's buffering, so they are approximate." />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" Margin="0,0,0,8" TextWrapping="Wrap" Text="{Binding WiringHelp}" />
 
     <!-- filters and counters -->
     <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">

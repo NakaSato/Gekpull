@@ -32,7 +32,15 @@ public sealed record BusFrame(long StartTicks, long EndTicks, byte[] Data, BusFr
     /// <summary>The address byte (RTU) or the first hex pair (ASCII); null for garbage.</summary>
     public byte? Slave { get; init; }
     public byte? Function { get; init; }
+    /// <summary>The capture port it came from: <see cref="BusPort.Bus"/> (one port, both directions), or A / B of a two-port tap.</summary>
+    public BusPort Port { get; init; }
 }
+
+/// <summary>
+/// Which port of a monitor session a chunk or frame came from (spec 14 MON-1): the one bus port (both directions mixed),
+/// or a two-port tap's A (master → slave: requests) or B (slave → master: responses) (CAP-2).
+/// </summary>
+public enum BusPort { Bus = 0, A = 1, B = 2 }
 
 /// <summary>
 /// Splits a monitored RTU or ASCII byte stream into frames by content, with silence only as a hint
@@ -79,14 +87,31 @@ public sealed class BusFrameSplitter
     /// <summary>An echo answer (FC05/06/08) that arrives later than this is taken for the master retrying the request.</summary>
     private readonly long _echoWindowTicks = System.Diagnostics.Stopwatch.Frequency;
 
+    /// <summary>Set for one direction of a two-port tap: every frame has this direction, and only its lengths are tried.</summary>
+    private readonly BusDirection? _fixed;
+    private readonly BusPort _port;
+
     /// <param name="silenceTicks">A gap this long (in Stopwatch ticks) ends a frame whose length the bytes don't tell.</param>
-    public BusFrameSplitter(FrameProtocol protocol, long silenceTicks)
+    public BusFrameSplitter(FrameProtocol protocol, long silenceTicks) : this(protocol, silenceTicks, BusPort.Bus) { }
+
+    /// <param name="port">
+    /// <see cref="BusPort.Bus"/>: both directions mixed, direction inferred and requests paired with responses here (FR-4).
+    /// <see cref="BusPort.A"/> / <see cref="BusPort.B"/>: one signal direction of a two-port tap (CAP-2): every valid frame
+    /// is a request (A) or a response (B) for certain, only that direction's lengths are tried, and no pairing is done here
+    /// (<see cref="BusTapMerger"/> pairs across the two ports).
+    /// </param>
+    public BusFrameSplitter(FrameProtocol protocol, long silenceTicks, BusPort port)
     {
         if (protocol == FrameProtocol.Tcp)
             throw new ArgumentException("The bus splitter handles serial framing (RTU or ASCII).", nameof(protocol));
         _protocol = protocol;
         _silenceTicks = silenceTicks;
+        _port = port;
+        _fixed = port switch { BusPort.A => BusDirection.Request, BusPort.B => BusDirection.Response, _ => null };
     }
+
+    /// <summary>The time of the oldest byte still buffered (a frame not yet complete), or null when nothing waits.</summary>
+    public long? BufferedSinceTicks => _buf.Count > 0 ? TicksAt(0) : null;
 
     /// <summary>Requests seen that got no response before the next request (a timeout on the bus), by slave.</summary>
     public event Action<byte>? NoResponse;
@@ -145,7 +170,7 @@ public sealed class BusFrameSplitter
             bool final = force == Force.All || span.Length > MaxBuffered;
             bool silence = final || force == Force.Silence;
             // 1. a valid frame at the head
-            var head = Candidates(span);
+            var head = Candidates(span, _fixed);
             int? valid = null;
             bool waiting = false;
             foreach (int len in head.Lengths)
@@ -172,7 +197,7 @@ public sealed class BusFrameSplitter
             int? next = null;
             for (int k = 1; k + 4 <= span.Length; k++)
             {
-                foreach (int len in Candidates(span[k..]).Lengths)
+                foreach (int len in Candidates(span[k..], _fixed).Lengths)
                 {
                     if (len <= span.Length - k && CrcOk(span.Slice(k, len)))
                     {
@@ -206,8 +231,8 @@ public sealed class BusFrameSplitter
         return BusFrameKind.Garbage;
     }
 
-    /// <summary>The lengths a frame starting here can have, as a request and as a response (FR-1).</summary>
-    private static (List<int> Lengths, bool NeedMore, bool KnownFunction) Candidates(ReadOnlySpan<byte> s)
+    /// <summary>The lengths a frame starting here can have, as a request and as a response (FR-1), or only as <paramref name="only"/>.</summary>
+    private static (List<int> Lengths, bool NeedMore, bool KnownFunction) Candidates(ReadOnlySpan<byte> s, BusDirection? only)
     {
         var lengths = new List<int>(2);
         if (s.Length < 2)
@@ -218,12 +243,22 @@ public sealed class BusFrameSplitter
             return (lengths, false, false);
         int? req = (fc & 0x80) != 0 ? null : ModbusFrameDecoder.ExpectedRequestLength(s);
         int? rsp = ModbusFrameDecoder.ExpectedResponseLength(FrameProtocol.Rtu, s);
+        if (only == BusDirection.Request)
+            rsp = null;
+        else if (only == BusDirection.Response)
+            (req, rsp) = (null, rsp ?? (fc == 8 ? req : null)); // FC08 answers echo the request's length
         if (req is { } a)
             lengths.Add(a);
         if (rsp is { } b && b != req)
             lengths.Add(b);
         // a length still unknown because the byte that tells it hasn't arrived (byte counts, FC43 objects)
-        bool needMore = (fc & 0x80) == 0 && (req is null || rsp is null) && s.Length < 12;
+        bool missing = only switch
+        {
+            BusDirection.Request => req is null,
+            BusDirection.Response => rsp is null,
+            _ => req is null || rsp is null,
+        };
+        bool needMore = (fc & 0x80) == 0 && missing && s.Length < 12;
         return (lengths, needMore, true);
     }
 
@@ -305,7 +340,13 @@ public sealed class BusFrameSplitter
 
         if (kind != BusFrameKind.Frame)
         {
-            output.Add(new BusFrame(start, end, data, kind, BusDirection.Unknown) { Slave = SlaveOf(data, kind), Function = FunctionOf(data, kind) });
+            output.Add(new BusFrame(start, end, data, kind, BusDirection.Unknown) { Slave = SlaveOf(data, kind), Function = FunctionOf(data, kind), Port = _port });
+            return;
+        }
+        if (_fixed is { } dir)
+        {
+            // a two-port tap: the port tells the direction for certain; pairing happens across both ports
+            output.Add(new BusFrame(start, end, data, kind, dir) { Slave = SlaveOf(data, kind), Function = FunctionOf(data, kind), Port = _port });
             return;
         }
         output.Add(Direct(data, start, end));

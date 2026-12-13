@@ -25,6 +25,9 @@ public interface IApplicationSide : IDisposable
 
     /// <summary>Sends bytes to the application; false when they couldn't be delivered (nobody has the other end open).</summary>
     bool Write(byte[] data);
+
+    /// <summary>Called when the application has just opened its end (only where <see cref="CanTellConnection"/>).</summary>
+    void ApplicationOpened() { }
 }
 
 /// <summary>
@@ -45,6 +48,10 @@ public sealed class PseudoTerminal : IApplicationSide
     private static int ONoCtty => OperatingSystem.IsMacOS() ? 0x20000 : 0x100;
     private static int ONonBlock => OperatingSystem.IsMacOS() ? 0x4 : 0x800;
     private static int EAgain => OperatingSystem.IsMacOS() ? 35 : 11;
+    /// <summary>Not inherited by child processes (e.g. the updater's restart), which would keep the port alive.</summary>
+    private static int OCloExec => OperatingSystem.IsMacOS() ? 0x1000000 : 0x80000;
+    /// <summary>tcflush: discard what the master wrote that the slave hasn't read (the values differ per platform).</summary>
+    private static int TcOFlush => OperatingSystem.IsMacOS() ? 2 : 1;
     private const int ORdWr = 2, EIntr = 4, EIo = 5;
     private const short PollIn = 1, PollOut = 4, PollErr = 8, PollHup = 0x10, PollNval = 0x20;
 
@@ -64,7 +71,7 @@ public sealed class PseudoTerminal : IApplicationSide
     {
         if (!IsSupported)
             throw new PlatformNotSupportedException("Gekpull creates virtual serial ports on macOS and Linux. On Windows, install com0com and enter the name of Gekpull's end of the pair.");
-        int fd = Native.open("/dev/ptmx", ORdWr | ONoCtty | ONonBlock);
+        int fd = Native.open("/dev/ptmx", ORdWr | ONoCtty | ONonBlock | OCloExec);
         if (fd < 0)
             throw Error("Can't create a virtual serial port (/dev/ptmx)");
         try
@@ -90,7 +97,7 @@ public sealed class PseudoTerminal : IApplicationSide
     /// <summary>Opens the slave once to put it in raw mode, then closes it (see the class remarks for why).</summary>
     private static void MakeRaw(string path)
     {
-        int s = Native.open(path, ORdWr | ONoCtty | ONonBlock);
+        int s = Native.open(path, ORdWr | ONoCtty | ONonBlock | OCloExec);
         if (s < 0)
             throw Error($"Can't open {path}");
         try
@@ -118,7 +125,7 @@ public sealed class PseudoTerminal : IApplicationSide
     {
         ObjectDisposedException.ThrowIf(_fd < 0, this);
         var p = new PollFd { Fd = _fd, Events = PollIn };
-        int r = Native.poll(ref p, 1, timeoutMs);
+        int r = Native.poll(ref p, (nuint)1, timeoutMs);
         if (r < 0)
             return Marshal.GetLastPInvokeError() == EIntr ? 0 : throw Error("Waiting on the virtual serial port failed");
         if (r == 0)
@@ -141,9 +148,39 @@ public sealed class PseudoTerminal : IApplicationSide
         throw Error("Reading the virtual serial port failed");
     }
 
+    /// <summary>
+    /// The application has just opened its end. macOS resets the line settings when the slave is opened with nobody else
+    /// holding it, and there the master shares them: set raw mode again through the master, or device bytes would be
+    /// echoed back as "application" bytes and relayed to the device, and CR/LF changed. Then drop device bytes queued
+    /// while nobody had the port open (Linux keeps them for the next opener). The application can still change the mode
+    /// itself, as serial libraries do; a short window remains between its open() and this call.
+    /// </summary>
+    public void ApplicationOpened()
+    {
+        if (_fd < 0)
+            return;
+        var termios = new byte[512];
+        if (Native.tcgetattr(_fd, termios) == 0)
+        {
+            Native.cfmakeraw(termios);
+            Native.tcsetattr(_fd, 0 /* TCSANOW */, termios);
+        }
+        Native.tcflush(_fd, TcOFlush);
+    }
+
+    /// <summary>True when nobody has the slave open (a hang-up on the master).</summary>
+    private bool HungUp()
+    {
+        var p = new PollFd { Fd = _fd, Events = 0 };
+        return Native.poll(ref p, (nuint)1, 0) > 0 && (p.REvents & PollHup) != 0;
+    }
+
     public bool Write(byte[] data)
     {
         if (_fd < 0)
+            return false;
+        // Linux accepts writes with nobody on the slave and hands them to the next program that opens it: don't
+        if (HungUp())
             return false;
         int done = 0;
         var rest = data;
@@ -164,7 +201,7 @@ public sealed class PseudoTerminal : IApplicationSide
                 return false; // EIO (and macOS's ENXIO-like codes): nobody has the slave open
             // the application isn't reading: wait a little for room, then give up rather than block the relay
             var p = new PollFd { Fd = _fd, Events = PollOut };
-            if (Native.poll(ref p, 1, 500) <= 0 || (p.REvents & PollOut) == 0)
+            if (Native.poll(ref p, (nuint)1, 500) <= 0 || (p.REvents & PollOut) == 0)
                 return false;
         }
         return true;
@@ -201,7 +238,9 @@ public sealed class PseudoTerminal : IApplicationSide
         [DllImport("libc")] public static extern void cfmakeraw(byte[] termios);
         [DllImport("libc", SetLastError = true)] public static extern nint read(int fd, byte[] buf, nint count);
         [DllImport("libc", SetLastError = true)] public static extern nint write(int fd, byte[] buf, nint count);
-        [DllImport("libc", SetLastError = true)] public static extern int poll(ref PollFd fds, uint nfds, int timeout);
+        // nfds_t: unsigned long on glibc, unsigned int on macOS; passed in a register either way
+        [DllImport("libc", SetLastError = true)] public static extern int poll(ref PollFd fds, nuint nfds, int timeout);
+        [DllImport("libc", SetLastError = true)] public static extern int tcflush(int fd, int queue);
     }
 }
 

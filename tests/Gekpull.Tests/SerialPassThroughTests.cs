@@ -99,7 +99,8 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
         return [.. body, (byte)c, (byte)(c >> 8)];
     }
 
-    private SerialPassThroughViewModel StartPass(PtyDevice device)
+    /// <summary>Starts the relay and waits until the device port is open: before that a request is dropped by design.</summary>
+    private async Task<SerialPassThroughViewModel> StartPassAsync(PtyDevice device)
     {
         var pass = _vm.SerialPassThrough;
         pass.DevicePort = device.Path;
@@ -109,6 +110,7 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
         pass.Start();
         Assert.True(pass.IsRunning, pass.Status);
         Assert.NotNull(pass.ApplicationPath);
+        await Until(() => device.PortOpen && pass.DeviceOpen, "device port open");
         return pass;
     }
 
@@ -136,7 +138,7 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
             Assert.Skip("Needs pseudo-terminals (macOS, Linux)");
         await using var device = new PtyDevice();
         device.Store.Holding.Set(2, [1234, 5678]);
-        var pass = StartPass(device);
+        var pass = await StartPassAsync(device);
         Assert.StartsWith(OperatingSystem.IsMacOS() ? "/dev/ttys" : "/dev/pts/", pass.ApplicationPath);
         await Until(() => device.PortOpen, "device port opened");
         await Until(() => pass.DeviceOpen, "device state shown");
@@ -203,7 +205,7 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
             Assert.Skip("Needs pseudo-terminals (macOS, Linux)");
         await using var device = new PtyDevice();
         device.Store.Holding.Set(0, [11, 22, 33]);
-        var pass = StartPass(device);
+        var pass = await StartPassAsync(device);
 
         var conn = _vm.Connections[0];
         conn.ConnectionKind = ConnectionKind.RtuSerial;
@@ -266,7 +268,7 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
             Assert.Skip("Needs pseudo-terminals (macOS, Linux)");
         await using var device = new PtyDevice();
         device.Store.Holding.Set(0, [7, 8]);
-        var pass = StartPass(device);
+        var pass = await StartPassAsync(device);
         using (var app = OpenApp(pass.ApplicationPath!))
         {
             for (int i = 0; i < 3; i++)
@@ -443,6 +445,7 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
         Assert.True(dto.Running);
         Assert.NotNull(dto.ApplicationPath);
         Assert.Same(_vm.SerialPassThrough, _vm.ActiveDocument);
+        await Until(() => device.PortOpen && _vm.SerialPassThrough.DeviceOpen, "device port open");
         using (var app = OpenApp(dto.ApplicationPath!))
         {
             var request = Rtu(1, 3, 0, 0, 0, 1);

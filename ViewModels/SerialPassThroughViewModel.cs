@@ -160,8 +160,9 @@ public partial class SerialPassThroughViewModel : ViewModelBase, IDocument, IAsy
         }
         var s = Settings;
         var rec = new SerialPassCaptureSettings(s.DevicePort, s.BaudRate, s.Parity, s.DataBits, s.StopBits, s.Framing, s.Rts, s.ApplicationPort);
-        // a new session continues the live recording on the same clock, unless a file is shown or the port changed
-        if (CaptureName is not null || _chunks.Count > 0 && _recorded is { } r && r.PortName != rec.PortName)
+        // a new session continues the live recording on the same clock, unless a file is shown or a setting that the
+        // recorded bytes depend on changed (port, serial format; the framing is only how they are decoded)
+        if (CaptureName is not null || _chunks.Count > 0 && _recorded is { } r && r with { Framing = rec.Framing, Rts = rec.Rts } != rec with { Framing = rec.Framing, Rts = rec.Rts })
             Clear();
         if (_chunks.Count == 0)
         {
@@ -269,9 +270,11 @@ public partial class SerialPassThroughViewModel : ViewModelBase, IDocument, IAsy
             var chunk = new CaptureChunk(BusCapture.Microseconds(c.Ticks - _recordTicks), BusCapture.Hex(c.Data), port);
             _chunks.Add(chunk);
             _chunkChars += chunk.Hex.Length;
-            // as BusCapture.Split does on a replay: what silence ended before this chunk, then the chunk
-            AddFrames(_merger.Idle(c.Ticks));
-            AddFrames(_merger.Add(port, c.Data, c.Ticks));
+            // the time the capture keeps (whole microseconds), so a reopened capture shows exactly these response times;
+            // then as BusCapture.Split does on a replay: what silence ended before this chunk, then the chunk
+            long t = _recordTicks + BusCapture.Ticks(chunk.Us);
+            AddFrames(_merger.Idle(t));
+            AddFrames(_merger.Add(port, c.Data, t));
         }
         if (_chunkChars > 2L * MaxCaptureBytes)
         {

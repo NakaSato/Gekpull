@@ -49,7 +49,7 @@ public sealed class SerialPassDevice : IPassDevice
             throw new ArgumentException("No device port selected.");
         _port = new SerialPort(s.DevicePort, s.BaudRate, s.Parity, s.DataBits, s.StopBits)
         {
-            ReadTimeout = 10, // short, so the loop sees Stop and never closes the port under a pending Read (macOS)
+            ReadTimeout = ReadTimeoutMs, // short, so the loop sees Stop and never closes the port under a pending Read (macOS)
             WriteTimeout = 2000,
             ReadBufferSize = 64 * 1024,
             Handshake = Handshake.None,
@@ -70,8 +70,20 @@ public sealed class SerialPassDevice : IPassDevice
         _baud = s.BaudRate;
     }
 
+    /// <summary>50 ms: shorter costs CPU for nothing (each .NET serial read call on macOS/Linux has overhead).</summary>
+    public const int ReadTimeoutMs = 50;
+    private long _nextPresenceCheck;
+
     public int Read(byte[] buffer)
     {
+        // an unplugged USB adapter (or a closed pty) removes the device file, but .NET's Read on macOS/Linux just keeps
+        // timing out: check once a second that the port still exists, so MON-4's reopen can start
+        if (!OperatingSystem.IsWindows() && Stopwatch.GetTimestamp() >= _nextPresenceCheck)
+        {
+            _nextPresenceCheck = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+            if (!File.Exists(_port.PortName))
+                throw new IOException("the port is gone (unplugged?)");
+        }
         try
         {
             return _port.Read(buffer, 0, buffer.Length);
@@ -223,6 +235,7 @@ public sealed class SerialPassThroughService : IAsyncDisposable
             }
             if (app.CanTellConnection && _appConnected != true)
             {
+                app.ApplicationOpened(); // raw mode again (macOS) and no stale device bytes
                 _appConnected = true;
                 Note?.Invoke($"The application opened {app.Path}");
                 Changed();
@@ -358,10 +371,10 @@ public sealed class SerialPassThroughService : IAsyncDisposable
             _device = null;
             _deviceBroken = false;
         }
-        try { d?.Dispose(); } catch { /* already gone (unplugged) */ }
         _deviceError = why;
         Note?.Invoke($"The device port failed: {why} (reopening; the application side stays open)");
         Changed();
+        try { d?.Dispose(); } catch { /* already gone (unplugged) */ }
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);

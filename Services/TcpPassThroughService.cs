@@ -81,6 +81,13 @@ public sealed class TcpPassThroughService : IAsyncDisposable
                 var app = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
                 app.NoDelay = true;
                 int id = Interlocked.Increment(ref _nextClient);
+                if (Volatile.Read(ref _clients) >= MaxApplications)
+                {
+                    // a backstop against loops (a target that leads back here) and runaway clients
+                    Note?.Invoke($"Application #{id} refused: already {MaxApplications} applications connected");
+                    app.Dispose();
+                    continue;
+                }
                 sessions.Add(Task.Run(() => SessionAsync(app, id, s, ct), CancellationToken.None));
                 sessions.RemoveAll(t => t.IsCompleted);
             }
@@ -102,6 +109,49 @@ public sealed class TcpPassThroughService : IAsyncDisposable
         Stopped?.Invoke(fatal);
     }
 
+    /// <summary>Applications connected at once; more are refused.</summary>
+    public const int MaxApplications = 32;
+
+    /// <summary>
+    /// True when the target is this pass-through's own listening socket: same port, and a target address the listener
+    /// accepts (a loopback address with a loopback or wildcard bind, this computer's own address with a wildcard bind,
+    /// or the bind address itself). Host names are resolved; one that can't be resolved isn't treated as itself.
+    /// </summary>
+    public static bool PointsAtItself(PassThroughSettings s)
+    {
+        if (s.ListenPort != s.TargetPort || !IPAddress.TryParse(s.BindAddress, out var bind))
+            return false;
+        IPAddress[] targets;
+        try
+        {
+            targets = IPAddress.TryParse(s.TargetHost, out var ip) ? [ip] : Dns.GetHostAddresses(s.TargetHost);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return false;
+        }
+        bool wildcard = bind.Equals(IPAddress.Any) || bind.Equals(IPAddress.IPv6Any);
+        var local = new System.Collections.Generic.HashSet<IPAddress>();
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var a in nic.GetIPProperties().UnicastAddresses)
+                    local.Add(a.Address);
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { }
+        foreach (var t0 in targets)
+        {
+            var t = t0.IsIPv4MappedToIPv6 ? t0.MapToIPv4() : t0;
+            if (t.Equals(bind))
+                return true;
+            if (IPAddress.IsLoopback(t) && (wildcard || IPAddress.IsLoopback(bind)))
+                return true;
+            if (wildcard && (local.Contains(t) || t.Equals(IPAddress.Any) || t.Equals(IPAddress.IPv6Any)))
+                return true;
+        }
+        return false;
+    }
+
     private void Changed() => ConnectionsChanged?.Invoke(Volatile.Read(ref _clients), Volatile.Read(ref _devices));
 
     /// <summary>One application connection: relays both ways until it closes or the relay stops.</summary>
@@ -113,6 +163,9 @@ public sealed class TcpPassThroughService : IAsyncDisposable
         TcpClient? device = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var reg = stop.Token.Register(() => { try { app.Close(); } catch { } });
+        // the device pump has its own token: it outlives the application while a late response drains
+        using var pumpStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var activity = new long[] { Stopwatch.GetTimestamp() };
         try
         {
             var appStream = app.GetStream();
@@ -133,11 +186,12 @@ public sealed class TcpPassThroughService : IAsyncDisposable
                     if (device is null)
                         continue; // couldn't reach it: the request is lost, as it would be on a dead link
                     var dev = device;
-                    fromDevice = Task.Run(() => PumpDeviceAsync(dev, appStream, id, stop.Token), CancellationToken.None);
+                    fromDevice = Task.Run(() => PumpDeviceAsync(dev, appStream, id, activity, pumpStop.Token), CancellationToken.None);
                 }
                 try
                 {
                     await device.GetStream().WriteAsync(data, stop.Token).ConfigureAwait(false);
+                    Volatile.Write(ref activity[0], Stopwatch.GetTimestamp());
                 }
                 catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
                 {
@@ -145,13 +199,20 @@ public sealed class TcpPassThroughService : IAsyncDisposable
                     DropDevice(ref device, id, "failed");
                 }
             }
-            // the application left: keep its device connection for the next one (MON-4)
+            // the application left: keep its device connection for the next one (MON-4), but only once the device
+            // is quiet. A response still on its way belongs to this application: it is logged against it and dropped,
+            // never handed to the next application (with RTU over TCP that would shift every later answer by one).
             if (device is { Connected: true } && !ct.IsCancellationRequested)
             {
-                stop.Cancel(); // ends the device pump for this application
+                var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * MaxSettleMs / 1000;
+                while (Stopwatch.GetTimestamp() < deadline && fromDevice is { IsCompleted: false }
+                       && Stopwatch.GetElapsedTime(Volatile.Read(ref activity[0])).TotalMilliseconds < SettleMs)
+                    await Task.Delay(20, ct).ConfigureAwait(false);
+                bool quiet = Stopwatch.GetElapsedTime(Volatile.Read(ref activity[0])).TotalMilliseconds >= SettleMs;
+                pumpStop.Cancel();
                 if (fromDevice is not null)
                     await fromDevice.ConfigureAwait(false);
-                if (device.Connected)
+                if (quiet && device.Connected && device.Available == 0)
                 {
                     _idleDevices.Add(device);
                     device = null;
@@ -184,7 +245,9 @@ public sealed class TcpPassThroughService : IAsyncDisposable
     {
         while (_idleDevices.TryTake(out var idle))
         {
-            if (idle.Connected && !(idle.Client.Poll(0, SelectMode.SelectRead) && idle.Client.Available == 0))
+            // usable: still connected and nothing waiting (closed by the device = readable with 0 bytes; bytes
+            // waiting = an answer to someone else, which must not reach this application)
+            if (idle.Connected && !idle.Client.Poll(0, SelectMode.SelectRead))
             {
                 Note?.Invoke($"Application #{id} uses the open device connection");
                 return idle;
@@ -211,9 +274,18 @@ public sealed class TcpPassThroughService : IAsyncDisposable
         return c;
     }
 
-    /// <summary>Device → application, until the device closes or this application's session ends.</summary>
-    private async Task PumpDeviceAsync(TcpClient device, NetworkStream app, int id, CancellationToken ct)
+    /// <summary>After an application leaves, its device connection is parked once the device has been quiet this long (ms).</summary>
+    public const int SettleMs = 300;
+    /// <summary>...but waited for at most this long (ms); a device still talking then is closed instead of parked.</summary>
+    public const int MaxSettleMs = 3000;
+
+    /// <summary>
+    /// Device → application, until the device closes or the session's pump is stopped. Once the application is gone,
+    /// what the device still sends is logged against it and dropped.
+    /// </summary>
+    private async Task PumpDeviceAsync(TcpClient device, NetworkStream app, int id, long[] activity, CancellationToken ct)
     {
+        bool appGone = false;
         var buf = new byte[4096];
         var stream = device.GetStream();
         try
@@ -229,8 +301,19 @@ public sealed class TcpPassThroughService : IAsyncDisposable
                     return;
                 }
                 var data = buf[..n];
+                Volatile.Write(ref activity[0], Stopwatch.GetTimestamp());
                 Relayed?.Invoke(new PassChunk(Stopwatch.GetTimestamp(), id, false, data));
-                await app.WriteAsync(data, ct).ConfigureAwait(false);
+                if (appGone)
+                    continue;
+                try
+                {
+                    await app.WriteAsync(data, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+                {
+                    appGone = true;
+                    Note?.Invoke($"Application #{id} has gone: the device's late answer is dropped");
+                }
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }

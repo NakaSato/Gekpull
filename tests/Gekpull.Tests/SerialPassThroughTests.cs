@@ -251,6 +251,8 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
             app.Write(request, 0, request.Length);
             await Until(() => { pass.Drain(); return pass.Log.Any(l => l.Contains("Request lost")); }, "request lost");
         }
+        // frames are held briefly for adapter skew (BusTapMerger.SkewMs), so the line can follow the log
+        await Until(() => { pass.Drain(); return pass.Lines.Count > 0; }, "request shown");
         Assert.Equal("REQ", Assert.Single(pass.Lines).Dir);
         Assert.True(pass.IsRunning);
         await pass.StopAsync();

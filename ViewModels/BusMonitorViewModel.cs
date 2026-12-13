@@ -740,10 +740,11 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
     {
         ClearFrames();
         _framing = Framing;
-        _startTicks = 0;
+        // on the recording's own clock, so a live session that continues it (Start) lines up with these frames
+        _startTicks = _recordTicks;
         var noResponse = new List<byte>();
         foreach (var f in BusCapture.Split(_chunks, Framing, BaudRate, Settings.BitsPerChar, noResponse.Add))
-            _incoming.Enqueue(f);
+            _incoming.Enqueue(f with { StartTicks = f.StartTicks + _recordTicks, EndTicks = f.EndTicks + _recordTicks });
         foreach (var slave in noResponse)
             _noResponse.Enqueue(slave);
         Drain();

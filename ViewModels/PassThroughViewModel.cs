@@ -94,7 +94,7 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
             return "Ports must be 1-65535.";
         if (string.IsNullOrWhiteSpace(TargetHost))
             return "Enter the device's (or gateway's) host name or IP address.";
-        if (ListenPort == TargetPort && TargetHost.Trim() is "127.0.0.1" or "localhost")
+        if (TcpPassThroughService.PointsAtItself(Settings))
             return "The device can't be this pass-through itself: use another listen port.";
         return null;
     }

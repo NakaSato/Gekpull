@@ -16,6 +16,11 @@ namespace Gekpull.Services;
 /// A frame is released only once neither port can still produce a frame that starts earlier: the horizon is the oldest
 /// byte either splitter still holds (or the time of the call, for a port with nothing buffered). So a request whose end
 /// is only known at silence still comes out before the response that followed it on the other port.
+///
+/// The two ports are two USB adapters, each with its own latency timer, so a request's bytes can reach the computer
+/// <i>after</i> its response's (adapter skew). Frames are therefore held <see cref="SkewMs"/> past the horizon, and a
+/// response pairs with a matching request that starts within that skew after it when no open request matches, or when
+/// that request starts before the response has ended (on a half-duplex bus a master never sends while a slave answers).
 /// </summary>
 public sealed class BusTapMerger
 {
@@ -26,6 +31,10 @@ public sealed class BusTapMerger
     private long _lastTicks;
 
     private sealed record Pending(byte Slave, byte Function, long EndTicks, ModbusRequestInfo? Info);
+
+    /// <summary>How far the two adapters' deliveries may be apart (ms): two 16 ms FTDI latency timers, with margin.</summary>
+    public const double SkewMs = 40;
+    private readonly long _skewTicks = (long)(SkewMs * Stopwatch.Frequency / 1000);
 
     public BusTapMerger(FrameProtocol protocol, long silenceTicks)
     {
@@ -82,16 +91,59 @@ public sealed class BusTapMerger
         var output = new List<BusFrame>();
         if (_held.Count == 0)
             return output;
-        long horizon = all ? long.MaxValue : Math.Min(_a.BufferedSinceTicks ?? now, _b.BufferedSinceTicks ?? now);
+        long horizon = all ? long.MaxValue : Math.Min(_a.BufferedSinceTicks ?? now, _b.BufferedSinceTicks ?? now) - _skewTicks;
         // stable: equal times keep A (the request) before B
         var ready = _held.Where(f => f.StartTicks <= horizon).OrderBy(f => f.StartTicks).ThenBy(f => f.Port).ToList();
         if (ready.Count == 0)
             return output;
         var set = ready.ToHashSet(ReferenceEqualityComparer.Instance);
         _held.RemoveAll(set.Contains);
-        foreach (var f in ready)
+        // a late-delivered request still held (it starts within the skew after the last ready response) may claim it
+        var later = _held.Where(f => f.Port == BusPort.A).OrderBy(f => f.StartTicks).ToList();
+        for (int i = 0; i < ready.Count; i++)
+        {
+            var f = ready[i];
+            if (f.Direction == BusDirection.Response && f.Kind == BusFrameKind.Frame && LateRequest(f, ready, i + 1, later) is { } req)
+            {
+                if (!ready.Remove(req))
+                {
+                    later.Remove(req);
+                    _held.Remove(req);
+                }
+                output.Add(Pair(req));
+            }
             output.Add(Pair(f));
+        }
         return output;
+    }
+
+    /// <summary>The request delivered after <paramref name="rsp"/> that it answers (adapter skew), or null.</summary>
+    private BusFrame? LateRequest(BusFrame rsp, List<BusFrame> ready, int from, List<BusFrame> later)
+    {
+        if (rsp.Slave is not { } slave || rsp.Function is not { } fc)
+            return null;
+        foreach (var r in ready.Skip(from).Concat(later))
+        {
+            if (r.StartTicks - rsp.StartTicks > _skewTicks)
+                break;
+            if (r.Port != BusPort.A || r.Kind != BusFrameKind.Frame || r.Direction != BusDirection.Request)
+                continue;
+            if (r.Slave != slave || (r.Function is not { } rf) || fc != rf && fc != (rf | 0x80))
+                return null; // the next request is another exchange: this response isn't its answer
+            bool overlaps = r.StartTicks < rsp.EndTicks; // impossible on the wire, so it was delivered late
+            return overlaps || !Answers(rsp) ? r : null;
+        }
+        return null;
+    }
+
+    /// <summary>Whether the open request is the one <paramref name="rsp"/> answers.</summary>
+    private bool Answers(BusFrame rsp)
+    {
+        if (_pending is not { } p || rsp.Slave != p.Slave || rsp.Function is not { } fc || fc != p.Function && fc != (p.Function | 0x80))
+            return false;
+        var bin = Binary(rsp.Data);
+        return fc is not (>= 1 and <= 4) || p.Info is not { } asked || bin.Length <= 2
+            || bin[2] == (fc <= 2 ? (asked.Quantity + 7) / 8 : 2 * asked.Quantity);
     }
 
     /// <summary>Requests open an exchange; a response from the same slave with the same function (or its exception) closes it.</summary>

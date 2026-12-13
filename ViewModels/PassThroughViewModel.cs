@@ -36,8 +36,22 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
     /// <summary>Requests waiting for their response, per application connection (key: MBAP transaction ID, or 0 for RTU).</summary>
     private readonly Dictionary<(int Client, int Tid), (long EndTicks, ModbusRequestInfo? Info)> _pending = [];
     private readonly List<MonitorLine> _all = [];
+    /// <summary>Lines made since the list was last updated (added to <see cref="Lines"/> by <see cref="Show"/>).</summary>
+    private readonly List<MonitorLine> _new = [];
+    /// <summary>The application connection of each line (MonitorLine is shared with the Bus Monitor, which has none).</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MonitorLine, object> _clientOf = [];
     private long _startTicks;
     private FrameProtocol _framing;
+
+    // the recording (spec 14 SE-1): every relayed chunk, capped at MaxCaptureBytes
+    private readonly List<PassCaptureChunk> _chunks = [];
+    private long _chunkChars;
+    /// <summary>The capture keeps at most this many bytes; the oldest chunks go first.</summary>
+    public const int MaxCaptureBytes = 32 * 1024 * 1024;
+    private DateTimeOffset _started = DateTimeOffset.Now;
+    /// <summary>The Stopwatch time chunk times count from (0 for an opened file), and the settings it was recorded with.</summary>
+    private long _recordTicks;
+    private PassCaptureSettings? _recorded;
 
     public PassThroughViewModel()
     {
@@ -94,10 +108,21 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
             return;
         }
         var s = Settings;
+        var rec = new PassCaptureSettings(s.BindAddress, s.ListenPort, s.TargetHost, s.TargetPort, Framing);
+        // a new session continues the live recording on the same clock, unless an opened file is shown or the
+        // endpoints changed
+        if (CaptureName is not null || _chunks.Count > 0 && _recorded != rec with { Framing = _recorded!.Framing })
+            Clear();
+        if (_chunks.Count == 0)
+        {
+            _started = DateTimeOffset.Now;
+            _recordTicks = Stopwatch.GetTimestamp();
+            _recorded = rec;
+        }
         _framing = Framing;
         _splitters.Clear();
         _pending.Clear();
-        _startTicks = Stopwatch.GetTimestamp();
+        _startTicks = _recordTicks;
         try
         {
             _service.Start(s);
@@ -118,7 +143,11 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
 
     private void OnStopped(Exception? ex)
     {
+        if (!IsRunning)
+            return; // already handled (opening a capture stops the relay and finishes at once)
         Drain();
+        FlushSplitters(); // a replay ends the same way, so live and replayed lines match
+        Show();
         _timer.Stop();
         IsRunning = false;
         Status = ex is null ? $"Stopped. {Frames} frames relayed." : $"Stopped: {ex.Message}";
@@ -145,37 +174,89 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
             Log.RemoveAt(0);
     }
 
-    /// <summary>Takes relayed chunks onto the list (UI thread). Public for tests.</summary>
+    /// <summary>Takes relayed chunks onto the list and into the recording (UI thread). Public for tests.</summary>
     public void Drain()
     {
         while (_notes.TryDequeue(out var note))
             AddLog(note);
-        bool added = false;
-        long now = Stopwatch.GetTimestamp();
+        bool hadCapture = _chunks.Count > 0;
         while (_incoming.TryDequeue(out var c))
         {
-            var key = (c.Client, c.FromApplication);
-            if (!_splitters.TryGetValue(key, out var splitter))
-                _splitters[key] = splitter = new PassFrameSplitter(_framing, c.FromApplication);
-            foreach (var f in splitter.Add(c.Data, c.Ticks))
-                added |= AddFrame(c.Client, f);
+            var chunk = new PassCaptureChunk(BusCapture.Microseconds(c.Ticks - _recordTicks), c.Client, c.FromApplication, BusCapture.Hex(c.Data));
+            _chunks.Add(chunk);
+            _chunkChars += chunk.Hex.Length;
+            Split(c.Client, c.FromApplication, c.Data, c.Ticks);
         }
+        if (_chunkChars > 2L * MaxCaptureBytes)
+        {
+            int drop = 0;
+            while (_chunkChars > 2L * MaxCaptureBytes && drop < _chunks.Count)
+                _chunkChars -= _chunks[drop++].Hex.Length;
+            _chunks.RemoveRange(0, drop);
+        }
+        if (!hadCapture && _chunks.Count > 0)
+            OnPropertyChanged(nameof(HasCapture));
+        long now = Stopwatch.GetTimestamp();
         foreach (var ((client, _), splitter) in _splitters)
             foreach (var f in splitter.Idle(now))
-                added |= AddFrame(client, f);
+                AddFrame(client, f);
+        Show();
+    }
+
+    private void Split(int client, bool fromApplication, byte[] data, long ticks)
+    {
+        var key = (client, fromApplication);
+        if (!_splitters.TryGetValue(key, out var splitter))
+            _splitters[key] = splitter = new PassFrameSplitter(_framing, fromApplication);
+        foreach (var f in splitter.Add(data, ticks))
+            AddFrame(client, f);
+    }
+
+    private void FlushSplitters()
+    {
+        foreach (var ((client, _), splitter) in _splitters)
+            foreach (var f in splitter.Flush())
+                AddFrame(client, f);
+    }
+
+    /// <summary>
+    /// Puts the new lines on the list. Trims to <see cref="MaxLines"/> before adding, so a replay of millions of frames
+    /// adds only the last ones to the ObservableCollection.
+    /// </summary>
+    private void Show()
+    {
+        HashSet<MonitorLine>? gone = null;
         if (_all.Count > MaxLines)
         {
             int drop = _all.Count - MaxLines;
-            var gone = _all.GetRange(0, drop).ToHashSet();
+            gone = _all.GetRange(0, drop).ToHashSet();
             _all.RemoveRange(0, drop);
-            while (Lines.Count > 0 && gone.Contains(Lines[0]))
-                Lines.RemoveAt(0);
+            int old = 0;
+            while (old < Lines.Count && gone.Contains(Lines[old]))
+                old++;
+            if (old == Lines.Count)
+                Lines.Clear();
+            else
+                for (int i = 0; i < old; i++)
+                    Lines.RemoveAt(0);
         }
+        bool added = false;
+        for (int i = Math.Max(0, _new.Count - MaxLines); i < _new.Count; i++)
+        {
+            if (gone?.Contains(_new[i]) == true)
+                continue;
+            Lines.Add(_new[i]);
+            added = true;
+        }
+        _new.Clear();
         if (added)
             LinesAdded?.Invoke(this, EventArgs.Empty);
     }
 
-    private bool AddFrame(int client, BusFrame f)
+    /// <summary>The application connection (#1, #2, …) a line belongs to.</summary>
+    public int ClientOf(MonitorLine line) => _clientOf.TryGetValue(line, out var c) ? (int)c : 0;
+
+    private void AddFrame(int client, BusFrame f)
     {
         double secs = (f.StartTicks - _startTicks) / (double)Stopwatch.Frequency;
         string hex = ModbusFrameDecoder.FormatBytes(f.Data, _framing);
@@ -206,9 +287,9 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
         }
         var line = new MonitorLine { Frame = f, Time = secs.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture), Dir = dir, Hex = hex, Decoded = decoded, IsProblem = problem };
         Count(line);
+        _clientOf.AddOrUpdate(line, client);
         _all.Add(line);
-        Lines.Add(line);
-        return true;
+        _new.Add(line);
     }
 
     private void Count(MonitorLine line)
@@ -242,13 +323,148 @@ public partial class PassThroughViewModel : ViewModelBase, IDocument, IAsyncDisp
         }
     }
 
+    /// <summary>Clears the frames and the recording (a running relay keeps its half-received frames).</summary>
     [RelayCommand]
     private void Clear()
     {
+        ClearFrames();
+        _chunks.Clear();
+        _chunkChars = 0;
+        _recorded = null;
+        CaptureName = null;
+        OnPropertyChanged(nameof(HasCapture));
+    }
+
+    private void ClearFrames()
+    {
+        if (!IsRunning)
+        {
+            _splitters.Clear();
+            _pending.Clear();
+        }
         _all.Clear();
+        _new.Clear();
         Lines.Clear();
         UnitStats.Clear();
         Frames = Problems = 0;
+    }
+
+    // ---------- capture files and export (spec 14 SE-1, SE-3, SE-4) ----------
+
+    /// <summary>The opened capture file's name; null for a live session.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCapture))]
+    public partial string? CaptureName { get; set; }
+
+    public bool HasCapture => _chunks.Count > 0 || CaptureName is not null;
+    public int CaptureChunks => _chunks.Count;
+
+    private static string FramingName(FrameProtocol f) => f == FrameProtocol.Tcp ? "Modbus TCP" : "RTU over TCP";
+
+    /// <summary>The recording with the settings it was made with (the framing is the one it was last decoded as).</summary>
+    public PassCaptureFile ToCapture()
+    {
+        var s = Settings;
+        var r = _recorded ?? new PassCaptureSettings(s.BindAddress, s.ListenPort, s.TargetHost, s.TargetPort, Framing);
+        return new(PassCaptureFile.CurrentVersion, _started, r with { Framing = _chunks.Count > 0 ? _framing : Framing },
+            [.. _chunks], "Gekpull " + (typeof(PassThroughViewModel).Assembly.GetName().Version?.ToString(3) ?? ""), PassCaptureFile.KindName);
+    }
+
+    public async Task SaveCaptureAsync(string path)
+    {
+        Drain();
+        await ToCapture().SaveAsync(path);
+        Status = $"Saved {_chunks.Count} chunks ({_all.Count} frames) to {System.IO.Path.GetFileName(path)}";
+    }
+
+    /// <summary>Opens a saved capture: its settings, and its frames decoded again (a running relay stops).</summary>
+    public async Task OpenCaptureAsync(string path)
+    {
+        var file = await PassCaptureFile.LoadAsync(path);
+        // check every chunk before anything changes, so a damaged file leaves the document as it was
+        for (int i = 0; i < file.Chunks.Length; i++)
+        {
+            var c = file.Chunks[i];
+            if (c?.Hex is null || c.Hex.Length % 2 != 0 || !System.Text.RegularExpressions.Regex.IsMatch(c.Hex, "^[0-9A-Fa-f]*$"))
+                throw new System.IO.InvalidDataException($"Chunk {i + 1} of the capture is damaged (its bytes aren't hex).");
+            if (c.Us < 0 || c.Client < 0)
+                throw new System.IO.InvalidDataException($"Chunk {i + 1} of the capture is damaged (bad time or connection).");
+        }
+        if (IsRunning)
+        {
+            await StopAsync();
+            OnStopped(null); // the Stopped event is posted: don't let it arrive after the replay
+        }
+        Clear();
+        var s = file.Settings;
+        BindAddress = s.BindAddress ?? "";
+        ListenPort = s.ListenPort;
+        TargetHost = s.TargetHost ?? "";
+        TargetPort = s.TargetPort;
+        Framing = s.Framing == FrameProtocol.Rtu ? FrameProtocol.Rtu : FrameProtocol.Tcp;
+        _chunks.AddRange(file.Chunks);
+        _chunkChars = file.Chunks.Sum(c => (long)c.Hex.Length);
+        _started = file.Started;
+        _recordTicks = 0;
+        _recorded = s with { BindAddress = BindAddress, TargetHost = TargetHost, Framing = Framing };
+        CaptureName = System.IO.Path.GetFileName(path);
+        Replay();
+        Status = $"Opened {CaptureName}: recorded {file.Started.ToLocalTime():yyyy-MM-dd HH:mm:ss} relaying {s.TargetHost}:{s.TargetPort}, {_all.Count} frames.";
+    }
+
+    /// <summary>Splits and decodes the recorded chunks again with the Framing now chosen (Modbus TCP or RTU over TCP).</summary>
+    [RelayCommand]
+    public void Redecode()
+    {
+        if (IsRunning || _chunks.Count == 0)
+            return;
+        Replay();
+        Status = $"Decoded again as {FramingName(Framing)}: {_all.Count} frames.";
+    }
+
+    /// <summary>
+    /// Feeds the recording through fresh splitters, as the live relay did: per connection and side, paired per connection
+    /// (by transaction ID for Modbus TCP), with the recorded times, so response times come out the same.
+    /// </summary>
+    private void Replay()
+    {
+        ClearFrames();
+        _framing = Framing;
+        _startTicks = _recordTicks;
+        foreach (var c in _chunks)
+        {
+            long t = _recordTicks + BusCapture.Ticks(c.Us);
+            // the live relay ends frames of unknown length on silence; here time only moves with the chunks
+            foreach (var side in new[] { true, false })
+                if (_splitters.TryGetValue((c.Client, side), out var sp))
+                    foreach (var f in sp.Idle(t))
+                        AddFrame(c.Client, f);
+            Split(c.Client, c.FromApplication, Convert.FromHexString(c.Hex), t);
+        }
+        FlushSplitters();
+        _splitters.Clear();
+        _pending.Clear();
+        Show();
+        OnPropertyChanged(nameof(HasCapture));
+    }
+
+    /// <summary>The frames now shown as CSV.</summary>
+    public void ExportCsv(string path)
+    {
+        using var w = new System.IO.StreamWriter(path, false, new System.Text.UTF8Encoding(true));
+        w.WriteLine(PassCapture.CsvHeader);
+        foreach (var l in Lines)
+            w.WriteLine(PassCapture.CsvLine(_started, new PassCapture.MonitorLineData(l.Time, ClientOf(l), l.Dir, l.Frame, l.IsProblem, l.Hex, l.Decoded)));
+        Status = $"Exported {Lines.Count} frames to {System.IO.Path.GetFileName(path)}";
+    }
+
+    /// <summary>The frames now shown (garbage left out) as PCAP for Wireshark, link type DLT_USER0.</summary>
+    public void ExportPcap(string path)
+    {
+        using (var stream = System.IO.File.Create(path))
+            BusCapture.WritePcap(stream, Lines.Select(l => l.Frame), _started, _startTicks);
+        Status = $"Exported {Lines.Count(l => l.Frame.Kind != BusFrameKind.Garbage)} frames to {System.IO.Path.GetFileName(path)} " +
+                 $"(Wireshark: map DLT_USER 147 to {PassCapture.Dissector(_framing)})";
     }
 
     // ---------- workspace ----------

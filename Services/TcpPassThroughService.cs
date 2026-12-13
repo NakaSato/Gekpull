@@ -295,4 +295,16 @@ public sealed class PassFrameSplitter
         _rtu is not null
             ? [.. _rtu.Idle(nowTicks).ConvertAll(f => f.Kind == BusFrameKind.Garbage ? f : f with { Direction = Side, ResponseMs = null, AnsweredRequest = null })]
             : [];
+
+    /// <summary>The end of the stream: whatever is left becomes frames (RTU) or, a cut-off MBAP frame, garbage.</summary>
+    public System.Collections.Generic.List<BusFrame> Flush()
+    {
+        if (_rtu is not null)
+            return [.. _rtu.Flush().ConvertAll(f => f.Kind == BusFrameKind.Garbage ? f : f with { Direction = Side, ResponseMs = null, AnsweredRequest = null })];
+        if (_buf.Count == 0)
+            return [];
+        var rest = new BusFrame(_firstTicks, _lastTicks, [.. _buf], BusFrameKind.Garbage, BusDirection.Unknown);
+        _buf.Clear();
+        return [rest];
+    }
 }

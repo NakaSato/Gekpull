@@ -64,7 +64,8 @@ public sealed record WorkspaceSimulator(
 
 /// <summary>The bus monitor's port settings (spec 14); the capture itself is not saved.</summary>
 public sealed record WorkspaceMonitor(string? PortName, int BaudRate = 9600, Parity Parity = Parity.None, int DataBits = 8,
-    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu);
+    StopBits StopBits = StopBits.One, FrameProtocol Framing = FrameProtocol.Rtu,
+    Gekpull.Services.BusTapMode Mode = Gekpull.Services.BusTapMode.Bus, string? PortNameB = null);
 
 /// <summary>The TCP pass-through's settings (spec 14 CAP-4); what it relayed is not saved.</summary>
 public sealed record WorkspacePassThrough(string BindAddress, int ListenPort, string TargetHost, int TargetPort,

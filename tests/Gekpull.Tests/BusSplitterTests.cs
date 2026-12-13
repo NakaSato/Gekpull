@@ -252,4 +252,64 @@ public class BusSplitterTests
         Assert.Equal(1.75, BusFrameSplitter.SilenceMs(115200, 10, 0));    // fixed above 19200
         Assert.Equal(20, BusFrameSplitter.SilenceMs(9600, 10, 20));       // the OS floor
     }
+
+    // ---------- two-port tap (spec 14 CAP-2) ----------
+
+    [Fact]
+    public void Two_port_tap_gives_directions_by_port_and_pairs_across_ports()
+    {
+        var m = new BusTapMerger(FrameProtocol.Rtu, Silence);
+        var noResponse = new List<byte>();
+        m.NoResponse += noResponse.Add;
+        var frames = new List<BusFrame>();
+        frames.AddRange(m.Add(BusPort.A, ReadReq, 0));
+        frames.AddRange(m.Add(BusPort.B, ReadRsp, 7 * Ms));
+        frames.AddRange(m.Add(BusPort.A, WriteReq, 50 * Ms));          // slave 2 never answers
+        frames.AddRange(m.Add(BusPort.A, ReadReq, 100 * Ms));
+        frames.AddRange(m.Add(BusPort.B, ReadRsp.AsSpan(0, 4), 104 * Ms));
+        frames.AddRange(m.Add(BusPort.B, ReadRsp.AsSpan(4), 106 * Ms));
+        // an echo arriving much later: a bus tap would take it for the master retrying, the port says it is an answer
+        frames.AddRange(m.Add(BusPort.A, WriteReq, 200 * Ms));
+        frames.AddRange(m.Add(BusPort.B, WriteReq, 1500 * Ms));
+        frames.AddRange(m.Flush());
+
+        Assert.Equal([BusDirection.Request, BusDirection.Response, BusDirection.Request, BusDirection.Request,
+            BusDirection.Response, BusDirection.Request, BusDirection.Response], frames.Select(f => f.Direction));
+        Assert.Equal([BusPort.A, BusPort.B, BusPort.A, BusPort.A, BusPort.B, BusPort.A, BusPort.B], frames.Select(f => f.Port));
+        Assert.Equal(7, frames[1].ResponseMs!.Value, 3);
+        Assert.Equal(new ModbusRequestInfo(1, 3, 0, 2), frames[1].AnsweredRequest);
+        Assert.Equal(4, frames[4].ResponseMs!.Value, 3);
+        Assert.Equal(1300, frames[6].ResponseMs!.Value, 3);
+        Assert.Equal([(byte)2], noResponse);
+    }
+
+    [Fact]
+    public void Two_port_tap_keeps_time_order_when_a_request_ends_only_at_silence()
+    {
+        // a vendor function: its length is unknown, so port A's frame ends at silence, after port B's answer is complete
+        var vendorReq = Rtu(0x05, 0x41, 0x01, 0x02, 0x03);
+        var vendorRsp = Rtu(0x05, 0x41, 0x09);
+        var m = new BusTapMerger(FrameProtocol.Rtu, Silence);
+        var frames = new List<BusFrame>();
+        frames.AddRange(m.Add(BusPort.A, vendorReq, 0));
+        frames.AddRange(m.Add(BusPort.B, vendorRsp, 5 * Ms));
+        Assert.Empty(frames); // the response waits: port A may still end a frame that started earlier
+        frames.AddRange(m.Idle(BusPort.A, 30 * Ms));
+        frames.AddRange(m.Flush());
+        Assert.Equal([vendorReq, vendorRsp], frames.Select(f => f.Data));
+        Assert.Equal([BusDirection.Request, BusDirection.Response], frames.Select(f => f.Direction));
+        Assert.Equal(5, frames[1].ResponseMs!.Value, 3);
+    }
+
+    [Fact]
+    public void Two_port_tap_splits_back_to_back_frames_by_their_own_direction()
+    {
+        // port B only: two read responses in one chunk, then an FC08 echo
+        var diag = Rtu(0x01, 0x08, 0x00, 0x01, 0x00, 0x00);
+        var s = new BusFrameSplitter(FrameProtocol.Rtu, Silence, BusPort.B);
+        var frames = Feed(s, [([.. ReadRsp, .. ExceptionRsp, .. diag], 0)]);
+        Assert.Equal([ReadRsp, ExceptionRsp, diag], frames.Select(f => f.Data));
+        Assert.All(frames, f => Assert.Equal((BusFrameKind.Frame, BusDirection.Response, BusPort.B), (f.Kind, f.Direction, f.Port)));
+        Assert.All(frames, f => Assert.Null(f.ResponseMs)); // pairing is the merger's job
+    }
 }

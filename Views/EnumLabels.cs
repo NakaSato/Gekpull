@@ -33,6 +33,8 @@ public static class EnumLabels
         MonitorDirectionFilter.All => "All frames",
         MonitorDirectionFilter.Requests => "Requests",
         MonitorDirectionFilter.Responses => "Responses",
+        Services.BusTapMode.Bus => "Bus (one port)",
+        Services.BusTapMode.TwoPort => "Two-port tap (A/B)",
         FrameProtocol.Rtu => "RTU (CRC16)",
         FrameProtocol.Ascii => "ASCII (LRC)",
         FrameProtocol.Tcp => "Modbus TCP (MBAP)",

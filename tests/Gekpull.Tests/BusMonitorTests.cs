@@ -276,12 +276,12 @@ public sealed class BusMonitorTests : IAsyncDisposable
     [AvaloniaFact]
     public async Task A_large_capture_opens_quickly_and_keeps_the_last_lines()
     {
-        // 120 000 request/response pairs: more than MaxLines, so only the newest are shown
+        // 30 000 request/response pairs: more than MaxLines, so only the newest are shown
         var req = Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01);
         var rsp = Crc(0x01, 0x03, 0x02, 0x00, 0x2A);
         var chunks = new List<CaptureChunk>();
         long us = 0;
-        for (int i = 0; i < 120_000; i++)
+        for (int i = 0; i < 30_000; i++)
         {
             chunks.Add(new CaptureChunk(us += 30_000, BusCapture.Hex(req)));
             chunks.Add(new CaptureChunk(us += 10_000, BusCapture.Hex(rsp)));
@@ -293,14 +293,15 @@ public sealed class BusMonitorTests : IAsyncDisposable
                 new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
                 [.. chunks]).SaveAsync(path);
             await using var monitor = new BusMonitorViewModel(_ => new FakeLine());
-            var sw = Stopwatch.StartNew();
+            // the list gets only the lines it keeps: adding every frame and trimming the front one by one was quadratic
+            long added = 0;
+            monitor.Lines.CollectionChanged += (_, e) => added += e.NewItems?.Count ?? 0;
             await monitor.OpenCaptureAsync(path);
-            Assert.InRange(sw.ElapsedMilliseconds, 0, 5000); // was quadratic: tens of seconds
-            Assert.Equal(240_000, monitor.Frames);
+            Assert.Equal(BusMonitorViewModel.MaxLines, added);
+            Assert.Equal(60_000, monitor.Frames);
             Assert.Equal(BusMonitorViewModel.MaxLines, monitor.Lines.Count);
             Assert.Equal("RSP", monitor.Lines[^1].Dir);
-            Assert.Equal(120_000, monitor.SlaveStats.Single().Responses);
-            TestContext.Current.TestOutputHelper?.WriteLine($"open: {sw.ElapsedMilliseconds} ms");
+            Assert.Equal(30_000, monitor.SlaveStats.Single().Responses);
         }
         finally
         {

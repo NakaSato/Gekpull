@@ -1,0 +1,203 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gekpull.ViewModels"
+             xmlns:views="using:Gekpull.Views"
+             xmlns:services="using:Gekpull.Services"
+             x:Class="Gekpull.Views.BusMonitorView"
+             x:DataType="vm:BusMonitorViewModel">
+  <UserControl.Resources>
+    <DataTemplate x:Key="EnumLabel" x:DataType="x:Object">
+      <TextBlock Text="{Binding Converter={x:Static views:EnumLabels.Converter}}" />
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <DockPanel Margin="12">
+    <!-- port: receive-only, never sends (spec 14 MON-2) -->
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal">
+      <WrapPanel.Styles>
+        <Style Selector="StackPanel.field">
+          <Setter Property="Spacing" Value="3" />
+          <Setter Property="Margin" Value="0,0,12,6" />
+        </Style>
+        <Style Selector="StackPanel.field > TextBlock">
+          <Setter Property="FontSize" Value="12" />
+          <Setter Property="Opacity" Value="0.8" />
+        </Style>
+      </WrapPanel.Styles>
+      <StackPanel Classes="field">
+        <TextBlock Text="Serial port" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <ComboBox AutomationProperties.Name="Serial port" ItemsSource="{Binding Ports}" SelectedItem="{Binding PortName}" MinWidth="200"
+                    PlaceholderText="No serial ports found" IsEnabled="{Binding IsStopped}" />
+          <Button AutomationProperties.Name="Refresh port list" ToolTip.Tip="Refresh port list" Content="↻"
+                  Command="{Binding RefreshPortsCommand}" IsEnabled="{Binding IsStopped}" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Framing" />
+        <ComboBox AutomationProperties.Name="Framing" ItemsSource="{Binding Framings}" SelectedItem="{Binding Framing}" MinWidth="120"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Baud" />
+        <ComboBox AutomationProperties.Name="Baud" ItemsSource="{Binding BaudRates}" SelectedItem="{Binding BaudRate}" MinWidth="100" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Data bits" />
+        <ComboBox AutomationProperties.Name="Data bits" ItemsSource="{Binding DataBitsChoices}" SelectedItem="{Binding DataBits}" MinWidth="70" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Parity" />
+        <ComboBox AutomationProperties.Name="Parity" ItemsSource="{Binding Parities}" SelectedItem="{Binding Parity}" MinWidth="80" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field">
+        <TextBlock Text="Stop bits" />
+        <ComboBox AutomationProperties.Name="Stop bits" ItemsSource="{Binding StopBitsChoices}" SelectedItem="{Binding StopBits}" MinWidth="70"
+                  ItemTemplate="{StaticResource EnumLabel}" IsEnabled="{Binding IsStopped}" />
+      </StackPanel>
+      <StackPanel Classes="field" Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6">
+        <Button Content="Start listening" Classes="accent" Command="{Binding StartCommand}" />
+        <Button Content="Stop" Command="{Binding StopCommand}" />
+        <Button Content="Auto-detect" Command="{Binding AutoDetectCommand}"
+                ToolTip.Tip="Listens with common baud rates and formats (9600-115200 × 8N1, 8E1, 8N2; ASCII 7E1), about 2 s each, and picks the one that decodes the most valid frames. Needs a master polling on the bus." />
+        <Button Content="Cancel" Command="{Binding CancelAutoDetectCommand}" IsVisible="{Binding IsDetecting}" />
+      </StackPanel>
+    </WrapPanel>
+
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" FontSize="12" Opacity="0.8" Margin="0,0,0,2" TextWrapping="Wrap" />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,2"
+               Text="{Binding CaptureName, StringFormat='Showing the capture file {0} (not live)'}"
+               IsVisible="{Binding CaptureName, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" Margin="0,0,0,8" TextWrapping="Wrap"
+               Text="Wire a spare USB-RS485 adapter in parallel on the bus (A to A, B to B, no extra termination). Frames are split by content; times come from the OS and the adapter's buffering, so they are approximate." />
+
+    <!-- filters and counters -->
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+      <WrapPanel.Styles>
+        <Style Selector="WrapPanel > :is(Control)">
+          <Setter Property="Margin" Value="0,0,12,4" />
+          <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.invalid">
+          <Setter Property="BorderBrush" Value="#E5484D" />
+        </Style>
+      </WrapPanel.Styles>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Show" VerticalAlignment="Center" />
+        <ComboBox AutomationProperties.Name="Show" ItemsSource="{Binding DirectionFilters}" SelectedItem="{Binding DirectionFilter}" MinWidth="110"
+                  ItemTemplate="{StaticResource EnumLabel}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Slaves" VerticalAlignment="Center" />
+        <TextBox AutomationProperties.Name="Slaves" Text="{Binding SlaveFilter}" Width="110" PlaceholderText="all, or 1, 3-5"
+                 ToolTip.Tip="{Binding SlaveFilterError}"
+                 Classes.invalid="{Binding SlaveFilterError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+      <CheckBox Content="Problems only" IsChecked="{Binding ProblemsOnly}"
+                ToolTip.Tip="Bad checksums, exceptions and bytes that are no frame" />
+      <CheckBox Content="Auto-scroll" IsChecked="{Binding AutoScroll}" />
+      <Button Content="Clear" Command="{Binding ClearCommand}" />
+      <Button Content="Open capture…" Click="OnOpenCapture" IsEnabled="{Binding IsStopped}"
+              ToolTip.Tip="Open a saved .gekpull-capture file and decode it again" />
+      <Button Content="Save capture…" Click="OnSaveCapture" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Save the raw bytes with their times, to open and decode again later" />
+      <Button Content="Decode again" Command="{Binding RedecodeCommand}" IsEnabled="{Binding HasCapture}"
+              ToolTip.Tip="Split and decode the captured bytes again with the Framing chosen above (RTU or ASCII)" />
+      <Button Content="Export ▾" IsEnabled="{Binding HasCapture}">
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuItem Header="Frames shown as CSV…" Click="OnExportCsv" />
+            <MenuItem Header="Frames shown as PCAP (Wireshark)…" Click="OnExportPcap" />
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
+      <TextBlock Text="{Binding Frames, StringFormat='Frames: {0}'}" />
+      <TextBlock Text="{Binding BadFrames, StringFormat='Bad: {0}'}" />
+      <TextBlock Text="{Binding NoResponses, StringFormat='No response: {0}'}" />
+      <TextBlock Text="{Binding GarbageBytes, StringFormat='Garbage bytes: {0}'}" />
+    </WrapPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding FilterText}" Foreground="#D97706" FontSize="12" Margin="0,0,0,4"
+               IsVisible="{Binding FilterText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+    <Grid ColumnDefinitions="*,8,330">
+      <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4">
+        <ListBox x:Name="List" ItemsSource="{Binding Lines}" FontFamily="monospace" FontSize="12">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="8,1" />
+              <Setter Property="MinHeight" Value="0" />
+            </Style>
+            <Style Selector="TextBlock.dir"><Setter Property="FontWeight" Value="Bold" /></Style>
+            <Style Selector="TextBlock.dir.req"><Setter Property="Foreground" Value="#3B82F6" /></Style>
+            <Style Selector="TextBlock.dir.rsp"><Setter Property="Foreground" Value="#16A34A" /></Style>
+            <Style Selector="TextBlock.problem"><Setter Property="Foreground" Value="#E5484D" /></Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:MonitorLine">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="{Binding Time}" Opacity="0.7" Width="80" TextAlignment="Right" />
+                <TextBlock Classes="dir" Classes.req="{Binding IsRequest}" Classes.rsp="{Binding IsResponse}" Classes.problem="{Binding IsProblem}"
+                           Text="{Binding Dir}" Width="30" />
+                <TextBlock Text="{Binding ResponseText}" Opacity="0.7" Width="64" TextAlignment="Right" />
+                <TextBlock Text="{Binding Hex}" />
+                <TextBlock Classes.problem="{Binding IsProblem}" Text="{Binding Decoded}" Opacity="0.85" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <Grid Grid.Column="2" RowDefinitions="*,8,*">
+      <!-- statistics per slave (spec 14 V-5) -->
+      <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Per slave" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
+                     Text="Req · Rsp · Exc · Bad · No rsp; response min / avg / max" />
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding SlaveStats}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MonitorSlaveStats">
+                  <StackPanel Margin="0,0,0,8" AutomationProperties.Name="{Binding}">
+                    <TextBlock FontWeight="SemiBold" Text="{Binding Slave, StringFormat='Slave {0}'}" />
+                    <TextBlock FontSize="12" FontFamily="monospace">
+                      <Run Text="{Binding Requests}" /><Run Text=" · " /><Run Text="{Binding Responses}" /><Run Text=" · " />
+                      <Run Text="{Binding Exceptions}" /><Run Text=" · " /><Run Text="{Binding BadFrames}" /><Run Text=" · " />
+                      <Run Text="{Binding NoResponse}" />
+                    </TextBlock>
+                    <TextBlock FontSize="12" Opacity="0.75" Text="{Binding Timing}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+
+      <!-- troubleshooting assistant (spec 14 §7): hints with their evidence, never verdicts -->
+      <Border Grid.Row="2" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Hints" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
+                     Text="Likely causes of what the monitor sees in the last 2000 frames, with the evidence. Hints, not verdicts." />
+          <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" TextWrapping="Wrap" IsVisible="{Binding !HasHints}"
+                     Text="Nothing stands out so far." />
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding Hints}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="services:BusHint">
+                  <StackPanel Margin="0,0,0,10" Spacing="2" AutomationProperties.Name="{Binding}">
+                    <TextBlock FontWeight="SemiBold" Foreground="#D97706" Text="{Binding Title}" TextWrapping="Wrap" />
+                    <TextBlock FontSize="12" Text="{Binding Evidence}" TextWrapping="Wrap" />
+                    <TextBlock FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="{Binding Causes, StringFormat='Check: {0}'}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

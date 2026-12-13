@@ -35,6 +35,8 @@
 | Scripts | Ctrl+6 | editor, API reference, output ([08](08-scripting.md)) |
 | Converter | Ctrl+7 | value ⇄ registers, checksums ([06 §6](06-data-formats-and-addressing.md#6-converter)) |
 | Device Functions | Ctrl+8 | FC08/11/17/22/23/43 ([03 §4](03-master.md#4-device-functions-document)) |
+| Bus Monitor | Ctrl+9 | listen-only capture of a serial bus ([14](14-serial-monitoring.md)) |
+| TCP Pass-through | | relays an application's Modbus TCP traffic to a device and decodes it ([14 §9.1](14-serial-monitoring.md#91-tcp-pass-through-cap-4)) |
 
 The Send Packet and Write Value windows are dialogs, not documents.
 
@@ -124,7 +126,8 @@ Ctrl means Cmd on macOS.
 | | PLC Addresses (40001) | |
 | | Clear Graph · Clear Traffic Log | |
 | Tools | Send Packet… | Ctrl+P |
-| | Bus Scanner · Scripts · Converter and Checksum · Device Functions | Ctrl+5 · Ctrl+6 · Ctrl+7 · Ctrl+8 |
+| | Bus Scanner · Scripts · Converter and Checksum · Device Functions · Bus Monitor | Ctrl+5 · Ctrl+6 · Ctrl+7 · Ctrl+8 · Ctrl+9 |
+| | TCP Pass-through | |
 | | Log Device Writes to File… · Stop Logging Device Writes | |
 | | MCP Server (AI access) | |
 | | Check for Updates… | |

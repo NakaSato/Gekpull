@@ -1,10 +1,21 @@
-# 14 · Serial line monitoring (planned, phase 5)
+# 14 · Serial line monitoring (phase 5)
 
 Requirements for watching Modbus RTU/ASCII traffic that Gekpull did not send itself: a SCADA host, an HMI, or two
 field devices talking over RS-485. [05](05-traffic-analyzer.md) covers the analyzer that shows the frames. This
 document covers how the frames are captured, split and timed, and what the monitor adds around them.
 
-Status: **planned** for phase 5. Nothing here is implemented yet.
+Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the **Bus Monitor** document
+(**Tools → Bus Monitor**, Ctrl+9): one receive-only port, RTU or ASCII, content-based framing with resync (FR-1 to
+FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
+direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
+workspace, baud/format auto-detect (MON-3), capture files that can be decoded again (SE-1), CSV and PCAP export of
+the frames shown (SE-3, SE-4), troubleshooting hints (§7), the **TCP Pass-through** document (CAP-4, MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
+says which.
+
+Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
+`Services/BusMonitorService` (the receive loop; `SerialBusSource` has no write path and keeps RTS/DTR off),
+`ViewModels/BusMonitorViewModel` (list capped at 20 000 frames, filters, statistics), `Services/BusCapture` (capture file,
+re-splitting, PCAP and CSV writers).
 
 ## 1. Capture methods
 
@@ -14,10 +25,10 @@ need neither.
 
 | # | Method | What it sees | Needs | Status |
 |---|--------|--------------|-------|--------|
-| CAP-1 | **Bus tap (listen-only port).** A second USB-RS485 adapter wired in parallel on the bus (A to A, B to B, no termination added), opened by Gekpull receive-only. | Every frame on the wire in both directions, **including device-to-device traffic** that never passes through a PC. | A spare adapter. Gekpull never transmits on this port. | Planned (phase 5) |
+| CAP-1 | **Bus tap (listen-only port).** A second USB-RS485 adapter wired in parallel on the bus (A to A, B to B, no termination added), opened by Gekpull receive-only. | Every frame on the wire in both directions, **including device-to-device traffic** that never passes through a PC. | A spare adapter. Gekpull never transmits on this port. | **Implemented** (Bus Monitor) |
 | CAP-2 | **Two-port tap (RS-232 / full duplex).** Two receive-only ports, one on each signal direction (TX and RX lines, via a Y-cable or tap). | Both directions, each tagged with its direction for certain. | Two adapters or a dual-channel tap. | Planned (phase 5) |
 | CAP-3 | **Pass-through (man in the middle).** Gekpull opens the real port and one side of a virtual serial pair; the monitored application opens the other side. Bytes are forwarded both ways and logged. | Exactly what the application sends and receives, with direction known. | A virtual pair: com0com on Windows; a pty created by Gekpull on macOS/Linux, whose `/dev/ttysNNN` path the application opens. | Planned (phase 5) |
-| CAP-4 | **TCP pass-through** for Modbus TCP, RTU over TCP and serial-to-Ethernet gateways: Gekpull listens on a port and forwards to the real device. | Both directions, decoded with the right framing. | Point the application at Gekpull instead of the device. | Planned (phase 5), decision C |
+| CAP-4 | **TCP pass-through** for Modbus TCP, RTU over TCP and serial-to-Ethernet gateways: Gekpull listens on a port and forwards to the real device. | Both directions, decoded with the right framing. | Point the application at Gekpull instead of the device. | **Implemented** (TCP Pass-through) |
 | CAP-5 | Attach to a port already opened by another program, with no rewiring and no restart (kernel hook). | Application-level I/O, including IOCTLs (baud changes, control lines). | A signed Windows kernel driver and admin rights. | **Not planned**: Windows-only, needs driver signing, and a faulty filter driver can crash the host. CAP-3 covers the same need with an application restart. |
 
 Requirements:
@@ -95,6 +106,16 @@ Colours for date/time, header, fields, checksum and errors shall be distinct and
 
 The monitor sees enough to suggest likely causes. Suggestions are hints with the evidence shown, never verdicts.
 
+**Implemented** in the Bus Monitor's **Hints** panel (`Services/BusDiagnostics`, pure): it looks at the last 2000
+frames, recomputed at most once a second while frames arrive and at once after Stop, Open capture and Decode again.
+Each hint gives its title, the likely causes and the evidence as numbers (e.g. "8 of 120 frames had bad checksums
+(6.7 %) (from slaves 1, 2)"). A hint needs enough evidence: thresholds are constants in `BusDiagnostics`, e.g. at
+least 20 frames with ≥ 5 and ≥ 3 % bad for the all-slaves CRC hint; a hint for one slave replaces the all-slaves one.
+Many more garbage pieces than frames gives an extra hint: wrong baud rate or parity. Limits: the monitor can't tell
+polarity from termination or bias, nor echo from driver-enable timing, so those hints list every cause; a late
+answer that still comes before the master's next request looks clean on the bus; the last request of a capture
+isn't counted as a timeout.
+
 | Pattern seen | Hint |
 |--------------|------|
 | Frequent CRC errors on all slaves | Physical layer: A/B polarity, missing 120 Ω termination at the trunk ends, missing bias resistors, long stubs, or a baud/parity mismatch (try MON-3 auto-detect) |
@@ -116,3 +137,42 @@ These apply to Gekpull's own master connections and use the same calculations.
 | MT-3 | The silence used to end frames of unknown length shall be at least the RTU 3.5-character time, and should follow the adapter latency when known. | Partly implemented (fixed 50 ms on serial) |
 | MT-4 | **RS-485 direction control** (RTS high while sending) as an option for adapters without automatic direction control. | Implemented (master and simulator, also inverted; see [02 §2.2a](02-transports-and-framing.md#22a-rs-485-direction-control-rts)) |
 | MT-5 | Poll statistics: response time min/avg/max per poll, shown in the poll header. | Implemented |
+
+## 9. Bus Monitor: what the first slice does and doesn't do
+
+| Requirement | As implemented |
+|-------------|----------------|
+| MON-1 | One port per session, role *bus*. Direction roles (CAP-2) are planned. |
+| MON-2 | Done: `SerialBusSource` has no write method; RTS and DTR stay off. |
+| MON-3 | Settings per session (port, baud, data bits, parity, stop bits, RTU/ASCII), saved in the workspace. **Auto-detect** listens with 9600/19200/38400/115200/4800/57600 × 8N1/8E1/8N2 (RTU) and 9600/19200 7E1 (ASCII), 2 s each, and keeps the most valid frames (score: valid × 10 − bad × 3 − garbage bytes / 4); it stops early at 10 clean frames. Also MCP `monitor_auto_detect`. |
+| MON-5 | Done: its own service and port, beside any master connections. |
+| FR-1, FR-2 | Done. At the head of the buffer, both the request and the response length are tried; failing that, the splitter looks ahead for the next valid frame and cuts there. The bytes before it are a bad-checksum frame if their length fits the function, else one garbage entry. |
+| FR-3 | Silence is 3.5 characters (1.75 ms above 19200 baud) but **at least 20 ms**, because serial reads can't be timed more finely. Frames that arrive back to back are split by length, so this only matters for functions whose length the bytes don't tell (vendor codes, broken frames). A frame whose length **is** known keeps waiting through a pause (USB adapters can hold bytes for tens of ms; ASCII allows 1 s between characters) and is given up after 1 s of silence. |
+| FR-4 | Done. A frame that fits the response length and answers the last unanswered request (same slave, same function or its exception) is a response; otherwise a frame that fits a request is a request; else "?". A read response (FC01-04) must also carry the byte count its request asked for. A request followed by another request counts as **no response**. FC05/06/08 answers echo the request: the same bytes within 1 s are the answer, later they are the master retrying. |
+| FR-5, FR-6 | Done. |
+| FR-7 | Bad CRC/LRC and garbage are kept and counted. Parity errors are not reported: .NET's `SerialPort` doesn't flag them per byte. |
+| TM-1 | Done: the Stopwatch timestamp of the chunk holding the frame's first byte, shown in seconds since start to 0.1 ms. Response time = start of the response minus the arrival of the request's last chunk. |
+| TM-2 | The monitor always says its timing is approximate (every capture goes through OS buffering). |
+| V-1 | Time, direction (REQ / RSP / ? / ERR), response time, hex and the analyzer's decoding with CRC/LRC verdict. Last 20 000 frames. |
+| V-5 | Per slave: requests, responses, exceptions, bad frames, no response, response min/avg/max. Bus totals: frames, bad frames, no responses, garbage bytes. Utilisation and frames per second are planned. |
+| FL-1, FL-5 | Direction (all / requests / responses), slaves ("1, 3-5"), problems only (bad checksums, exceptions, garbage). The filter is spelled out above the list with "showing N of M". Function-code filters and presets (FL-3) are planned. |
+| SE-1 | Done. A `.gekpull-capture` file (JSON) holds the port settings, the start time and every **raw chunk** with its time in microseconds, not the decoded frames. Opening one splits and decodes it again, so it matches the live session exactly (response times included); **Decode again** re-splits it with the Framing now chosen, e.g. ASCII instead of RTU. The last 32 MB of raw bytes are kept for saving. |
+| SE-3 | CSV of the frames shown (filters apply): wall-clock time, seconds since start, direction, slave, function, response ms, problem, hex, decoding; cells that a spreadsheet would run as formulas start with `'`. TXT and HTML are planned. |
+| SE-4 | PCAP (classic, microsecond timestamps), link type DLT_USER0 (147), one record per frame shown; garbage is left out, bad-checksum frames are kept. In Wireshark, map it once: Preferences → Protocols → DLT_USER → User 0 (DLT=147) → payload protocol `mbrtu`. ASCII captures are written as their characters; Wireshark has no Modbus ASCII dissector. |
+
+### 9.1 TCP Pass-through (CAP-4)
+
+**Tools → TCP Pass-through**: Gekpull listens on a port (default 127.0.0.1:1503) and relays every byte unchanged to
+the device or gateway; the application connects to Gekpull instead of the device. `Services/TcpPassThroughService`,
+`ViewModels/PassThroughViewModel`.
+
+| Requirement | As implemented |
+|-------------|----------------|
+| Framing | Modbus TCP (frames split by the MBAP length) or RTU over TCP (`BusFrameSplitter`). Bytes that don't fit the framing show as ERR, which usually means the wrong framing is chosen. |
+| Direction | Known for certain: from the application = request, from the device = response. |
+| Pairing | Modbus TCP by transaction ID, RTU over TCP in order, per application connection; the response time is device-side (from the end of the request to the start of the response, as Gekpull relays them). |
+| Several applications | Each application connection gets its own device connection; lines are tagged `#1`, `#2`, … |
+| MON-4 | Done. When an application disconnects, its device connection stays open and the next application connection uses it. When the device drops or can't be reached, the application stays connected, the request is lost (as on a dead link) and the device is dialled again on the next request. The document shows how many applications and device links are connected, and logs each change. |
+| Safety | Gekpull only relays: it adds no bytes of its own, so it can't write to the device by itself. Bind to 127.0.0.1 unless other computers must reach it. |
+| Workspace | The settings are saved; the relayed frames are not. Capture files and MCP tools for the pass-through are planned. |
+

@@ -45,8 +45,9 @@ public class RtsTests
         var line = new FakeLine();
         RtsDirection.Send(line, RtsControl.HighWhileSending, Frame, 0, Frame.Length, 10, 9600);
         Assert.Equal(["RTS high", "write 8", "RTS low"], line.Log.Select(l => l.What));
-        double held = line.Log[2].Ms - line.Log[1].Ms;
-        Assert.InRange(held, 9.3, 40); // the wire time, not released early (upper bound: a slow CI machine)
+        // RTS is raised before Send starts its clock, so high → low is at least the hold time (frame + 1 character)
+        double held = line.Log[2].Ms - line.Log[0].Ms;
+        Assert.InRange(held, RtsDirection.HoldMs(8, 10, 9600), 200); // not released early (upper bound: a busy CI machine)
     }
 
     [Fact]

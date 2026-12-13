@@ -35,6 +35,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         Scripts = new ScriptsViewModel(this);
         Converter = new ConverterViewModel();
         DeviceFunctions = new DeviceFunctionsViewModel(this);
+        Monitor = new BusMonitorViewModel();
+        PassThrough = new PassThroughViewModel();
         _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this));
 
         // Start with one serial connection and one poll, opened as a document.
@@ -110,6 +112,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     public ScriptsViewModel Scripts { get; }
     public ConverterViewModel Converter { get; }
     public DeviceFunctionsViewModel DeviceFunctions { get; }
+    public BusMonitorViewModel Monitor { get; }
+    public PassThroughViewModel PassThrough { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -331,7 +335,9 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
 
     public Workspace ToModel() => new(Workspace.CurrentVersion, [.. Connections.Select(c => c.ToModel())], Simulator.ToModel(), Scripts.ToModel(),
         AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null,
-        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null, LayoutToModel());
+        Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null, LayoutToModel(),
+        Monitor.PortName is null ? null : Monitor.ToModel(),
+        string.IsNullOrWhiteSpace(PassThrough.TargetHost) ? null : PassThrough.ToModel());
 
     // ---------- layout: open tabs and the window ----------
 
@@ -358,6 +364,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         ConverterViewModel => new("Converter"),
         DeviceFunctionsViewModel f => new("DeviceFunctions", f.Connection?.Name),
         ScannerViewModel s => new("Scanner", s.Connection?.Name),
+        BusMonitorViewModel => new("BusMonitor"),
+        PassThroughViewModel => new("PassThrough"),
         _ => null,
     };
 
@@ -378,6 +386,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
                 "Converter" => Converter,
                 "DeviceFunctions" => DeviceFunctions,
                 "Scanner" => Scanner,
+                "BusMonitor" => Monitor,
+                "PassThrough" => PassThrough,
                 _ => null, // a kind from a newer version
             };
             if (doc == DeviceFunctions)
@@ -446,6 +456,10 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
             AddConnection().AddPoll();
         if (ws.Chart is { } chart)
             Chart.Apply(chart);
+        if (ws.Monitor is { } monitor)
+            await Monitor.ApplyAsync(monitor);
+        if (ws.PassThrough is { } pass)
+            await PassThrough.ApplyAsync(pass);
         if (ws.Layout is not null)
             foreach (var d in Documents.ToList())
                 Close(d); // a saved layout decides what is open (older files keep today's tabs)
@@ -528,6 +542,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     [RelayCommand] private void OpenSimulator() => Open(Simulator);
     [RelayCommand] private void OpenScripts() => Open(Scripts);
     [RelayCommand] private void OpenConverter() => Open(Converter);
+    [RelayCommand] private void OpenBusMonitor() => Open(Monitor);
+    [RelayCommand] private void OpenPassThrough() => Open(PassThrough);
 
     /// <summary>Opens Device Functions on the selected connection (FC08/11/17/22/23/43).</summary>
     [RelayCommand]
@@ -758,5 +774,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
             await c.DisposeAsync();
         foreach (var s in Simulators)
             await s.DisposeAsync();
+        await Monitor.DisposeAsync();
+        await PassThrough.DisposeAsync();
     }
 }

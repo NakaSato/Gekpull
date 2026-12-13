@@ -21,6 +21,7 @@ still planned. Each file covers one area and can be read on its own.
 | 13 | [Roadmap](13-roadmap.md) | Phases done and planned, open decisions |
 | 14 | [Serial line monitoring](14-serial-monitoring.md) | Planned passive monitoring: capture methods, framing, timing, views, filters, sessions, troubleshooting |
 | 15 | [Competitive landscape](15-competitive-landscape.md) | Tool categories, Gekpull's position, market lessons turned into requirements |
+| 16 | [Design system and window layout](16-design-system.md) | Planned: colour, type and size tokens, components, the Easy/Monitor/Split layouts, the Inspector, ease-of-use rules |
 
 ## Conventions used in these documents
 

@@ -29,6 +29,10 @@ Specified in [14](14-serial-monitoring.md). **Done:** the Bus Monitor (bus tap, 
 - Optional MCP bearer token.
 - Code signing (Windows) and notarization (macOS).
 
+### Phase 7: design system and layout
+
+Specified in [16](16-design-system.md): theme tokens in `Styles/Tokens.axaml` from `docs/design/tokens.json`; run-state button, state card, toolbar groups, Show as column; the new Inspector; the Easy layout (labelled rail, Ctrl+K, bottom dock) as default; first run; Monitor and Split layouts.
+
 ## 3. Open decisions
 
 | # | Question | Options | Recommendation |

@@ -310,6 +310,37 @@ public sealed class BusMonitorTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_capture_behind_a_16_ms_latency_timer_shows_the_hint()
+    {
+        var req = BusCapture.Hex(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        var rsp = BusCapture.Hex(Crc(0x01, 0x03, 0x02, 0x00, 0x2A));
+        var rnd = new Random(3);
+        var chunks = new List<CaptureChunk>();
+        long t = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            t += 6 * 16_000 + rnd.Next(0, 3) * 16_000; // every chunk lands on the adapter's 16 ms grid
+            chunks.Add(new CaptureChunk(t, req));
+            chunks.Add(new CaptureChunk(t + (1 + rnd.Next(0, 3)) * 16_000, rsp));
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-lat-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await new BusCaptureFile(BusCaptureFile.CurrentVersion, DateTimeOffset.Now,
+                new CaptureSettings("COM-TAP", 9600, System.IO.Ports.Parity.None, 8, System.IO.Ports.StopBits.One, FrameProtocol.Rtu),
+                [.. chunks]).SaveAsync(path);
+            await using var monitor = new BusMonitorViewModel(_ => new FakeLine());
+            await monitor.OpenCaptureAsync(path);
+            var hint = Assert.Single(monitor.Hints, h => h.Id == "latency");
+            Assert.Contains("every 16 ms", hint.Title);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task A_damaged_capture_leaves_the_monitor_as_it_was()
     {
         var path = Path.Combine(Path.GetTempPath(), $"gekpull-bad-{Guid.NewGuid():N}{BusCaptureFile.Extension}");

@@ -390,6 +390,20 @@ public partial class BusMonitorViewModel : ViewModelBase, IDocument, IAsyncDispo
         var hints = BusDiagnostics.Analyze(_all.Count > BusDiagnostics.Window
             ? _all.GetRange(_all.Count - BusDiagnostics.Window, BusDiagnostics.Window).ConvertAll(l => l.Frame)
             : _all.ConvertAll(l => l.Frame));
+        // TM-3, per port: each adapter has its own timer
+        int from = Math.Max(0, _chunks.Count - 4 * BusDiagnostics.Window);
+        foreach (var port in new[] { BusPort.Bus, BusPort.A, BusPort.B })
+        {
+            var times = new List<long>();
+            for (int i = from; i < _chunks.Count; i++)
+                if (_chunks[i].Port == port)
+                    times.Add(_chunks[i].Us);
+            if (BusDiagnostics.LatencyHint(times) is { } latency)
+            {
+                hints.Add(port == BusPort.Bus ? latency : latency with { Title = $"Port {port}: {latency.Title}" });
+                break; // one is enough: both adapters are usually the same kind
+            }
+        }
         if (hints.SequenceEqual(Hints))
             return;
         Hints.Clear();

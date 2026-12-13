@@ -66,7 +66,7 @@ honest about this.
 |---|-------------|
 | TM-1 | Each frame carries the timestamp of its **first received chunk**, at the best resolution the platform gives (Stopwatch ticks), shown to 0.1 ms. |
 | TM-2 | Timing derived from timestamps (gaps, turnaround, response time) is labelled **approximate** whenever the port is a USB adapter or the baud rate is above 9600. |
-| TM-3 | **Latency hint:** when frames repeatedly arrive in chunks that match the latency timer, show a hint. On Windows the hint points to the port's Advanced settings in Device Manager. On Linux it is the `latency_timer` file under `/sys/bus/usb-serial/devices/<tty>/`, which Gekpull may set to 1 ms when it has permission, after asking. |
+| TM-3 | **Latency hint:** when frames repeatedly arrive in chunks that match the latency timer, show a hint. On Windows the hint points to the port's Advanced settings in Device Manager. On Linux it is the `latency_timer` file under `/sys/bus/usb-serial/devices/<tty>/`, which Gekpull may set to 1 ms when it has permission, after asking. **Implemented** as a Bus Monitor hint: when ≥ 80 % of at least 30 gaps between received chunks (2-250 ms) are multiples of one grid of 8-32 ms, with at least three different multiples seen three times each (so a steady poll rhythm isn't mistaken for it), the hint names the timer and where to set it on Windows, Linux and macOS. Gekpull doesn't change the setting itself. |
 | TM-4 | Wire-accurate timing (microseconds, for turnaround and driver-enable collisions) needs a hardware tap. The documentation shall say so rather than imply otherwise. |
 
 ## 4. Views

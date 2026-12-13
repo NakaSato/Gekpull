@@ -131,6 +131,7 @@
                     <NativeMenuItem Header="Device Functions (FC08/11/17/22/23/43)" Command="{Binding OpenDeviceFunctionsCommand}" Gesture="Ctrl+D8" />
                     <NativeMenuItem Header="Bus Monitor (listen-only)" Command="{Binding OpenBusMonitorCommand}" Gesture="Ctrl+D9" />
                     <NativeMenuItem Header="TCP Pass-through (log an application's traffic)" Command="{Binding OpenPassThroughCommand}" />
+                    <NativeMenuItem Header="Serial Pass-through (log an application's serial traffic)" Command="{Binding OpenSerialPassThroughCommand}" />
                     <NativeMenuItemSeparator />
                     <NativeMenuItem Header="Log Device Writes to File…" Command="{Binding ChooseWriteLogCommand}" />
                     <NativeMenuItem Header="Stop Logging Device Writes" Command="{Binding StopWriteLogCommand}" />

@@ -37,7 +37,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         DeviceFunctions = new DeviceFunctionsViewModel(this);
         Monitor = new BusMonitorViewModel();
         PassThrough = new PassThroughViewModel();
-        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this), new PassThroughTools(this));
+        SerialPassThrough = new SerialPassThroughViewModel();
+        _mcp = new McpServerHost(new GekpullTools(this), new SimulatorTools(this), new PassThroughTools(this), new SerialPassThroughTools(this));
 
         // Start with one serial connection and one poll, opened as a document.
         var conn = AddConnection();
@@ -114,6 +115,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     public DeviceFunctionsViewModel DeviceFunctions { get; }
     public BusMonitorViewModel Monitor { get; }
     public PassThroughViewModel PassThrough { get; }
+    public SerialPassThroughViewModel SerialPassThrough { get; }
 
     public DataFormat[] ToolbarFormats { get; } = Enum.GetValues<DataFormat>();
     public ByteOrder[] ByteOrders { get; } = Enum.GetValues<ByteOrder>();
@@ -337,7 +339,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         AddressDisplay.Mode, Chart.HasSeries ? Chart.ToModel() : null,
         Simulators.Count > 1 ? [.. Simulators.Skip(1).Select(s => s.ToModel())] : null, LayoutToModel(),
         Monitor.PortName is null ? null : Monitor.ToModel(),
-        string.IsNullOrWhiteSpace(PassThrough.TargetHost) ? null : PassThrough.ToModel());
+        string.IsNullOrWhiteSpace(PassThrough.TargetHost) ? null : PassThrough.ToModel(),
+        string.IsNullOrWhiteSpace(SerialPassThrough.DevicePort) && string.IsNullOrWhiteSpace(SerialPassThrough.ApplicationPort) ? null : SerialPassThrough.ToModel());
 
     // ---------- layout: open tabs and the window ----------
 
@@ -366,6 +369,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
         ScannerViewModel s => new("Scanner", s.Connection?.Name),
         BusMonitorViewModel => new("BusMonitor"),
         PassThroughViewModel => new("PassThrough"),
+        SerialPassThroughViewModel => new("SerialPassThrough"),
         _ => null,
     };
 
@@ -388,6 +392,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
                 "Scanner" => Scanner,
                 "BusMonitor" => Monitor,
                 "PassThrough" => PassThrough,
+                "SerialPassThrough" => SerialPassThrough,
                 _ => null, // a kind from a newer version
             };
             if (doc == DeviceFunctions)
@@ -460,6 +465,8 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
             await Monitor.ApplyAsync(monitor);
         if (ws.PassThrough is { } pass)
             await PassThrough.ApplyAsync(pass);
+        if (ws.SerialPassThrough is { } serialPass)
+            await SerialPassThrough.ApplyAsync(serialPass);
         if (ws.Layout is not null)
             foreach (var d in Documents.ToList())
                 Close(d); // a saved layout decides what is open (older files keep today's tabs)
@@ -544,6 +551,7 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
     [RelayCommand] private void OpenConverter() => Open(Converter);
     [RelayCommand] private void OpenBusMonitor() => Open(Monitor);
     [RelayCommand] private void OpenPassThrough() => Open(PassThrough);
+    [RelayCommand] private void OpenSerialPassThrough() => Open(SerialPassThrough);
 
     /// <summary>Opens Device Functions on the selected connection (FC08/11/17/22/23/43).</summary>
     [RelayCommand]
@@ -776,5 +784,6 @@ public partial class MainViewModel : ViewModelBase, IAsyncDisposable, ISimulator
             await s.DisposeAsync();
         await Monitor.DisposeAsync();
         await PassThrough.DisposeAsync();
+        await SerialPassThrough.DisposeAsync();
     }
 }

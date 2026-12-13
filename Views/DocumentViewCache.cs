@@ -34,6 +34,7 @@ public sealed class DocumentViewCache : IDataTemplate
             DeviceFunctionsViewModel => new DeviceFunctionsView(),
             BusMonitorViewModel => new BusMonitorView(),
             PassThroughViewModel => new PassThroughView(),
+            SerialPassThroughViewModel => new SerialPassThroughView(),
             _ => new TextBlock { Text = param.GetType().Name },
         };
         view.DataContext = param;

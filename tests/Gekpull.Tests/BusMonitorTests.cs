@@ -673,4 +673,159 @@ public sealed class BusMonitorTests : IAsyncDisposable
             File.Delete(path);
         }
     }
+
+    // ---------- control lines (spec 14 V-4) ----------
+
+    /// <summary>A line whose modem inputs the test sets; frames still come from <see cref="FakeLine.Chunks"/>.</summary>
+    private sealed class ModemLine : IBusSource
+    {
+        public readonly FakeLine Bytes = new();
+        public volatile bool Cts, Dsr, Dcd;
+        public int Rings;
+        public int Read(byte[] buffer) => Bytes.Read(buffer);
+        public ControlLineLevels? ReadControlLines() => new(Cts, Dsr, Dcd, Volatile.Read(ref Rings));
+        public void Dispose() => Bytes.Dispose();
+    }
+
+    private static double Seconds(string time) => double.Parse(time, System.Globalization.CultureInfo.InvariantCulture);
+
+    [AvaloniaFact]
+    public async Task Control_lines_show_their_states_and_log_changes_in_time_order()
+    {
+        var line = new ModemLine { Cts = true };
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        var port = Assert.Single(monitor.ControlLinePorts);
+        Assert.Equal(BusPort.Bus, port.Port);
+        Assert.All(port.Lines, l => Assert.Null(l.State));
+        Assert.Equal("CTS unknown", port.Lines[0].ToString());
+
+        monitor.Start();
+        await Until(() => { monitor.Drain(); return port.Lines[0].State is not null; }, "initial levels");
+        Assert.Equal([true, false, false, null], port.Lines.Select(l => l.State));
+        Assert.Equal("CTS on", port.Lines[0].AccessibleName);
+        Assert.Equal("DSR off", port.Lines[1].AccessibleName);
+        Assert.Empty(monitor.ControlLineLog); // the levels at the start are no change
+
+        line.Bytes.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await Until(() => { monitor.Drain(); return monitor.Lines.Count > 0; }, "a frame");
+        line.Dsr = true;
+        await Until(() => { monitor.Drain(); return monitor.ControlLineLog.Count >= 1; }, "DSR change");
+        line.Cts = false;
+        await Until(() => { monitor.Drain(); return monitor.ControlLineLog.Count >= 2; }, "CTS change");
+        Interlocked.Increment(ref line.Rings);
+        await Until(() => { monitor.Drain(); return monitor.ControlLineLog.Count >= 3; }, "ring");
+        Assert.True(port.Lines[3].IsOn); // RI lights for a moment
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+
+        Assert.Equal(["DSR on", "CTS off", "RI ring"], monitor.ControlLineLog.Select(e => e.Text));
+        Assert.All(monitor.ControlLineLog, e => Assert.Equal(BusPort.Bus, e.Port));
+        var times = monitor.ControlLineLog.Select(e => Seconds(e.Time)).ToList();
+        Assert.Equal(times.Order(), times);
+        Assert.True(times[0] >= Seconds(monitor.Lines[0].Time), "the log runs on the frames' clock");
+        Assert.Matches(@"^\d+\.\d{4} s DSR on$", monitor.ControlLineLog[0].ToString());
+        Assert.Equal([false, true, false], port.Lines.Take(3).Select(l => l.State));
+
+        // the changes go into the capture file and come back with it
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-lines-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await monitor.SaveCaptureAsync(path);
+            Assert.Contains("controlLines", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+            await using var other = new BusMonitorViewModel(_ => new FakeLine());
+            await other.OpenCaptureAsync(path);
+            Assert.Equal(monitor.ControlLineLog, other.ControlLineLog);
+            Assert.Equal([false, true, null, false], other.ControlLinePorts.Single().Lines.Select(l => l.State));
+            Assert.Equal(monitor.ToCapture().ControlLines, other.ToCapture().ControlLines);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        // Clear empties the log and the recording's changes
+        monitor.ClearCommand.Execute(null);
+        Assert.Empty(monitor.ControlLineLog);
+        Assert.Null(monitor.ToCapture().ControlLines);
+    }
+
+    [AvaloniaFact]
+    public async Task Ports_without_control_lines_stay_unknown_and_add_nothing_to_captures()
+    {
+        var line = new FakeLine(); // the interface's default: not reported
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        monitor.Start();
+        line.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await Until(() => { monitor.Drain(); return monitor.Lines.Count > 0; }, "a frame");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+        Assert.All(monitor.ControlLinePorts.Single().Lines, l => Assert.True(l.IsUnknown));
+        Assert.Empty(monitor.ControlLineLog);
+        var path = Path.Combine(Path.GetTempPath(), $"gekpull-nolines-{Guid.NewGuid():N}{BusCaptureFile.Extension}");
+        try
+        {
+            await monitor.SaveCaptureAsync(path);
+            Assert.DoesNotContain("controlLines", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)); // same file as before V-4
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A port whose modem-status read fails (e.g. a pseudo-terminal): frames go on, lines stay unknown.</summary>
+    private sealed class BrokenModemLine : IBusSource
+    {
+        public readonly FakeLine Bytes = new();
+        public int Asked;
+        public int Read(byte[] buffer) => Bytes.Read(buffer);
+        public ControlLineLevels? ReadControlLines() { Asked++; throw new IOException("Inappropriate ioctl for device"); }
+        public void Dispose() => Bytes.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task A_failing_control_line_read_does_not_stop_the_capture()
+    {
+        var line = new BrokenModemLine();
+        await using var monitor = new BusMonitorViewModel(_ => line) { PortName = "COM-TAP" };
+        monitor.Start();
+        line.Bytes.Chunks.Enqueue(Crc(0x01, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await Until(() => { monitor.Drain(); return monitor.Lines.Count > 0; }, "a frame");
+        await Task.Delay(100);
+        Assert.True(monitor.IsRunning);
+        Assert.Equal(1, line.Asked); // not asked again
+        Assert.All(monitor.ControlLinePorts.Single().Lines, l => Assert.Null(l.State));
+        await monitor.StopAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task Two_port_tap_reports_control_lines_per_port()
+    {
+        var a = new ModemLine { Dcd = true };
+        var b = new ModemLine();
+        await using var monitor = new BusMonitorViewModel(s => s.PortName == "COM-A" ? a : b)
+            { PortName = "COM-A", PortNameB = "COM-B", Mode = BusTapMode.TwoPort };
+        Assert.Equal([BusPort.A, BusPort.B], monitor.ControlLinePorts.Select(p => p.Port));
+        monitor.Start();
+        var pa = monitor.ControlLinePorts[0];
+        var pb = monitor.ControlLinePorts[1];
+        await Until(() => { monitor.Drain(); return pa.Lines[0].State is not null && pb.Lines[0].State is not null; }, "initial levels");
+        Assert.True(pa.Lines[(int)ControlLine.Dcd].IsOn);
+        Assert.True(pb.Lines[(int)ControlLine.Dcd].IsOff);
+        Assert.Equal("Port A DCD on", pa.Lines[(int)ControlLine.Dcd].AccessibleName);
+
+        b.Cts = true;
+        await Until(() => { monitor.Drain(); return monitor.ControlLineLog.Count >= 1; }, "CTS on B");
+        a.Dcd = false;
+        await Until(() => { monitor.Drain(); return monitor.ControlLineLog.Count >= 2; }, "DCD on A");
+        await monitor.StopAsync();
+        await Until(() => !monitor.IsRunning, "stopped");
+
+        Assert.Equal([(BusPort.B, "CTS on"), (BusPort.A, "DCD off")], monitor.ControlLineLog.Select(e => (e.Port, e.Text)));
+        Assert.Matches(@" s Port B CTS on$", monitor.ControlLineLog[0].ToString());
+        Assert.True(pb.Lines[(int)ControlLine.Cts].IsOn);
+        Assert.False(pa.Lines[(int)ControlLine.Cts].IsOn);
+        Assert.True(pa.Lines[(int)ControlLine.Dcd].IsOff);
+        Assert.Equal([BusPort.B, BusPort.A], monitor.ToCapture().ControlLines!.Select(c => c.Port));
+    }
 }

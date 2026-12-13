@@ -157,7 +157,7 @@
         </ListBox>
       </Border>
 
-      <Grid Grid.Column="2" RowDefinitions="*,8,*">
+      <Grid Grid.Column="2" RowDefinitions="*,8,*,8,*">
       <!-- statistics per slave (spec 14 V-5) -->
       <Border BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
         <DockPanel>
@@ -200,6 +200,64 @@
                     <TextBlock FontWeight="SemiBold" Foreground="#D97706" Text="{Binding Title}" TextWrapping="Wrap" />
                     <TextBlock FontSize="12" Text="{Binding Evidence}" TextWrapping="Wrap" />
                     <TextBlock FontSize="12" Opacity="0.75" TextWrapping="Wrap" Text="{Binding Causes, StringFormat='Check: {0}'}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+
+      <!-- control lines of the capture port(s) (spec 14 V-4): read only, never set -->
+      <Border Grid.Row="4" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="10">
+        <DockPanel>
+          <DockPanel.Styles>
+            <Style Selector="Ellipse.lamp">
+              <Setter Property="Width" Value="10" />
+              <Setter Property="Height" Value="10" />
+              <Setter Property="VerticalAlignment" Value="Center" />
+              <Setter Property="StrokeThickness" Value="1.5" />
+            </Style>
+            <Style Selector="Ellipse.lamp.on"><Setter Property="Fill" Value="#16A34A" /></Style>
+            <Style Selector="Ellipse.lamp.off"><Setter Property="Fill" Value="#9CA3AF" /></Style>
+            <Style Selector="Ellipse.lamp.unknown"><Setter Property="Stroke" Value="#9CA3AF" /></Style>
+          </DockPanel.Styles>
+          <TextBlock DockPanel.Dock="Top" Text="Control lines" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <TextBlock DockPanel.Dock="Top" FontSize="11" Opacity="0.7" Margin="0,0,0,6" TextWrapping="Wrap"
+                     Text="Inputs of the capture port, read only. Filled: on, grey: off, ring: not reported. RI lights briefly on a ring, where the OS reports rings." />
+          <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding ControlLinePorts}" Margin="0,0,0,6">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ControlLinePort">
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,4">
+                  <TextBlock Text="{Binding Title}" Width="48" FontSize="12" VerticalAlignment="Center" />
+                  <ItemsControl ItemsSource="{Binding Lines}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="10" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:ControlLineIndicator">
+                        <StackPanel Orientation="Horizontal" Spacing="4" AutomationProperties.Name="{Binding AccessibleName}"
+                                    ToolTip.Tip="{Binding AccessibleName}">
+                          <Ellipse Classes="lamp" Classes.on="{Binding IsOn}" Classes.off="{Binding IsOff}" Classes.unknown="{Binding IsUnknown}" />
+                          <TextBlock Text="{Binding Label}" FontSize="12" FontFamily="monospace" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock DockPanel.Dock="Top" FontSize="12" Opacity="0.7" Text="No changes so far."
+                     IsVisible="{Binding !ControlLineLog.Count}" />
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding ControlLineLog}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ControlLineLogEntry">
+                  <StackPanel Orientation="Horizontal" Spacing="8" AutomationProperties.Name="{Binding}">
+                    <TextBlock Text="{Binding Time}" FontSize="12" FontFamily="monospace" Opacity="0.7" Width="80" TextAlignment="Right" />
+                    <TextBlock Text="{Binding PortText}" FontSize="12" FontFamily="monospace" Width="12" />
+                    <TextBlock Text="{Binding Text}" FontSize="12" FontFamily="monospace" />
                   </StackPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

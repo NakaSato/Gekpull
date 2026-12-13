@@ -41,15 +41,88 @@ public sealed record BusMonitorSettings(string PortName, int BaudRate = 9600, Pa
 public interface IBusSource : IDisposable
 {
     int Read(byte[] buffer);
+
+    /// <summary>
+    /// The input control lines now (spec 14 V-4), read only, never set; null when the source can't report them. Called on
+    /// the thread that reads. <see cref="ControlLineLevels.Rings"/> counts ring indications since the source opened.
+    /// </summary>
+    ControlLineLevels? ReadControlLines() => null;
+}
+
+/// <summary>The input control lines of a serial port (spec 14 V-4).</summary>
+public enum ControlLine { Cts, Dsr, Dcd, Ri }
+
+/// <summary>
+/// The levels of CTS, DSR and DCD (true = asserted) and how many ring indications (RI) arrived since the port opened:
+/// RI has no level a port can read, only a pulse event.
+/// </summary>
+public readonly record struct ControlLineLevels(bool Cts, bool Dsr, bool Dcd, int Rings = 0);
+
+/// <summary>
+/// One control-line event on a capture port, on the frames' Stopwatch clock. <see cref="Initial"/> marks the levels read
+/// when the port opened (not a change); a ring (RI) is a pulse: <see cref="State"/> true, never followed by an "off".
+/// </summary>
+public readonly record struct ControlLineEvent(long Ticks, BusPort Port, ControlLine Line, bool State, bool Initial = false);
+
+/// <summary>
+/// Polls one source's control lines at most every <see cref="IntervalMs"/> (on its reading thread) and reports only
+/// changes, after the initial levels. A source that returns null or throws is not asked again this session.
+/// </summary>
+internal sealed class ControlLineWatcher(BusPort port)
+{
+    public const double IntervalMs = 20;
+    private static readonly long IntervalTicks = (long)(IntervalMs * Stopwatch.Frequency / 1000);
+    private long _next;
+    private ControlLineLevels? _last;
+    private bool _off;
+
+    public void Poll(IBusSource source, long now, Action<ControlLineEvent>? raise)
+    {
+        if (_off || now < _next)
+            return;
+        _next = now + IntervalTicks;
+        ControlLineLevels? read;
+        try
+        {
+            read = source.ReadControlLines();
+        }
+        catch (Exception)
+        {
+            read = null; // e.g. a pseudo-terminal without modem lines: frames go on, lines stay unknown
+        }
+        if (read is not { } cur)
+        {
+            _off = true;
+            return;
+        }
+        if (_last is not { } prev)
+        {
+            raise?.Invoke(new(now, port, ControlLine.Cts, cur.Cts, true));
+            raise?.Invoke(new(now, port, ControlLine.Dsr, cur.Dsr, true));
+            raise?.Invoke(new(now, port, ControlLine.Dcd, cur.Dcd, true));
+        }
+        else
+        {
+            if (cur.Cts != prev.Cts) raise?.Invoke(new(now, port, ControlLine.Cts, cur.Cts));
+            if (cur.Dsr != prev.Dsr) raise?.Invoke(new(now, port, ControlLine.Dsr, cur.Dsr));
+            if (cur.Dcd != prev.Dcd) raise?.Invoke(new(now, port, ControlLine.Dcd, cur.Dcd));
+            for (int i = prev.Rings; i < cur.Rings; i++)
+                raise?.Invoke(new(now, port, ControlLine.Ri, true));
+        }
+        _last = cur;
+    }
 }
 
 /// <summary>
 /// A serial port opened receive-only (MON-2): this class has no write path at all, and RTS/DTR stay off, so a bus tap
-/// never drives the line. A short read timeout lets the loop notice silence and Stop.
+/// never drives the line. A short read timeout lets the loop notice silence and Stop. Control lines (V-4) are only read:
+/// CTS, DSR and DCD by their holding properties, RI by counting <see cref="SerialPinChange.Ring"/> events (Windows
+/// raises them; .NET on macOS and Linux may not, so RI can stay silent there).
 /// </summary>
 public sealed class SerialBusSource : IBusSource
 {
     private readonly SerialPort _port;
+    private int _rings;
 
     public SerialBusSource(BusMonitorSettings s)
     {
@@ -62,6 +135,11 @@ public sealed class SerialBusSource : IBusSource
             Handshake = Handshake.None,
             DtrEnable = false,
             RtsEnable = false,
+        };
+        _port.PinChanged += (_, e) =>
+        {
+            if (e.EventType == SerialPinChange.Ring)
+                Interlocked.Increment(ref _rings);
         };
         try
         {
@@ -85,6 +163,9 @@ public sealed class SerialBusSource : IBusSource
             return 0;
         }
     }
+
+    public ControlLineLevels? ReadControlLines() =>
+        new(_port.CtsHolding, _port.DsrHolding, _port.CDHolding, Volatile.Read(ref _rings));
 
     public void Dispose() => _port.Dispose();
 }
@@ -112,6 +193,8 @@ public sealed class BusMonitorService : IAsyncDisposable
     public event Action<IReadOnlyList<BusFrame>>? FramesCaptured;
     /// <summary>Every chunk as received, with its Stopwatch timestamp and port (on a monitor task), for capture files.</summary>
     public event Action<byte[], long, BusPort>? ChunkReceived;
+    /// <summary>A control line's initial level or change on a capture port (on a monitor task; spec 14 V-4).</summary>
+    public event Action<ControlLineEvent>? ControlLineChanged;
     /// <summary>A request that got no response before the next request, by slave (on the monitor's task).</summary>
     public event Action<byte>? NoResponse;
     /// <summary>The port is open and listening.</summary>
@@ -153,6 +236,8 @@ public sealed class BusMonitorService : IAsyncDisposable
             var splitter = new BusFrameSplitter(s.Framing, (long)(silenceMs * Stopwatch.Frequency / 1000));
             splitter.NoResponse += slave => NoResponse?.Invoke(slave);
             var buf = new byte[4096];
+            var lines = new ControlLineWatcher(BusPort.Bus);
+            lines.Poll(source, Stopwatch.GetTimestamp(), ControlLineChanged);
             while (!ct.IsCancellationRequested)
             {
                 int n = source.Read(buf);
@@ -162,6 +247,7 @@ public sealed class BusMonitorService : IAsyncDisposable
                 var frames = n > 0 ? splitter.Add(buf.AsSpan(0, n), now) : splitter.Idle(now);
                 if (frames.Count > 0)
                     FramesCaptured?.Invoke(frames);
+                lines.Poll(source, now, ControlLineChanged);
             }
             var rest = splitter.Flush();
             if (rest.Count > 0)
@@ -201,6 +287,9 @@ public sealed class BusMonitorService : IAsyncDisposable
                 try
                 {
                     var buf = new byte[4096];
+                    var lines = new ControlLineWatcher(port);
+                    lock (gate)
+                        lines.Poll(source, Stopwatch.GetTimestamp(), ControlLineChanged);
                     while (!stop.IsCancellationRequested)
                     {
                         int n = source.Read(buf);
@@ -212,6 +301,7 @@ public sealed class BusMonitorService : IAsyncDisposable
                             var frames = n > 0 ? merger.Add(port, buf.AsSpan(0, n), now) : merger.Idle(port, now);
                             if (frames.Count > 0)
                                 FramesCaptured?.Invoke(frames);
+                            lines.Poll(source, now, ControlLineChanged);
                         }
                     }
                 }

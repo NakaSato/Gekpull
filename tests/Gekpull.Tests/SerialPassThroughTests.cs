@@ -241,8 +241,9 @@ public sealed class SerialPassThroughTests : IAsyncDisposable
         pass.Start();
         Assert.True(pass.IsRunning, pass.Status);
         await Until(() => { pass.Drain(); return pass.Log.Any(l => l.Contains("Can't open the device port")); }, "device error logged");
+        // the log is drained here at once, the state arrives by a posted update: wait for it too
+        await Until(() => pass.DeviceState.StartsWith("not open", StringComparison.Ordinal), "device state shown");
         Assert.False(pass.DeviceOpen);
-        Assert.StartsWith("not open", pass.DeviceState);
         using (var app = OpenApp(pass.ApplicationPath!))
         {
             await Until(() => pass.ApplicationConnected == true, "application connected");

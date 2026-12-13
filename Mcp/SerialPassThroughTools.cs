@@ -28,7 +28,9 @@ public sealed class SerialPassThroughTools(MainViewModel main)
     [McpServerTool(Name = "serial_passthrough_start")]
     [Description("Start the Serial Pass-through: open the device's real serial port and a virtual serial port for the " +
                  "application (on macOS/Linux a pseudo-terminal Gekpull creates; its path is returned as applicationPath and " +
-                 "the user points the SCADA/HMI/master at it; on Windows Gekpull's end of a com0com pair given as applicationPort). " +
+                 "the user points the SCADA/HMI/master at it). MCP only uses a virtual port Gekpull creates itself, which only " +
+                 "programs on this computer can open; relaying from an existing port (com0com on Windows, which could be a real " +
+                 "line) is a user action in the document. " +
                  "Every byte is forwarded unchanged both ways and decoded, with direction known for certain. It never " +
                  "originates bytes of its own: it only forwards what the user's application sends, so it doesn't write to the " +
                  "device by itself. Restarts the pass-through if it is running.")]
@@ -39,8 +41,7 @@ public sealed class SerialPassThroughTools(MainViewModel main)
         [Description("7 or 8 (default 8).")] int dataBits = 8,
         [Description("1 (default) or 2.")] int stopBits = 1,
         [Description("rtu (default) or ascii: how the frames are split and decoded (the bytes are relayed unchanged either way).")] string framing = "rtu",
-        [Description("RS-485 direction control on the device port: off (default), high (RTS high while sending) or low (inverted).")] string rts = "off",
-        [Description("Only for an existing virtual pair (required on Windows): Gekpull's end of it, e.g. COM20 of com0com's COM20 ↔ COM21. Leave out on macOS/Linux to have Gekpull create a virtual port.")] string? applicationPort = null) =>
+        [Description("RS-485 direction control on the device port: off (default), high (RTS high while sending) or low (inverted).")] string rts = "off") =>
         Ui(async () =>
         {
             if (string.IsNullOrWhiteSpace(devicePort)) throw new McpException("devicePort is required");
@@ -67,8 +68,9 @@ public sealed class SerialPassThroughTools(MainViewModel main)
                 "low" or "lowwhilesending" or "inverted" => RtsControl.LowWhileSending,
                 _ => throw new McpException("rts must be off, high or low"),
             };
-            if (applicationPort is null && !SerialPassThroughViewModel.CanCreatePty)
-                throw new McpException("On this system Gekpull can't create a virtual port: install com0com and pass Gekpull's end of the pair as applicationPort.");
+            // only a port Gekpull creates: a named port could be a real line, which would bridge it into the device
+            if (!SerialPassThroughViewModel.CanCreatePty)
+                throw new McpException("On this system Gekpull can't create a virtual port (Windows). The user can start the Serial Pass-through with a com0com pair in its document.");
             var p = main.SerialPassThrough;
             if (p.IsRunning)
             {
@@ -84,8 +86,7 @@ public sealed class SerialPassThroughTools(MainViewModel main)
             p.StopBits = stop;
             p.Framing = fp;
             p.Rts = rtsMode;
-            p.UsePty = applicationPort is null;
-            p.ApplicationPort = applicationPort?.Trim();
+            p.UsePty = true;
             main.Open(p);
             p.Start();
             if (!p.IsRunning)

@@ -9,7 +9,7 @@ Status: phase 5, in progress. **Done (first slice):** the bus tap (CAP-1) as the
 FR-7), timestamps (TM-1), the decoded frame list (V-1), per-slave statistics (V-5, without bus utilisation),
 direction / slave / problems filters with the filter shown above the list (FL-1, FL-5), port settings saved in the
 workspace, baud/format auto-detect (MON-3), capture files that can be decoded again (SE-1), CSV and PCAP export of
-the frames shown (SE-3, SE-4), troubleshooting hints (§7), the **TCP Pass-through** document (CAP-4, MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
+the frames shown (SE-3, SE-4), troubleshooting hints (§7), the **TCP Pass-through** (CAP-4) and **Serial Pass-through** (CAP-3) documents (MON-4), and MCP `monitor_start`, `monitor_stop`, `monitor_auto_detect`, `get_monitor`. Everything else below is still planned; each row
 says which.
 
 Implementation: `Services/BusFrameSplitter` (pure: chunks with Stopwatch timestamps in, frames out),
@@ -27,7 +27,7 @@ need neither.
 |---|--------|--------------|-------|--------|
 | CAP-1 | **Bus tap (listen-only port).** A second USB-RS485 adapter wired in parallel on the bus (A to A, B to B, no termination added), opened by Gekpull receive-only. | Every frame on the wire in both directions, **including device-to-device traffic** that never passes through a PC. | A spare adapter. Gekpull never transmits on this port. | **Implemented** (Bus Monitor) |
 | CAP-2 | **Two-port tap (RS-232 / full duplex).** Two receive-only ports, one on each signal direction (TX and RX lines, via a Y-cable or tap). | Both directions, each tagged with its direction for certain. | Two adapters or a dual-channel tap. | **Implemented** (Bus Monitor, Mode: Two-port tap) |
-| CAP-3 | **Pass-through (man in the middle).** Gekpull opens the real port and one side of a virtual serial pair; the monitored application opens the other side. Bytes are forwarded both ways and logged. | Exactly what the application sends and receives, with direction known. | A virtual pair: com0com on Windows; a pty created by Gekpull on macOS/Linux, whose `/dev/ttysNNN` path the application opens. | Planned (phase 5) |
+| CAP-3 | **Pass-through (man in the middle).** Gekpull opens the real port and one side of a virtual serial pair; the monitored application opens the other side. Bytes are forwarded both ways and logged. | Exactly what the application sends and receives, with direction known. | A virtual pair: com0com on Windows; a pty created by Gekpull on macOS/Linux, whose `/dev/ttysNNN` path the application opens. | **Implemented** (Serial Pass-through) |
 | CAP-4 | **TCP pass-through** for Modbus TCP, RTU over TCP and serial-to-Ethernet gateways: Gekpull listens on a port and forwards to the real device. | Both directions, decoded with the right framing. | Point the application at Gekpull instead of the device. | **Implemented** (TCP Pass-through) |
 | CAP-5 | Attach to a port already opened by another program, with no rewiring and no restart (kernel hook). | Application-level I/O, including IOCTLs (baud changes, control lines). | A signed Windows kernel driver and admin rights. | **Not planned**: Windows-only, needs driver signing, and a faulty filter driver can crash the host. CAP-3 covers the same need with an application restart. |
 
@@ -178,3 +178,19 @@ the device or gateway; the application connects to Gekpull instead of the device
 | Captures | While relaying, the chunks are recorded (32 MB cap) with their connection, side and time. **Save capture…** writes a `.gekpull-tcpcapture` file (JSON, `kind: "tcp-pass-through"`, its own format; Bus Monitor captures are refused and still open in the Bus Monitor). **Open capture…** and **Decode again** (Modbus TCP or RTU over TCP) rebuild the lines per connection with the same pairing and response times. **Export ▾**: CSV (with a `Connection` column) and PCAP (DLT_USER0; map it to Wireshark's `mbtcp` or `mbrtu`). A damaged file is refused before anything changes. |
 | MCP | `passthrough_start` (listen port, device host/port, framing; **loopback bind addresses only**: opening the relay to other computers would let them write to the device, so that stays a user setting in the document), `passthrough_stop`, `get_passthrough` (status, connection counts, per-unit statistics, connection log, recent frames with `count`/`since`/`problemsOnly`). No tool sends bytes. |
 
+### 9.2 Serial Pass-through (CAP-3)
+
+**Tools → Serial Pass-through**: Gekpull opens the device's real serial port and a virtual port for the application, and
+relays every byte unchanged both ways. `Services/SerialPassThroughService`, `Services/VirtualSerialPair`,
+`ViewModels/SerialPassThroughViewModel`.
+
+| Requirement | As implemented |
+|-------------|----------------|
+| Virtual port | macOS/Linux: Gekpull creates a pseudo-terminal (raw mode) and shows its path (`/dev/ttysNNN`, `/dev/pts/N`) with a Copy button; the application opens that path instead of the device. Windows: the user installs com0com and enters Gekpull's end of the pair; such a pair can't tell whether the application has its end open. |
+| Device port | Port, baud, data bits, parity, stop bits, RTU/ASCII framing (decoding only: bytes are relayed unchanged) and RS-485 RTS direction control ([02 §2.2a](02-transports-and-framing.md#22a-rs-485-direction-control-rts)). |
+| Direction and pairing | Known for certain (application = requests, device = responses), paired by `BusTapMerger` with response times and no-response counts; per-slave statistics. |
+| MON-4 | Done. The application closing its port leaves the device port open; a device port that fails or can't be opened leaves the application side open, retried every 2 s and at the next request; undeliverable requests or responses are logged as lost. |
+| Captures | `.gekpull-serialcapture` (`kind: "serial-pass-through"`, chunks tagged A/B): save, open, decode again, CSV and PCAP export; other capture kinds are refused. |
+| MCP | `serial_passthrough_start`, `serial_passthrough_stop`, `get_serial_passthrough`. MCP only uses a virtual port Gekpull creates itself (reachable only by programs on this computer); relaying from an existing named port (com0com, which could be a real line) is a user action in the document. No tool sends bytes. |
+| Safety | Gekpull only forwards what the application sends; it adds no bytes of its own. |
+| Limits | Timing is approximate (§3). Tested with ptys on macOS and Linux; the com0com path is untested. macOS resets a pty's line settings when the last program closes it; serial libraries set their own on open. |
